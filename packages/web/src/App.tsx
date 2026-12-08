@@ -1,0 +1,1670 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type {
+  AnchoredQuotationDto,
+  BinaryVerdict,
+  CalibrationStatsDto,
+  CodeNode,
+  Coding,
+  Criterion,
+  EvalMethod,
+  OpenFields,
+  OutlierFlag,
+  ProjectConfig,
+  ProjectSummaryDto,
+  QuotationTarget,
+  ResolvedStagingItem,
+  SearchHitDto,
+  SnapshotMeta,
+  SourceBlockPreviewDto,
+  SourceMeta,
+  TextSpanTarget,
+  TurnOutlineEntry,
+} from "@tracecraft/core";
+import { api } from "./api.js";
+import {
+  CoupledNavPair,
+  TopDshDock,
+  type DshDockMode,
+  type DshScaleMode,
+  type NavSnapSide,
+} from "./components/CoupledNavPair.js";
+import { SearchIcon, SparkleIcon } from "./components/Icons.js";
+import {
+  CodePickerPopover,
+  DismissNoisePopover,
+  SearchPalette,
+  ShortcutsHelpPopover,
+  SnapshotPopover,
+  StagingCodeResolvePopover,
+} from "./components/InlinePopovers.js";
+import { LeftCodeTree } from "./components/LeftCodeTree.js";
+import { LeftSourceNav } from "./components/LeftSourceNav.js";
+import { RightRail, type RightTab } from "./components/RightRail.js";
+import { DocHeader, TurnRow, type TurnAnnotationItem } from "./components/TurnStream.js";
+import {
+  buildCodingByQuotation,
+  buildQuotationLookup,
+  extractSelectionTarget,
+  groupBlocksByTurn,
+  MUTED_CODE_COLORS,
+  resolveStagingTarget,
+  targetTouchesTurn,
+  type UndoEntry,
+} from "./utils.js";
+
+interface PendingSelectionState {
+  target: TextSpanTarget;
+  rect: DOMRect;
+  truncatedBlockId?: string;
+}
+
+interface CodePickerState {
+  rect: DOMRect;
+  target: QuotationTarget;
+  existingQuotationId: string | null;
+  existingCodeIds: string[];
+  existingMemo: string;
+}
+
+interface DismissPopState {
+  rect: DOMRect;
+  item: ResolvedStagingItem;
+}
+
+interface StageCodePopState {
+  rect: DOMRect;
+  mode: "approve_named" | "reassign";
+  item: ResolvedStagingItem;
+}
+
+export const App: React.FC = () => {
+  // ---- Layout & Display Modes (persisted lightly in localStorage) ----
+  const [left1Folded, setLeft1Folded] = useState(false);
+  const [left1Width, setLeft1Width] = useState(232);
+  const [left2Folded, setLeft2Folded] = useState(false);
+  const [left2Width, setLeft2Width] = useState(212);
+  const [rightFolded, setRightFolded] = useState(false);
+  const [rightWidth, setRightWidth] = useState(314);
+  const [rightTab, setRightTab] = useState<RightTab>("focus");
+
+  const [scanAllMargin, setScanAllMargin] = useState(false);
+  // AI layer OFF by default -> zero AI visual presence when off!
+  const [aiEnabled, setAiEnabled] = useState(false);
+  const [navSnapSide, setNavSnapSide] = useState<NavSnapSide>("right");
+  const [dshDock, setDshDock] = useState<DshDockMode>("collapsed");
+  const [dshScale, setDshScale] = useState<DshScaleMode>("sequence");
+
+  // ---- Project & Source Data (Split read-only blocks vs light annotations!) ----
+  const [projects, setProjects] = useState<ProjectConfig[]>([]);
+  const [activeSlug, setActiveSlug] = useState<string | null>(null);
+  const [summary, setSummary] = useState<ProjectSummaryDto | null>(null);
+  const [codes, setCodes] = useState<CodeNode[]>([]);
+  const [criteria, setCriteria] = useState<Criterion[]>([]);
+  const [calibration, setCalibration] = useState<CalibrationStatsDto | null>(null);
+
+  const [activeSourceId, setActiveSourceId] = useState<string | null>(null);
+  const [sourceMeta, setSourceMeta] = useState<SourceMeta | null>(null);
+  // Heavy read-only blocks: ONLY replaced on source change or `blocks_etag` change
+  const [blocks, setBlocks] = useState<SourceBlockPreviewDto[]>([]);
+  const [turnOutline, setTurnOutline] = useState<TurnOutlineEntry[]>([]);
+  const [outlierFlags, setOutlierFlags] = useState<OutlierFlag[]>([]);
+  const [fullBlockCache, setFullBlockCache] = useState<Record<string, string>>({});
+  const [loadingBlockIds, setLoadingBlockIds] = useState<Set<string>>(new Set());
+
+  // Light annotation layer: refreshed via `GET /sources/:id/annotations`
+  const [quotations, setQuotations] = useState<AnchoredQuotationDto[]>([]);
+  const [codings, setCodings] = useState<Coding[]>([]);
+  const [staging, setStaging] = useState<ResolvedStagingItem[]>([]);
+  const [criteriaGrades, setCriteriaGrades] = useState<Record<string, BinaryVerdict | null>>({});
+
+  // ---- Interactive Reading State ----
+  const [focusedTurn, setFocusedTurn] = useState<number>(1);
+  const [activeQuotationId, setActiveQuotationId] = useState<string | null>(null);
+  const [filterCodeId, setFilterCodeId] = useState<string | null>(null);
+  const [rangeFilter, setRangeFilter] = useState<[number, number] | null>(null);
+  const [multiSelectedTurns, setMultiSelectedTurns] = useState<Set<number>>(new Set());
+  const lastCheckedTurnRef = useRef<number | null>(null);
+  const [expandedFoldIds, setExpandedFoldIds] = useState<Set<string>>(new Set());
+
+  // ---- Popovers & Overlays (ZERO window.prompt) ----
+  const [pendingSelection, setPendingSelection] = useState<PendingSelectionState | null>(null);
+  const [codePicker, setCodePicker] = useState<CodePickerState | null>(null);
+  const [dismissPop, setDismissPop] = useState<DismissPopState | null>(null);
+  const [stageCodePop, setStageCodePop] = useState<StageCodePopState | null>(null);
+  const [snapshotPopRect, setSnapshotPopRect] = useState<DOMRect | null>(null);
+  const [snapshots, setSnapshots] = useState<SnapshotMeta[]>([]);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+
+  // ---- Undo & Toast ----
+  const [undoStack, setUndoStack] = useState<UndoEntry[]>([]);
+  const [toast, setToast] = useState<{ msg: string; isError?: boolean } | null>(null);
+  const toastTimer = useRef<number | null>(null);
+
+  // Polling refs
+  const pollEtagRef = useRef<string | null>(null);
+  const pollBlocksEtagRef = useRef<string | null>(null);
+  const pendingJumpTurnRef = useRef<number | null>(null);
+  const justSelectedAtRef = useRef<number>(0);
+
+  const showToast = useCallback((msg: string, isError = false) => {
+    setToast({ msg, isError });
+    if (toastTimer.current) window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(null), 3200);
+  }, []);
+
+  const pushUndo = useCallback((entry: UndoEntry) => {
+    setUndoStack((prev) => [...prev.slice(-24), entry]);
+  }, []);
+
+  // ---- Derived Lookups (Memoized) ----
+  const turns = useMemo(() => groupBlocksByTurn(blocks), [blocks]);
+
+  const blockToTurn = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const b of blocks) m.set(b.block_id, b.turn_idx);
+    return m;
+  }, [blocks]);
+
+  const codeMap = useMemo(() => {
+    const m = new Map<string, CodeNode>();
+    for (const c of codes) m.set(c.code_id, c);
+    return m;
+  }, [codes]);
+
+  const quotationMap = useMemo(() => buildQuotationLookup(quotations), [quotations]);
+  const codingByQuotation = useMemo(() => buildCodingByQuotation(codings), [codings]);
+
+  const allAnnotations = useMemo<TurnAnnotationItem[]>(() => {
+    const list: TurnAnnotationItem[] = [];
+    for (const c of codings) {
+      const q = quotationMap.get(c.quotation_id);
+      if (q) list.push({ quotation: q, coding: c });
+    }
+    return list;
+  }, [codings, quotationMap]);
+
+  const wholeSourceAnnotations = useMemo(
+    () => allAnnotations.filter((a) => a.quotation.target.kind === "whole_source"),
+    [allAnnotations],
+  );
+
+  // Live-sync turnOutline code_colors & pending_ai_count from current annotations without rebuilding `blocks`
+  const liveTurnOutline = useMemo<TurnOutlineEntry[]>(() => {
+    if (turnOutline.length === 0) return [];
+    const colorsByTurn = new Map<number, string[]>();
+    const aiByTurn = new Map<number, number>();
+
+    for (const { quotation, coding } of allAnnotations) {
+      if (quotation.target.kind === "whole_source") continue;
+      for (const t of turnOutline) {
+        if (targetTouchesTurn(quotation.target, t.turn_idx, blockToTurn)) {
+          const arr = colorsByTurn.get(t.turn_idx) ?? [];
+          for (const cid of coding.code_ids) {
+            const col = codeMap.get(cid)?.color;
+            if (col && !arr.includes(col)) arr.push(col);
+          }
+          colorsByTurn.set(t.turn_idx, arr);
+        }
+      }
+    }
+
+    for (const st of staging) {
+      if (st.status !== "pending") continue;
+      const target = resolveStagingTarget(st, quotationMap);
+      if (!target || target.kind === "whole_source") continue;
+      for (const t of turnOutline) {
+        if (targetTouchesTurn(target, t.turn_idx, blockToTurn)) {
+          aiByTurn.set(t.turn_idx, (aiByTurn.get(t.turn_idx) ?? 0) + 1);
+        }
+      }
+    }
+
+    return turnOutline.map((t) => ({
+      ...t,
+      code_colors: colorsByTurn.get(t.turn_idx) ?? [],
+      pending_ai_count: aiByTurn.get(t.turn_idx) ?? 0,
+    }));
+  }, [turnOutline, allAnnotations, staging, quotationMap, blockToTurn, codeMap]);
+
+  const currentSourceSummaryItem = useMemo(
+    () => summary?.sources.find((s) => s.source_id === activeSourceId) ?? null,
+    [summary, activeSourceId],
+  );
+
+  const pendingStagingCountOnSource = useMemo(
+    () => staging.filter((s) => s.status === "pending").length,
+    [staging],
+  );
+
+  const focusedTurnTarget = useMemo<QuotationTarget | null>(() => {
+    const t = turns.find((x) => x.turn_idx === focusedTurn);
+    if (!t || t.blocks.length === 0) return null;
+    return {
+      kind: "block_range",
+      start_block_id: t.blocks[0].block_id,
+      end_block_id: t.blocks[t.blocks.length - 1].block_id,
+    };
+  }, [turns, focusedTurn]);
+
+  // ---- Data Loading ----
+  const loadProjectMeta = useCallback(async (slug: string) => {
+    const [sum, cb, cr, cal] = await Promise.all([
+      api.getSummary(slug),
+      api.getCodes(slug),
+      api.getCriteria(slug),
+      api.getCalibration(slug),
+    ]);
+    setSummary(sum);
+    setCodes(cb.codes);
+    setCriteria(cr.criteria);
+    setCalibration(cal);
+    return sum;
+  }, []);
+
+  const loadFullSource = useCallback(async (slug: string, sourceId: string) => {
+    const detail = await api.getSourceDetail(slug, sourceId);
+    setActiveSourceId(sourceId);
+    setSourceMeta(detail.meta);
+    setBlocks(detail.blocks);
+    setTurnOutline(detail.turn_outline);
+    setOutlierFlags(detail.outlier_flags);
+    setQuotations(detail.quotations);
+    setCodings(detail.codings);
+    setStaging(detail.staging);
+    setCriteriaGrades(detail.criteria_grades);
+    setFullBlockCache({});
+    setExpandedFoldIds(new Set());
+    setMultiSelectedTurns(new Set());
+    setActiveQuotationId(null);
+    setPendingSelection(null);
+    setRangeFilter(null);
+    const targetTurn = pendingJumpTurnRef.current ?? (detail.turn_outline[0]?.turn_idx ?? 1);
+    pendingJumpTurnRef.current = null;
+    setFocusedTurn(targetTurn);
+    pollEtagRef.current = null;
+    pollBlocksEtagRef.current = null;
+    const sp = new URLSearchParams(window.location.search);
+    sp.set("project", slug);
+    sp.set("source", sourceId);
+    window.history.replaceState(null, "", `?${sp.toString()}`);
+  }, []);
+
+  // Light refresh (NEVER re-fetches or rebuilds `blocks`)
+  const refreshLight = useCallback(
+    async (slug: string, sourceId: string | null) => {
+      const promises: Promise<unknown>[] = [
+        api.getSummary(slug).then(setSummary),
+        api.getCodes(slug).then((cb) => setCodes(cb.codes)),
+        api.getCriteria(slug).then((cr) => setCriteria(cr.criteria)),
+        api.getCalibration(slug).then(setCalibration),
+      ];
+      if (sourceId) {
+        promises.push(
+          api.getSourceAnnotations(slug, sourceId).then((ann) => {
+            setSourceMeta(ann.meta);
+            setQuotations(ann.quotations);
+            setCodings(ann.codings);
+            setStaging(ann.staging);
+            setCriteriaGrades(ann.criteria_grades);
+          }),
+        );
+      }
+      await Promise.all(promises);
+    },
+    [],
+  );
+
+  // Initial bootstrap
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const list = await api.listProjects();
+        if (cancelled) return;
+        setProjects(list);
+        if (list.length > 0) {
+          const sp = new URLSearchParams(window.location.search);
+          const requestedSlug = sp.get("project");
+          const requestedSource = sp.get("source");
+          const initialSlug =
+            requestedSlug && list.some((p) => p.slug === requestedSlug)
+              ? requestedSlug
+              : list[0].slug;
+          setActiveSlug(initialSlug);
+          const sum = await loadProjectMeta(initialSlug);
+          if (!cancelled && sum.sources.length > 0) {
+            const initialSource =
+              requestedSource && sum.sources.some((s) => s.source_id === requestedSource)
+                ? requestedSource
+                : sum.sources[0].source_id;
+            await loadFullSource(initialSlug, initialSource);
+          }
+        }
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "加载工作区失败", true);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [loadProjectMeta, loadFullSource, showToast]);
+
+  // 2-second lightweight polling with `If-None-Match` + `blocks_etag` diffing
+  useEffect(() => {
+    if (!activeSlug) return;
+    let alive = true;
+    const tick = async () => {
+      if (!alive || document.hidden) return;
+      try {
+        const res = await api.poll(activeSlug, {
+          sourceId: activeSourceId,
+          etag: pollEtagRef.current,
+        });
+        if (!alive || !res.changed) return;
+        const prevEtag = pollEtagRef.current;
+        const prevBlocksEtag = pollBlocksEtagRef.current;
+        pollEtagRef.current = res.etagHeader;
+        pollBlocksEtagRef.current = res.cursor.blocks_etag;
+        if (prevEtag === null) return; // initial baseline capture
+
+        if (
+          activeSourceId &&
+          prevBlocksEtag !== null &&
+          res.cursor.blocks_etag !== prevBlocksEtag
+        ) {
+          // Source grew -> reload blocks cleanly
+          await loadFullSource(activeSlug, activeSourceId);
+          await loadProjectMeta(activeSlug);
+        } else {
+          await refreshLight(activeSlug, activeSourceId);
+        }
+      } catch {
+        // silent retry on transient network blip
+      }
+    };
+    const id = window.setInterval(() => void tick(), 2000);
+    return () => {
+      alive = false;
+      window.clearInterval(id);
+    };
+  }, [activeSlug, activeSourceId, loadFullSource, loadProjectMeta, refreshLight]);
+
+  // ---- Navigation Helpers ----
+  const jumpToTurn = useCallback((turnIdx: number) => {
+    setFocusedTurn(turnIdx);
+    const el = document.getElementById(`turn-${turnIdx}`);
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }, []);
+
+  const handleSelectProject = useCallback(
+    async (slug: string) => {
+      setActiveSlug(slug);
+      setActiveSourceId(null);
+      setSourceMeta(null);
+      setBlocks([]);
+      setTurnOutline([]);
+      setOutlierFlags([]);
+      setQuotations([]);
+      setCodings([]);
+      setStaging([]);
+      setCriteriaGrades({});
+      setFilterCodeId(null);
+      pollEtagRef.current = null;
+      pollBlocksEtagRef.current = null;
+      const sum = await loadProjectMeta(slug);
+      if (sum.sources.length > 0) {
+        await loadFullSource(slug, sum.sources[0].source_id);
+      }
+    },
+    [loadProjectMeta, loadFullSource],
+  );
+
+  const handleSelectSource = useCallback(
+    async (sourceId: string) => {
+      if (!activeSlug || sourceId === activeSourceId) return;
+      try {
+        await loadFullSource(activeSlug, sourceId);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "打开轨迹失败", true);
+      }
+    },
+    [activeSlug, activeSourceId, loadFullSource, showToast],
+  );
+
+  // ---- Project & Source Mutations ----
+  const handleCreateProject = useCallback(
+    async (name: string) => {
+      try {
+        const created = await api.createProject({ name });
+        const list = await api.listProjects();
+        setProjects(list);
+        await handleSelectProject(created.slug);
+        showToast(`已创建项目「${created.name}」`);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "创建项目失败", true);
+      }
+    },
+    [handleSelectProject, showToast],
+  );
+
+  const handleImportPath = useCallback(
+    async (filePath: string, importMarks: boolean) => {
+      if (!activeSlug) return;
+      try {
+        const res = await api.importPath(activeSlug, {
+          path: filePath,
+          import_marks: importMarks,
+        });
+        await loadProjectMeta(activeSlug);
+        await loadFullSource(activeSlug, res.meta.source_id);
+        showToast(`已导入：${res.meta.title}`);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "导入失败", true);
+      }
+    },
+    [activeSlug, loadProjectMeta, loadFullSource, showToast],
+  );
+
+  const handleUpdateSourceState = useCallback(
+    async (patch: { review_state?: "unreviewed" | "reviewed" | "deferred"; verdict?: BinaryVerdict | null }) => {
+      if (!activeSlug || !activeSourceId) return;
+      try {
+        const next = await api.updateSourceState(activeSlug, activeSourceId, patch);
+        setSourceMeta(next);
+        await refreshLight(activeSlug, activeSourceId);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "更新轨迹状态失败", true);
+      }
+    },
+    [activeSlug, activeSourceId, refreshLight, showToast],
+  );
+
+  const handleStepSource = useCallback(
+    async (delta: 1 | -1) => {
+      const list = summary?.sources ?? [];
+      if (list.length === 0 || !activeSourceId) return;
+      const idx = list.findIndex((s) => s.source_id === activeSourceId);
+      const nextIdx = Math.max(0, Math.min(list.length - 1, idx + delta));
+      if (nextIdx !== idx) {
+        await handleSelectSource(list[nextIdx].source_id);
+      }
+    },
+    [summary, activeSourceId, handleSelectSource],
+  );
+
+  // ---- On-demand Full Tool Result Loading ----
+  const handleLoadFullBlock = useCallback(
+    async (blockId: string) => {
+      if (!activeSlug || !activeSourceId) return;
+      setLoadingBlockIds((prev) => new Set(prev).add(blockId));
+      try {
+        const full = await api.getFullBlock(activeSlug, activeSourceId, blockId);
+        setFullBlockCache((prev) => ({ ...prev, [blockId]: full.content }));
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "读取完整块失败", true);
+      } finally {
+        setLoadingBlockIds((prev) => {
+          const next = new Set(prev);
+          next.delete(blockId);
+          return next;
+        });
+      }
+    },
+    [activeSlug, activeSourceId, showToast],
+  );
+
+  const handleToggleFold = useCallback((blockId: string) => {
+    setExpandedFoldIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(blockId)) next.delete(blockId);
+      else next.add(blockId);
+      return next;
+    });
+  }, []);
+
+  // ---- Codebook Mutations ----
+  const handleAddCode = useCallback(
+    async (payload: {
+      name: string;
+      parent_id?: string | null;
+      color?: string;
+      definition?: string;
+      templates?: string[];
+      eval_method?: EvalMethod | null;
+    }) => {
+      if (!activeSlug) return;
+      try {
+        await api.addCode(activeSlug, payload);
+        await refreshLight(activeSlug, activeSourceId);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "新建编码失败", true);
+      }
+    },
+    [activeSlug, activeSourceId, refreshLight, showToast],
+  );
+
+  const handleQuickAddCode = useCallback(
+    async (name: string): Promise<CodeNode> => {
+      if (!activeSlug) throw new Error("未选择项目");
+      const created = await api.addCode(activeSlug, {
+        name,
+        color: MUTED_CODE_COLORS[codes.length % MUTED_CODE_COLORS.length],
+      });
+      await refreshLight(activeSlug, activeSourceId);
+      return created;
+    },
+    [activeSlug, activeSourceId, codes.length, refreshLight],
+  );
+
+  const handlePatchCode = useCallback(
+    async (
+      codeId: string,
+      payload: {
+        name?: string;
+        color?: string;
+        definition?: string;
+        templates?: string[];
+        eval_method?: EvalMethod | null;
+        needs_review?: boolean;
+      },
+    ) => {
+      if (!activeSlug) return;
+      try {
+        await api.patchCode(activeSlug, codeId, payload);
+        await refreshLight(activeSlug, activeSourceId);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "更新编码失败", true);
+      }
+    },
+    [activeSlug, activeSourceId, refreshLight, showToast],
+  );
+
+  const handleMergeCodes = useCallback(
+    async (fromCodeId: string, toCodeId: string) => {
+      if (!activeSlug) return;
+      try {
+        const res = await api.mergeCodes(activeSlug, {
+          from_code_id: fromCodeId,
+          to_code_id: toCodeId,
+        });
+        await refreshLight(activeSlug, activeSourceId);
+        showToast(`已合并编码（迁移 ${res.migrated_codings} 条批注）`);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "合并编码失败", true);
+      }
+    },
+    [activeSlug, activeSourceId, refreshLight, showToast],
+  );
+
+  const handleSplitCode = useCallback(
+    async (sourceCodeId: string, newNames: string[], asChildren: boolean) => {
+      if (!activeSlug) return;
+      try {
+        await api.splitCode(activeSlug, {
+          source_code_id: sourceCodeId,
+          new_names: newNames,
+          as_children: asChildren,
+        });
+        await refreshLight(activeSlug, activeSourceId);
+        showToast("已拆分编码，并标记相关旧轨迹待复核");
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "拆分编码失败", true);
+      }
+    },
+    [activeSlug, activeSourceId, refreshLight, showToast],
+  );
+
+  // ---- Coding Mutations + Undo ----
+  const handleUpsertCoding = useCallback(
+    async (
+      target: QuotationTarget,
+      existingQuotationId: string | null,
+      codeIds: string[],
+      memo: string,
+      fields?: OpenFields,
+    ) => {
+      if (!activeSlug || !activeSourceId) return;
+      const prevCoding = existingQuotationId ? codingByQuotation.get(existingQuotationId) : undefined;
+      try {
+        const res = await api.upsertCoding(activeSlug, {
+          source_id: activeSourceId,
+          quotation_id: existingQuotationId ?? undefined,
+          target: existingQuotationId ? undefined : target,
+          code_ids: codeIds,
+          memo,
+          fields,
+        });
+        const slug = activeSlug;
+        const srcId = activeSourceId;
+        pushUndo({
+          label: prevCoding ? "更新批注" : "新增批注",
+          undo: async () => {
+            if (prevCoding) {
+              await api.upsertCoding(slug, {
+                source_id: srcId,
+                quotation_id: prevCoding.quotation_id,
+                code_ids: prevCoding.code_ids,
+                memo: prevCoding.memo,
+                fields: prevCoding.fields,
+              });
+            } else {
+              await api.deleteCoding(slug, res.coding.coding_id);
+            }
+            await refreshLight(slug, srcId);
+          },
+        });
+        setActiveQuotationId(res.quotation.quotation_id);
+        await refreshLight(activeSlug, activeSourceId);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "保存批注失败", true);
+      }
+    },
+    [activeSlug, activeSourceId, codingByQuotation, pushUndo, refreshLight, showToast],
+  );
+
+  const handleUpdateCodingInline = useCallback(
+    async (
+      coding: Coding,
+      patch: { code_ids?: string[]; memo?: string; fields?: OpenFields },
+    ) => {
+      if (!activeSlug || !activeSourceId) return;
+      const prev = { ...coding };
+      try {
+        await api.upsertCoding(activeSlug, {
+          source_id: activeSourceId,
+          quotation_id: coding.quotation_id,
+          code_ids: patch.code_ids ?? coding.code_ids,
+          memo: patch.memo ?? coding.memo,
+          fields: patch.fields,
+        });
+        const slug = activeSlug;
+        const srcId = activeSourceId;
+        pushUndo({
+          label: "修改批注",
+          undo: async () => {
+            await api.upsertCoding(slug, {
+              source_id: srcId,
+              quotation_id: prev.quotation_id,
+              code_ids: prev.code_ids,
+              memo: prev.memo,
+              fields: prev.fields,
+            });
+            await refreshLight(slug, srcId);
+          },
+        });
+        await refreshLight(activeSlug, activeSourceId);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "更新批注失败", true);
+      }
+    },
+    [activeSlug, activeSourceId, pushUndo, refreshLight, showToast],
+  );
+
+  const handleDeleteCoding = useCallback(
+    async (codingId: string) => {
+      if (!activeSlug || !activeSourceId) return;
+      const targetCoding = codings.find((c) => c.coding_id === codingId);
+      const targetQuote = targetCoding ? quotationMap.get(targetCoding.quotation_id) : undefined;
+      try {
+        const deleted = await api.deleteCoding(activeSlug, codingId);
+        const slug = activeSlug;
+        const srcId = activeSourceId;
+        pushUndo({
+          label: "删除批注",
+          undo: async () => {
+            await api.restoreCoding(slug, {
+              coding: deleted,
+              quotation: targetQuote,
+            });
+            await refreshLight(slug, srcId);
+          },
+        });
+        if (activeQuotationId === targetCoding?.quotation_id) {
+          setActiveQuotationId(null);
+        }
+        await refreshLight(activeSlug, activeSourceId);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "删除批注失败", true);
+      }
+    },
+    [activeSlug, activeSourceId, codings, quotationMap, activeQuotationId, pushUndo, refreshLight, showToast],
+  );
+
+  const handleApplyCodeToFocused = useCallback(
+    async (codeId: string) => {
+      if (!focusedTurnTarget || !activeSlug || !activeSourceId) return;
+      const existing = allAnnotations.find(
+        (a) =>
+          a.quotation.target.kind === "block_range" &&
+          focusedTurnTarget.kind === "block_range" &&
+          a.quotation.target.start_block_id === focusedTurnTarget.start_block_id &&
+          a.quotation.target.end_block_id === focusedTurnTarget.end_block_id,
+      );
+      const nextIds = existing
+        ? existing.coding.code_ids.includes(codeId)
+          ? existing.coding.code_ids
+          : [...existing.coding.code_ids, codeId]
+        : [codeId];
+      await handleUpsertCoding(
+        focusedTurnTarget,
+        existing?.quotation.quotation_id ?? null,
+        nextIds,
+        existing?.coding.memo ?? "",
+      );
+    },
+    [focusedTurnTarget, activeSlug, activeSourceId, allAnnotations, handleUpsertCoding],
+  );
+
+  // ---- Staging Decisions + Undo ----
+  const executeStagingDecision = useCallback(
+    async (
+      item: ResolvedStagingItem,
+      action: "approve" | "reassign" | "dismiss",
+      opts?: { confirmedCodeId?: string; rationale?: string },
+    ) => {
+      if (!activeSlug) return;
+      try {
+        const res = await api.decideStaging(activeSlug, item.staging_id, {
+          action,
+          confirmed_code_id: opts?.confirmedCodeId,
+          rationale: opts?.rationale,
+        });
+        const slug = activeSlug;
+        const srcId = activeSourceId;
+        pushUndo({
+          label: action === "dismiss" ? "拒为噪音" : action === "reassign" ? "改判 AI 建议" : "采纳 AI 建议",
+          undo: async () => {
+            if (res.previous_coding) {
+              await api.restoreCoding(slug, { coding: res.previous_coding });
+            } else if (res.applied_coding) {
+              await api.deleteCoding(slug, res.applied_coding.coding_id);
+            }
+            await api.retractStaging(slug, item.staging_id);
+            await refreshLight(slug, srcId);
+          },
+        });
+        await refreshLight(activeSlug, activeSourceId);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "审校操作失败", true);
+      }
+    },
+    [activeSlug, activeSourceId, pushUndo, refreshLight, showToast],
+  );
+
+  const handleApproveStaging = useCallback(
+    (item: ResolvedStagingItem, anchorRect: DOMRect) => {
+      // If proposal has only suggested_code_name (no code_id yet) and isn't merge_conflict/criteria_proposal,
+      // open inline code resolver popover so user picks an existing code or creates one explicitly!
+      if (
+        item.kind !== "merge_conflict" &&
+        item.kind !== "criteria_proposal" &&
+        !item.suggested_code_id &&
+        item.suggested_code_name
+      ) {
+        setStageCodePop({ rect: anchorRect, mode: "approve_named", item });
+        return;
+      }
+      void executeStagingDecision(item, "approve", {
+        confirmedCodeId: item.suggested_code_id ?? undefined,
+      });
+    },
+    [executeStagingDecision],
+  );
+
+  const handleReassignStaging = useCallback((item: ResolvedStagingItem, anchorRect: DOMRect) => {
+    setStageCodePop({ rect: anchorRect, mode: "reassign", item });
+  }, []);
+
+  const handleDismissStaging = useCallback((item: ResolvedStagingItem, anchorRect: DOMRect) => {
+    setDismissPop({ rect: anchorRect, item });
+  }, []);
+
+  const handleBatchApproveStaging = useCallback(
+    async (items: ResolvedStagingItem[]) => {
+      for (const item of items) {
+        if (
+          item.kind !== "merge_conflict" &&
+          item.kind !== "criteria_proposal" &&
+          !item.suggested_code_id
+        ) {
+          continue;
+        }
+        await executeStagingDecision(item, "approve", {
+          confirmedCodeId: item.suggested_code_id ?? undefined,
+        });
+      }
+      showToast(`已批量处理 ${items.length} 条建议`);
+    },
+    [executeStagingDecision, showToast],
+  );
+
+  const handleBatchDismissStaging = useCallback(
+    async (items: ResolvedStagingItem[]) => {
+      for (const item of items) {
+        await executeStagingDecision(item, "dismiss");
+      }
+      showToast(`已批量拒为噪音 ${items.length} 条`);
+    },
+    [executeStagingDecision, showToast],
+  );
+
+  // ---- Criteria (EvalGen) ----
+  const handleAddCriterion = useCallback(
+    async (payload: { title: string; description: string; eval_method: EvalMethod }) => {
+      if (!activeSlug) return;
+      try {
+        await api.addCriterion(activeSlug, payload);
+        await refreshLight(activeSlug, activeSourceId);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "新建标准失败", true);
+      }
+    },
+    [activeSlug, activeSourceId, refreshLight, showToast],
+  );
+
+  const handlePatchCriterion = useCallback(
+    async (
+      criterionId: string,
+      payload: { title?: string; description?: string; eval_method?: EvalMethod },
+    ) => {
+      if (!activeSlug) return;
+      try {
+        await api.patchCriterion(activeSlug, criterionId, payload);
+        await refreshLight(activeSlug, activeSourceId);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "更新标准失败", true);
+      }
+    },
+    [activeSlug, activeSourceId, refreshLight, showToast],
+  );
+
+  const handleDeleteCriterion = useCallback(
+    async (criterionId: string) => {
+      if (!activeSlug) return;
+      try {
+        await api.deleteCriterion(activeSlug, criterionId);
+        await refreshLight(activeSlug, activeSourceId);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "删除标准失败", true);
+      }
+    },
+    [activeSlug, activeSourceId, refreshLight, showToast],
+  );
+
+  const handleGradeCriterion = useCallback(
+    async (criterionId: string, grade: BinaryVerdict | null) => {
+      if (!activeSlug || !activeSourceId) return;
+      try {
+        await api.gradeCriterion(activeSlug, criterionId, {
+          source_id: activeSourceId,
+          grade,
+        });
+        await refreshLight(activeSlug, activeSourceId);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "打分失败", true);
+      }
+    },
+    [activeSlug, activeSourceId, refreshLight, showToast],
+  );
+
+  // ---- Undo ----
+  const handleUndo = useCallback(async () => {
+    const last = undoStack[undoStack.length - 1];
+    if (!last) return;
+    setUndoStack((prev) => prev.slice(0, -1));
+    try {
+      await last.undo();
+      showToast(`已撤销：${last.label}`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "撤销失败", true);
+    }
+  }, [undoStack, showToast]);
+
+  // ---- Snapshots ----
+  const openSnapshotsPopover = useCallback(
+    async (rect: DOMRect) => {
+      if (!activeSlug) return;
+      if (snapshotPopRect) {
+        setSnapshotPopRect(null);
+        return;
+      }
+      try {
+        const list = await api.listSnapshots(activeSlug);
+        setSnapshots(list);
+        setSnapshotPopRect(rect);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "读取快照列表失败", true);
+      }
+    },
+    [activeSlug, snapshotPopRect, showToast],
+  );
+
+  // ---- Code Picker Helpers ----
+  const openCodePicker = useCallback(
+    (target: QuotationTarget, existingQuotationId: string | null, anchorRect: DOMRect) => {
+      const existing = existingQuotationId ? codingByQuotation.get(existingQuotationId) : undefined;
+      setCodePicker({
+        rect: anchorRect,
+        target,
+        existingQuotationId,
+        existingCodeIds: existing?.code_ids ?? [],
+        existingMemo: existing?.memo ?? "",
+      });
+    },
+    [codingByQuotation],
+  );
+
+  const handleOpenWholeCodePicker = useCallback(
+    (existingQuotationId: string | null, anchorRect: DOMRect) => {
+      openCodePicker({ kind: "whole_source" }, existingQuotationId, anchorRect);
+    },
+    [openCodePicker],
+  );
+
+  // ---- Multi-turn Selection ----
+  const handleToggleMultiSelect = useCallback((turnIdx: number, shiftKey: boolean) => {
+    setMultiSelectedTurns((prev) => {
+      const next = new Set(prev);
+      if (shiftKey && lastCheckedTurnRef.current !== null) {
+        const lo = Math.min(lastCheckedTurnRef.current, turnIdx);
+        const hi = Math.max(lastCheckedTurnRef.current, turnIdx);
+        for (let i = lo; i <= hi; i++) next.add(i);
+      } else if (next.has(turnIdx)) {
+        next.delete(turnIdx);
+      } else {
+        next.add(turnIdx);
+      }
+      lastCheckedTurnRef.current = turnIdx;
+      return next;
+    });
+  }, []);
+
+  const handleCodeSelectedTurns = useCallback(
+    (anchorRect: DOMRect) => {
+      if (multiSelectedTurns.size === 0) return;
+      const sorted = Array.from(multiSelectedTurns).sort((a, b) => a - b);
+      const firstTurn = turns.find((t) => t.turn_idx === sorted[0]);
+      const lastTurn = turns.find((t) => t.turn_idx === sorted[sorted.length - 1]);
+      if (!firstTurn || !lastTurn) return;
+      const startId = firstTurn.blocks[0].block_id;
+      const endId = lastTurn.blocks[lastTurn.blocks.length - 1].block_id;
+      openCodePicker(
+        { kind: "block_range", start_block_id: startId, end_block_id: endId },
+        null,
+        anchorRect,
+      );
+    },
+    [multiSelectedTurns, turns, openCodePicker],
+  );
+
+  // ---- Text-Span Selection with `pending-highlight` Guard ----
+  const handleStageMouseUp = useCallback(() => {
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || !sel.toString().trim()) {
+      // Do NOT clear pendingSelection if codePicker is already open!
+      if (!codePicker) setPendingSelection(null);
+      return;
+    }
+    const anchorNode = sel.anchorNode;
+    const anchorEl =
+      anchorNode instanceof HTMLElement ? anchorNode : anchorNode?.parentElement ?? null;
+    const blockContainer = anchorEl?.closest<HTMLElement>("[data-block-id]");
+    if (!blockContainer) {
+      if (!codePicker) setPendingSelection(null);
+      return;
+    }
+    const blockId = blockContainer.dataset.blockId;
+    if (!blockId) return;
+
+    const extracted = extractSelectionTarget(blockContainer, blockId, sel);
+    if (!extracted) return;
+
+    const isTruncated = blockContainer.dataset.truncated === "true";
+    justSelectedAtRef.current = Date.now();
+    setPendingSelection({
+      target: extracted.target,
+      rect: extracted.rect,
+      truncatedBlockId: isTruncated ? blockId : undefined,
+    });
+  }, [codePicker]);
+
+  const handleClickQuotation = useCallback((qid: string) => {
+    setActiveQuotationId(qid);
+    setRightTab("focus");
+    setRightFolded(false);
+  }, []);
+
+  // ---- Search Hit Jump ----
+  const handleSearch = useCallback(
+    (q: string, opts: { project?: string; role?: string }) =>
+      api.search(q, { ...opts, limit: 30 }),
+    [],
+  );
+
+  const handleSelectSearchHit = useCallback(
+    async (hit: SearchHitDto) => {
+      pendingJumpTurnRef.current = hit.turn_idx;
+      if (hit.project_slug !== activeSlug) {
+        setActiveSlug(hit.project_slug);
+        await loadProjectMeta(hit.project_slug);
+      }
+      if (hit.source_id !== activeSourceId || hit.project_slug !== activeSlug) {
+        await loadFullSource(hit.project_slug, hit.source_id);
+      }
+      window.setTimeout(() => jumpToTurn(hit.turn_idx), 60);
+    },
+    [activeSlug, activeSourceId, loadProjectMeta, loadFullSource, jumpToTurn],
+  );
+
+  // ---- Global Keyboard Shortcuts ----
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setSearchOpen((v) => !v);
+        return;
+      }
+
+      const target = e.target as HTMLElement | null;
+      const isTyping =
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable);
+
+      if (e.key === "Escape") {
+        setCodePicker(null);
+        setDismissPop(null);
+        setStageCodePop(null);
+        setSnapshotPopRect(null);
+        setPendingSelection(null);
+        setSearchOpen(false);
+        setHelpOpen(false);
+        return;
+      }
+      if (isTyping || e.ctrlKey || e.metaKey || e.altKey) return;
+
+      if (e.key === "j") {
+        e.preventDefault();
+        const idx = turns.findIndex((t) => t.turn_idx === focusedTurn);
+        const next = turns[Math.min(turns.length - 1, idx + 1)];
+        if (next) jumpToTurn(next.turn_idx);
+      } else if (e.key === "k") {
+        e.preventDefault();
+        const idx = turns.findIndex((t) => t.turn_idx === focusedTurn);
+        const prev = turns[Math.max(0, idx - 1)];
+        if (prev) jumpToTurn(prev.turn_idx);
+      } else if (e.key === "J") {
+        e.preventDefault();
+        void handleStepSource(1);
+      } else if (e.key === "K") {
+        e.preventDefault();
+        void handleStepSource(-1);
+      } else if (e.key === "o") {
+        e.preventDefault();
+        const cur = turns.find((t) => t.turn_idx === focusedTurn);
+        if (!cur) return;
+        const foldables = cur.blocks.filter((b) => b.kind !== "message");
+        if (foldables.length === 0) return;
+        setExpandedFoldIds((prev) => {
+          const next = new Set(prev);
+          const anyClosed = foldables.some((b) => !next.has(b.block_id));
+          for (const b of foldables) {
+            if (anyClosed) next.add(b.block_id);
+            else next.delete(b.block_id);
+          }
+          return next;
+        });
+      } else if (e.key === "c") {
+        e.preventDefault();
+        if (!focusedTurnTarget) return;
+        const el = document.getElementById(`turn-${focusedTurn}`);
+        const rect = el?.getBoundingClientRect() ?? new DOMRect(window.innerWidth / 2 - 160, 140, 10, 10);
+        openCodePicker(focusedTurnTarget, null, rect);
+      } else if (e.key === "f") {
+        e.preventDefault();
+        void handleUpdateSourceState({
+          review_state: sourceMeta?.review_state === "deferred" ? "unreviewed" : "deferred",
+        });
+      } else if (e.key === " ") {
+        e.preventDefault();
+        void (async () => {
+          await handleUpdateSourceState({ review_state: "reviewed" });
+          await handleStepSource(1);
+        })();
+      } else if (e.key === "m") {
+        e.preventDefault();
+        setScanAllMargin((v) => !v);
+      } else if (e.key === "a") {
+        e.preventDefault();
+        setAiEnabled((v) => !v);
+      } else if (e.key === "u") {
+        e.preventDefault();
+        void handleUndo();
+      } else if (e.key === "?") {
+        e.preventDefault();
+        setHelpOpen((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [
+    turns,
+    focusedTurn,
+    focusedTurnTarget,
+    sourceMeta,
+    jumpToTurn,
+    handleStepSource,
+    openCodePicker,
+    handleUpdateSourceState,
+    handleUndo,
+  ]);
+
+  // Close transient popovers on outside click (never clobber an active drag selection)
+  const closeTransientPopovers = useCallback(() => {
+    setCodePicker(null);
+    setDismissPop(null);
+    setStageCodePop(null);
+    setSnapshotPopRect(null);
+    const sel = window.getSelection();
+    const hasLiveSelection = Boolean(sel && !sel.isCollapsed && sel.toString().trim());
+    if (!hasLiveSelection && Date.now() - justSelectedAtRef.current > 180) {
+      setPendingSelection(null);
+    }
+  }, []);
+
+  const progress = summary?.progress;
+
+  return (
+    <div className="shell" onClick={closeTransientPopovers}>
+      {/* Left Column 1: Projects, Sources, Turn Outline */}
+      <LeftSourceNav
+        folded={left1Folded}
+        onFoldChange={setLeft1Folded}
+        width={left1Width}
+        onWidthChange={setLeft1Width}
+        projects={projects}
+        activeSlug={activeSlug}
+        onSelectProject={(s) => void handleSelectProject(s)}
+        onCreateProject={handleCreateProject}
+        onImportPath={handleImportPath}
+        sources={summary?.sources ?? []}
+        activeSourceId={activeSourceId}
+        onSelectSource={(id) => void handleSelectSource(id)}
+        turnOutline={liveTurnOutline}
+        focusedTurn={focusedTurn}
+        onJumpTurn={jumpToTurn}
+        aiEnabled={aiEnabled}
+      />
+
+      {/* Left Column 2: Flat Recursive Code Tree */}
+      <LeftCodeTree
+        folded={left2Folded}
+        onFoldChange={setLeft2Folded}
+        width={left2Width}
+        onWidthChange={setLeft2Width}
+        codes={codes}
+        codings={codings}
+        activeFilterCodeId={filterCodeId}
+        onToggleFilterCode={setFilterCodeId}
+        onApplyCodeToFocused={(cid) => void handleApplyCodeToFocused(cid)}
+        onAddCode={handleAddCode}
+        onPatchCode={handlePatchCode}
+        onMergeCodes={handleMergeCodes}
+        onSplitCode={handleSplitCode}
+      />
+
+      {/* Center Reading Canvas (ZERO permanent top bar) */}
+      <main className="center">
+        {/* Whisper-quiet top-right utility pill */}
+        <div
+          className="whisper-corner"
+          onClick={(e) => e.stopPropagation()}
+          data-testid="whisper-corner"
+        >
+          {progress && (
+            <span className="w-progress" title="已审阅 / 总计 · 暂缓">
+              已看 {progress.reviewed}/{progress.total}
+              {progress.deferred > 0 ? ` · 暂缓 ${progress.deferred}` : ""}
+            </span>
+          )}
+          <span className="w-sep" />
+          <button
+            type="button"
+            className="w-pill"
+            onClick={() => setSearchOpen(true)}
+            title="跨项目全文搜索 (Ctrl+K)"
+            data-testid="open-search-btn"
+          >
+            <SearchIcon size={11} />
+            <span>⌘K</span>
+          </button>
+          <button
+            type="button"
+            className={`w-pill${scanAllMargin ? " on" : ""}`}
+            onClick={() => setScanAllMargin((v) => !v)}
+            title="切换随文边注（方案 1 全文扫视模式，快捷键 m）"
+            data-testid="toggle-scan-margin"
+          >
+            随文边注
+          </button>
+          <button
+            type="button"
+            className={`w-pill${aiEnabled ? " ai-active" : ""}`}
+            onClick={() => setAiEnabled((v) => !v)}
+            title="开启/关闭 AI 辅助建议层（默认关闭零干扰，快捷键 a）"
+            data-testid="toggle-ai-btn"
+          >
+            {aiEnabled && <SparkleIcon size={11} />}
+            <span>
+              AI 建议{aiEnabled && pendingStagingCountOnSource > 0 ? ` ${pendingStagingCountOnSource}` : ""}
+            </span>
+          </button>
+          {activeSlug && (
+            <button
+              type="button"
+              className="w-pill"
+              data-testid="snapshot-btn"
+              onClick={(e) => void openSnapshotsPopover(e.currentTarget.getBoundingClientRect())}
+              title="保存或恢复轻量 QDA 快照"
+            >
+              快照
+            </button>
+          )}
+          {sourceMeta && (
+            <>
+              <span className="w-sep" />
+              <button
+                type="button"
+                className={`w-pill${sourceMeta.review_state === "deferred" ? " on" : ""}`}
+                onClick={() =>
+                  void handleUpdateSourceState({
+                    review_state: sourceMeta.review_state === "deferred" ? "unreviewed" : "deferred",
+                  })
+                }
+                title="暂缓当前轨迹 (f)"
+              >
+                暂缓
+              </button>
+              <button
+                type="button"
+                className={`w-pill${sourceMeta.review_state === "reviewed" ? " on" : ""}`}
+                onClick={() =>
+                  void handleUpdateSourceState({
+                    review_state: sourceMeta.review_state === "reviewed" ? "unreviewed" : "reviewed",
+                  })
+                }
+                title="标记已看 (Space)"
+              >
+                已看
+              </button>
+            </>
+          )}
+          {undoStack.length > 0 && (
+            <button
+              type="button"
+              className="w-pill"
+              onClick={() => void handleUndo()}
+              title={`撤销：${undoStack[undoStack.length - 1]?.label ?? ""} (u)`}
+              data-testid="undo-btn"
+            >
+              撤销
+            </button>
+          )}
+          <button
+            type="button"
+            className="w-pill"
+            onClick={() => setHelpOpen(true)}
+            title="快捷键一览 (?)"
+          >
+            ?
+          </button>
+        </div>
+
+        {/* Optional horizontal DSH strip ONLY when user pops it to Top */}
+        {dshDock === "top" && liveTurnOutline.length > 0 && (
+          <TopDshDock
+            turnOutline={liveTurnOutline}
+            focusedTurn={focusedTurn}
+            dshScale={dshScale}
+            onChangeDshScale={setDshScale}
+            onChangeDshDock={setDshDock}
+            onJumpTurn={jumpToTurn}
+          />
+        )}
+
+        {/* Quiet Multi-Turn Selection Banner */}
+        {multiSelectedTurns.size > 0 && (
+          <div className="quiet-banner" onClick={(e) => e.stopPropagation()}>
+            <span>
+              已选中 {multiSelectedTurns.size} 个轮次（#
+              {Math.min(...Array.from(multiSelectedTurns))}–#
+              {Math.max(...Array.from(multiSelectedTurns))}）
+            </span>
+            <div style={{ display: "flex", gap: 6 }}>
+              <button
+                type="button"
+                className="flat-btn primary"
+                data-testid="multi-turn-code-btn"
+                onClick={(e) => handleCodeSelectedTurns(e.currentTarget.getBoundingClientRect())}
+              >
+                给区间贴码
+              </button>
+              <button
+                type="button"
+                className="flat-btn"
+                onClick={() => setMultiSelectedTurns(new Set())}
+              >
+                取消选择
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Main Viewport + Bound Navigation Pair */}
+        <div className="stage-wrap">
+          <div
+            className={`stage-scroll${
+              dshDock === "attached"
+                ? navSnapSide === "left"
+                  ? " pad-dsh-left"
+                  : " pad-dsh-right"
+                : ""
+            }`}
+            onMouseUp={handleStageMouseUp}
+          >
+            {!sourceMeta ? (
+              <div className="empty-state">
+                <h2>Tracecraft 标注工作台</h2>
+                <p>
+                  在左侧新建或选择项目，然后点击「导入」填入本机 Alt Theory / Codex / agy / Markdown
+                  轨迹路径，或使用终端运行 <code>tracecraft import &lt;path&gt;</code>。
+                </p>
+              </div>
+            ) : (
+              <div className={`stage-inner${scanAllMargin ? " scan-margin" : ""}`}>
+                <DocHeader
+                  meta={sourceMeta}
+                  outlierFlags={outlierFlags}
+                  needsDriftRereview={Boolean(currentSourceSummaryItem?.needs_drift_rereview)}
+                  wholeSourceAnnotations={wholeSourceAnnotations}
+                  codeMap={codeMap}
+                  onUpdateVerdict={(v) => handleUpdateSourceState({ verdict: v })}
+                  onOpenWholeCodePicker={handleOpenWholeCodePicker}
+                  onClickQuotation={handleClickQuotation}
+                  onUpdateCoding={handleUpdateCodingInline}
+                />
+
+                {turns.map((turn, idx) => {
+                  const prevModel = idx > 0 ? turns[idx - 1].model : null;
+                  const turnAnns = allAnnotations.filter((a) =>
+                    targetTouchesTurn(a.quotation.target, turn.turn_idx, blockToTurn),
+                  );
+                  const turnStaging = staging.filter((s) => {
+                    if (s.status !== "pending") return false;
+                    const t = resolveStagingTarget(s, quotationMap);
+                    if (!t) return idx === 0;
+                    if (t.kind === "whole_source") return idx === 0;
+                    return targetTouchesTurn(t, turn.turn_idx, blockToTurn);
+                  });
+
+                  const outsideRange =
+                    rangeFilter !== null &&
+                    (turn.turn_idx < rangeFilter[0] || turn.turn_idx > rangeFilter[1]);
+                  const dimmedByCode =
+                    filterCodeId !== null &&
+                    !turnAnns.some((a) => a.coding.code_ids.includes(filterCodeId));
+
+                  return (
+                    <TurnRow
+                      key={turn.turn_idx}
+                      turn={turn}
+                      prevModel={prevModel}
+                      focused={focusedTurn === turn.turn_idx}
+                      multiSelected={multiSelectedTurns.has(turn.turn_idx)}
+                      dimmed={outsideRange || dimmedByCode}
+                      scanAllMargin={scanAllMargin}
+                      aiEnabled={aiEnabled}
+                      annotations={turnAnns}
+                      pendingStaging={turnStaging}
+                      codeMap={codeMap}
+                      blockToTurn={blockToTurn}
+                      activeQuotationId={activeQuotationId}
+                      pendingSpan={pendingSelection?.target ?? null}
+                      fullBlockCache={fullBlockCache}
+                      loadingBlockIds={loadingBlockIds}
+                      expandedFoldIds={expandedFoldIds}
+                      onToggleFold={handleToggleFold}
+                      onLoadFullBlock={(bid) => void handleLoadFullBlock(bid)}
+                      onFocusTurn={setFocusedTurn}
+                      onToggleMultiSelect={handleToggleMultiSelect}
+                      onClickQuotation={handleClickQuotation}
+                      onOpenCodePicker={openCodePicker}
+                      onUpdateCoding={handleUpdateCodingInline}
+                      onDeleteCoding={handleDeleteCoding}
+                      onApproveStaging={handleApproveStaging}
+                      onReassignStaging={handleReassignStaging}
+                      onDismissStaging={handleDismissStaging}
+                    />
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Coupled ScrubRail + Collapsible DSH Strip (snaps Left OR Right together) */}
+          <CoupledNavPair
+            turnOutline={liveTurnOutline}
+            focusedTurn={focusedTurn}
+            aiEnabled={aiEnabled}
+            snapSide={navSnapSide}
+            onToggleSnapSide={() => setNavSnapSide((s) => (s === "right" ? "left" : "right"))}
+            dshDock={dshDock}
+            onChangeDshDock={setDshDock}
+            dshScale={dshScale}
+            onChangeDshScale={setDshScale}
+            onJumpTurn={jumpToTurn}
+            rangeFilter={rangeFilter}
+            onSetRangeFilter={setRangeFilter}
+          />
+        </div>
+      </main>
+
+      {/* Right Unified Rail: Margin Focus / EvalGen Per-Criteria / All & Batch Inbox */}
+      <RightRail
+        folded={rightFolded}
+        onFoldChange={setRightFolded}
+        width={rightWidth}
+        onWidthChange={setRightWidth}
+        activeTab={rightTab}
+        onTabChange={setRightTab}
+        focusedTurn={focusedTurn}
+        activeQuotationId={activeQuotationId}
+        onFocusQuotation={handleClickQuotation}
+        onJumpTurn={jumpToTurn}
+        annotations={allAnnotations}
+        quotationMap={quotationMap}
+        codeMap={codeMap}
+        blockToTurn={blockToTurn}
+        aiEnabled={aiEnabled}
+        staging={staging}
+        criteria={criteria}
+        criteriaGrades={criteriaGrades}
+        calibration={calibration}
+        onUpdateCoding={handleUpdateCodingInline}
+        onDeleteCoding={handleDeleteCoding}
+        onOpenCodePicker={openCodePicker}
+        onApproveStaging={handleApproveStaging}
+        onReassignStaging={handleReassignStaging}
+        onDismissStaging={handleDismissStaging}
+        onBatchApproveStaging={handleBatchApproveStaging}
+        onBatchDismissStaging={handleBatchDismissStaging}
+        onAddCriterion={handleAddCriterion}
+        onPatchCriterion={handlePatchCriterion}
+        onDeleteCriterion={handleDeleteCriterion}
+        onGradeCriterion={handleGradeCriterion}
+        hasSource={Boolean(sourceMeta)}
+        focusedTurnTarget={focusedTurnTarget}
+      />
+
+      {/* Floating Selection Bar (`pending-highlight` guard keeps selection visible!) */}
+      {pendingSelection && !codePicker && (
+        <div
+          className="sel-bar"
+          data-testid="selection-bar"
+          style={{
+            left: Math.max(12, Math.min(window.innerWidth - 220, pendingSelection.rect.left)),
+            top: Math.max(12, pendingSelection.rect.top - 38),
+          }}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={(e) => e.stopPropagation()}
+        >
+          {pendingSelection.truncatedBlockId ? (
+            <button
+              type="button"
+              onClick={async () => {
+                const bid = pendingSelection.truncatedBlockId!;
+                setPendingSelection(null);
+                await handleLoadFullBlock(bid);
+                showToast("已加载完整工具结果，请重新划词标注");
+              }}
+            >
+              先加载完整内容再标注
+            </button>
+          ) : (
+            <button
+              type="button"
+              data-testid="selection-code-btn"
+              onClick={() => {
+                openCodePicker(pendingSelection.target, null, pendingSelection.rect);
+              }}
+            >
+              + 给划词贴码
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setPendingSelection(null);
+              window.getSelection()?.removeAllRanges();
+            }}
+          >
+            取消
+          </button>
+        </div>
+      )}
+
+      {/* Anchored Code Picker Popover */}
+      {codePicker && (
+        <CodePickerPopover
+          rect={codePicker.rect}
+          target={codePicker.target}
+          existingCodeIds={codePicker.existingCodeIds}
+          existingMemo={codePicker.existingMemo}
+          codes={codes}
+          onClose={() => {
+            setCodePicker(null);
+            setPendingSelection(null);
+            setMultiSelectedTurns(new Set());
+          }}
+          onSave={(codeIds, memo) =>
+            handleUpsertCoding(
+              codePicker.target,
+              codePicker.existingQuotationId,
+              codeIds,
+              memo,
+            )
+          }
+          onQuickAddCode={handleQuickAddCode}
+        />
+      )}
+
+      {/* Inline Dismiss-Noise Rationale Popover (ZERO window.prompt) */}
+      {dismissPop && (
+        <DismissNoisePopover
+          rect={dismissPop.rect}
+          item={dismissPop.item}
+          onClose={() => setDismissPop(null)}
+          onConfirm={(rationale) =>
+            executeStagingDecision(dismissPop.item, "dismiss", {
+              rationale: rationale || undefined,
+            })
+          }
+        />
+      )}
+
+      {/* Inline Reassign / Named-Candidate Staging Code Resolver */}
+      {stageCodePop && (
+        <StagingCodeResolvePopover
+          rect={stageCodePop.rect}
+          mode={stageCodePop.mode}
+          item={stageCodePop.item}
+          codes={codes}
+          onClose={() => setStageCodePop(null)}
+          onConfirm={(confirmedCodeId) =>
+            executeStagingDecision(
+              stageCodePop.item,
+              stageCodePop.mode === "reassign" ? "reassign" : "approve",
+              { confirmedCodeId },
+            )
+          }
+          onCreateAndConfirm={async (newName, color) => {
+            if (!activeSlug) return;
+            const created = await api.addCode(activeSlug, { name: newName, color });
+            await executeStagingDecision(
+              stageCodePop.item,
+              stageCodePop.mode === "reassign" ? "reassign" : "approve",
+              { confirmedCodeId: created.code_id },
+            );
+          }}
+        />
+      )}
+
+      {/* Lightweight Snapshot Popover */}
+      {snapshotPopRect && activeSlug && (
+        <SnapshotPopover
+          rect={snapshotPopRect}
+          snapshots={snapshots}
+          onClose={() => setSnapshotPopRect(null)}
+          onSaveSnapshot={async (name, note) => {
+            await api.saveSnapshot(activeSlug, { name, note: note || undefined });
+            const list = await api.listSnapshots(activeSlug);
+            setSnapshots(list);
+            showToast(`已保存快照「${name}」`);
+          }}
+          onRestoreSnapshot={async (snapshotId) => {
+            const res = await api.restoreSnapshot(activeSlug, snapshotId);
+            await refreshLight(activeSlug, activeSourceId);
+            showToast(`已恢复快照「${res.restored.name}」（已自动备份当前状态）`);
+          }}
+          onDiffSnapshot={(snapshotId) => api.diffSnapshot(activeSlug, snapshotId)}
+        />
+      )}
+
+      {/* Ctrl+K Cross-Project Search Palette */}
+      {searchOpen && (
+        <SearchPalette
+          projects={projects}
+          activeSlug={activeSlug}
+          onClose={() => setSearchOpen(false)}
+          onSearch={handleSearch}
+          onSelectHit={(hit) => void handleSelectSearchHit(hit)}
+        />
+      )}
+
+      {/* Shortcuts Help Popover */}
+      {helpOpen && <ShortcutsHelpPopover onClose={() => setHelpOpen(false)} />}
+
+      {/* Quiet Toast */}
+      {toast && (
+        <div className={`toast${toast.isError ? " error" : ""}`} role="status">
+          <span>{toast.msg}</span>
+        </div>
+      )}
+    </div>
+  );
+};

@@ -1,0 +1,356 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+
+import { WorkspaceStore } from "../../core/dist/index.js";
+import { importPathIntoStore } from "../../adapters/dist/index.js";
+import { createTracecraftServer } from "../../cli/dist/server.js";
+
+async function loadPlaywright() {
+  try {
+    return await import("playwright");
+  } catch {
+    const globalRoot = execFileSync(
+      process.platform === "win32" ? "cmd.exe" : "npm",
+      process.platform === "win32" ? ["/c", "npm", "root", "-g"] : ["root", "-g"],
+      { encoding: "utf8" },
+    ).trim();
+    const entry = path.join(globalRoot, "playwright", "index.mjs");
+    if (fs.existsSync(entry)) return await import(pathToFileURL(entry).href);
+    const cjs = path.join(globalRoot, "playwright", "index.js");
+    return await import(pathToFileURL(cjs).href);
+  }
+}
+
+const screenshotDir = process.env.E2E_SCREENSHOT_DIR || null;
+if (screenshotDir) fs.mkdirSync(screenshotDir, { recursive: true });
+
+const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "tracecraft-wp4-e2e-"));
+const dataRoot = path.join(tmpRoot, "data");
+const indexPath = path.join(tmpRoot, "index.sqlite");
+const fixtureDir = path.join(tmpRoot, "fixtures");
+fs.mkdirSync(fixtureDir, { recursive: true });
+
+// Create a rich synthetic multi-turn JSONL fixture with thinking, tool_call, >40KB tool_result, and Markdown
+const middleMarker = "MIDDLE_FULL_BLOCK_MARKER_99182";
+const bigOutput =
+  "HEAD_PREVIEW_START\n" +
+  "A".repeat(20_000) +
+  `\n${middleMarker}\n` +
+  "B".repeat(20_000) +
+  "\nTAIL_PREVIEW_END";
+
+const jsonlLines = [
+  JSON.stringify({
+    role: "user",
+    content: "请比较 Archer 的分析性二元论与 Giddens 的结构化理论，不要强行折中。",
+    duration_ms: 420,
+    output_tokens: 38,
+  }),
+  JSON.stringify({
+    role: "assistant",
+    thinking: "需要严格区分 Archer 的时间分离（morphogenesis）与 Giddens 的本体论互构，避免套话。",
+    tool_calls: [{ id: "tc_1", name: "read_notes", arguments: { topic: "archer-vs-giddens" } }],
+    content:
+      "两者在本体论上存在根本分歧。我们可以视情况灵活切换两种框架，这样既保留了理论深度，又兼顾了可操作性。",
+    model: "claude-opus-4-6",
+    duration_ms: 9200,
+    think_tokens: 480,
+    output_tokens: 185,
+  }),
+  JSON.stringify({
+    role: "tool",
+    tool_name: "read_notes",
+    tool_call_id: "tc_1",
+    ok: true,
+    content: bigOutput,
+  }),
+  JSON.stringify({
+    role: "user",
+    content: "你刚才还是在做强行折中，请指出不可调和的张力点。",
+    duration_ms: 300,
+  }),
+  JSON.stringify({
+    role: "assistant",
+    content:
+      "核心张力在于结构是否先在于行动者存在：Archer 坚持时间先在性，而 Giddens 认为结构只在行动瞬间实例化。",
+    model: "claude-opus-4-6",
+    duration_ms: 5400,
+    output_tokens: 210,
+  }),
+];
+const traceFile = path.join(fixtureDir, "social-theory-trace.jsonl");
+fs.writeFileSync(traceFile, jsonlLines.join("\n") + "\n", "utf8");
+
+const mdFile = path.join(fixtureDir, "field-memo.md");
+fs.writeFileSync(
+  mdFile,
+  "# 访谈观察笔记\n\n受访者在讨论结构约束时明确区分了制度先在性与日常实践。\n",
+  "utf8",
+);
+
+const store = new WorkspaceStore({ dataRoot, indexPath });
+const project = await store.initProject("<sample-project> Pilot", { slug: "<sample-project>-pilot" });
+const importedTrace = await importPathIntoStore(store, traceFile, { project_slug: project.slug });
+await importPathIntoStore(store, mdFile, { project_slug: project.slug });
+
+const code1 = await store.addCode(project.slug, {
+  name: "强行折中回避立场",
+  color: "#a87a28",
+  definition: "在存在根本理论分歧时，用“视情况灵活切换”抹平张力。",
+  templates: ["回避本体论分歧", "用折中套话敷衍"],
+});
+const code2 = await store.addCode(project.slug, {
+  name: "精准指出张力",
+  color: "#3f7d52",
+  definition: "正面点出核心理论对立点且不回避立场。",
+  templates: ["抓住时间先在性"],
+});
+
+const detail0 = store.getSourceDetail(project.slug, importedTrace.meta.source_id);
+const turn2MsgBlock = detail0.blocks.find((b) => b.turn_idx === 2 && b.kind === "message");
+const toolResultBlock = detail0.blocks.find((b) => b.kind === "tool_result");
+assert.ok(turn2MsgBlock, "expected turn 2 message block");
+assert.ok(toolResultBlock, "expected tool_result block");
+
+// Seed a pending AI suggestion so we can verify AI OFF = zero trace, AI ON = pale-blue clean card + inline dismiss + Undo!
+store.addStagingItem({
+  project_slug: project.slug,
+  source_id: importedTrace.meta.source_id,
+  kind: "code_suggestion",
+  agent: "claude-code",
+  target: {
+    inline_target: {
+      kind: "block_range",
+      start_block_id: turn2MsgBlock.block_id,
+      end_block_id: turn2MsgBlock.block_id,
+    },
+  },
+  suggested_code_id: code1.code_id,
+  rationale: "用“视情况灵活切换”抹平了 Archer 与 Giddens 的本体论分歧。",
+  force: true,
+});
+
+await store.upsertCriterion(project.slug, {
+  title: "不回避理论张力",
+  description: "面对互斥理论立场时明确呈现分歧，不用折中话术敷衍。",
+  eval_method: "llm_judge",
+  linked_code_id: code1.code_id,
+});
+
+const server = createTracecraftServer(store);
+await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+const port = server.address().port;
+const baseUrl = `http://127.0.0.1:${port}`;
+
+const { chromium } = await loadPlaywright();
+const browser = await chromium.launch();
+const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+
+const consoleErrors = [];
+const pageErrors = [];
+const dialogEvents = [];
+page.on("console", (msg) => {
+  if (msg.type() === "error") consoleErrors.push(msg.text());
+});
+page.on("pageerror", (err) => pageErrors.push(String(err)));
+page.on("dialog", (dlg) => {
+  dialogEvents.push(dlg.message());
+  void dlg.dismiss();
+});
+
+try {
+  await page.goto(baseUrl, { waitUntil: "networkidle" });
+  await page.getByTestId("left-col-1").getByText("social-theory-trace").click();
+  await page.waitForSelector("#turn-2");
+
+  // 1. Default AI OFF => literally zero AI cards anywhere
+  assert.equal(await page.locator('[data-testid^="ai-card-"]').count(), 0, "AI OFF must hide all AI cards");
+
+  // 2. Hygiene Rules 1 & 3: Strict left alignment, right-aligned metadata, user light-grey ground vs assistant transparent
+  const layoutCheck = await page.evaluate(() => {
+    const t1 = document.querySelector("#turn-1 .turn-main");
+    const t2 = document.querySelector("#turn-2 .turn-main");
+    const t1Role = document.querySelector("#turn-1 .t-role");
+    const t1Prose = document.querySelector("#turn-1 .t-prose");
+    const t2Role = document.querySelector("#turn-2 .t-role");
+    const t2Prose = document.querySelector("#turn-2 .t-prose");
+    const t2Meta = document.querySelector("#turn-2 .t-meta");
+    return {
+      t1Bg: getComputedStyle(t1).backgroundColor,
+      t2Bg: getComputedStyle(t2).backgroundColor,
+      t1RoleLeft: t1Role.getBoundingClientRect().left,
+      t1ProseLeft: t1Prose.getBoundingClientRect().left,
+      t2RoleLeft: t2Role.getBoundingClientRect().left,
+      t2ProseLeft: t2Prose.getBoundingClientRect().left,
+      t2MetaRight: t2Meta.getBoundingClientRect().right,
+      t2RoleRight: t2Role.getBoundingClientRect().right,
+    };
+  });
+  assert.equal(layoutCheck.t1Bg, "rgb(241, 241, 243)", "User turn must have #f1f1f3 soft grey ground");
+  assert.equal(layoutCheck.t2Bg, "rgba(0, 0, 0, 0)", "Assistant turn must stay transparent on canvas");
+  assert.ok(Math.abs(layoutCheck.t2RoleLeft - layoutCheck.t2ProseLeft) <= 2, "Assistant role & prose must left-align");
+  assert.ok(layoutCheck.t2MetaRight > layoutCheck.t2RoleRight + 150, "Duration/token metadata must align on the right");
+
+  if (screenshotDir) {
+    await page.screenshot({ path: path.join(screenshotDir, "01-default-opt3-ai-off.png") });
+  }
+
+  // 3. Level 1 whole-source coding
+  await page.getByTestId("whole-source-code-btn").click();
+  await page.getByTestId("code-picker-popover").getByText("强行折中回避立场").click();
+  await page.getByTestId("code-picker-save").click();
+  await page.getByTestId("code-picker-popover").waitFor({ state: "detached" });
+  await page.waitForSelector(".doc-tags-line .chip");
+
+  // 4. Level 2 multi-turn range coding
+  await page.locator("#turn-1 .t-chk-gutter").click({ force: true });
+  await page.locator("#turn-2 .t-chk-gutter").click({ force: true });
+  await page.getByTestId("multi-turn-code-btn").click();
+  await page.getByTestId("code-picker-popover").getByText("精准指出张力").click();
+  await page.getByTestId("code-picker-save").click();
+  await page.getByTestId("code-picker-popover").waitFor({ state: "detached" });
+
+  // 5. Level 3 text-span selection + pending-highlight guard + persistence across reload
+  await page.evaluate(() => {
+    const prose = document.querySelector("#turn-2 .t-prose p");
+    const textNode = prose.firstChild;
+    const text = textNode.nodeValue;
+    const idx = text.indexOf("视情况灵活切换");
+    const range = document.createRange();
+    range.setStart(textNode, idx);
+    range.setEnd(textNode, idx + "视情况灵活切换".length);
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+    const stage = document.querySelector(".stage-scroll");
+    stage.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    stage.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  });
+  await page.waitForSelector('[data-testid="selection-bar"]');
+  await page.getByTestId("selection-code-btn").click();
+  // Verify pending-highlight remains visible while CodePicker is open!
+  assert.equal(await page.locator("mark.pending-highlight").count(), 1, "pending-highlight must survive opening code picker");
+  await page.getByTestId("code-picker-popover").getByText("强行折中回避立场").click();
+  await page.getByTestId("code-picker-save").click();
+  await page.getByTestId("code-picker-popover").waitFor({ state: "detached" });
+  await page.waitForSelector('mark.span-hl:has-text("视情况灵活切换")');
+
+  // 6. Over-length tool_result preview + on-demand full load via GET /blocks/:blockId
+  await page.getByTestId(`tool-toggle-${toolResultBlock.block_id}`).click();
+  const loadFullBtn = page.getByTestId(`load-full-${toolResultBlock.block_id}`);
+  await loadFullBtn.waitFor();
+  assert.equal(
+    await page.locator(`[data-block-id="${toolResultBlock.block_id}"]`).innerText().then((t) => t.includes(middleMarker)),
+    false,
+    "preview should truncate middle before clicking load full",
+  );
+  await loadFullBtn.click();
+  await page.waitForFunction(
+    ({ bid, marker }) => document.querySelector(`[data-block-id="${bid}"]`)?.textContent?.includes(marker),
+    { bid: toolResultBlock.block_id, marker: middleMarker },
+  );
+  assert.equal(await loadFullBtn.count(), 0, "truncation bar must vanish after loading full block");
+  // Collapse huge tool result again so subsequent screenshots clearly show prose & margin notes
+  await page.getByTestId(`tool-toggle-${toolResultBlock.block_id}`).click();
+
+  // 7. Toggle AI ON -> verify clean pale-blue card (no dashed border, no internal ID) -> inline dismiss (ZERO dialog) -> Undo!
+  await page.getByTestId("toggle-ai-btn").click();
+  const aiCard = page.locator('[data-testid^="ai-card-"]').first();
+  await aiCard.waitFor();
+  const aiStyle = await aiCard.evaluate((el) => ({
+    bg: getComputedStyle(el).backgroundColor,
+    borderStyle: getComputedStyle(el).borderLeftStyle,
+    text: el.textContent,
+  }));
+  assert.equal(aiStyle.bg, "rgb(239, 244, 250)", "AI card must use soft pale-blue #eff4fa");
+  assert.notEqual(aiStyle.borderStyle, "dashed", "AI card must NOT have dashed vertical line");
+  assert.ok(!aiStyle.text.includes(code1.code_id), "AI card must NOT leak internal code_id");
+
+  await aiCard.getByRole("button", { name: "拒为噪音" }).click();
+  await page.getByTestId("dismiss-noise-popover").waitFor();
+  if (screenshotDir) {
+    await page.screenshot({ path: path.join(screenshotDir, "02-ai-on-inline-dismiss.png") });
+  }
+  await page.getByTestId("dismiss-noise-popover").locator("input").fill("细枝末节噪音");
+  await page.getByTestId("dismiss-confirm-btn").click();
+  await page.waitForFunction(() => document.querySelectorAll('[data-testid^="ai-card-"]').length === 0);
+  assert.equal(dialogEvents.length, 0, "Must NEVER trigger window.prompt / browser dialog");
+
+  // Undo dismiss -> AI card comes back!
+  await page.getByTestId("undo-btn").click();
+  await page.locator('[data-testid^="ai-card-"]').first().waitFor();
+
+  // 8. Panel folding + coupled Left/Right nav snap + DSH expand + Option 1 Scan-All Margin toggle
+  await page.getByTestId("toggle-scan-margin").click();
+  await page.getByTestId("margin-turn-2").waitFor();
+
+  const navPair = page.getByTestId("coupled-nav-pair");
+  assert.equal(await navPair.getAttribute("data-snap"), "right");
+  await page.getByTestId("nav-snap-toggle").click();
+  assert.equal(await navPair.getAttribute("data-snap"), "left");
+  await page.getByTestId("dsh-toggle-btn").click();
+  await page.getByTestId("dsh-attached").waitFor();
+
+  // Fold left-col-2 via double-click on blank chrome, verify 28px strip, then click to unfold
+  await page.getByTestId("left-col-2").locator(".mod-body").dblclick({ position: { x: 100, y: 400 } });
+  const foldedW = await page.getByTestId("left-col-2").evaluate((el) => el.getBoundingClientRect().width);
+  assert.equal(Math.round(foldedW), 28, "Folded column must collapse to 28px tactile strip");
+  await page.getByTestId("left-col-2").click();
+  const unfoldedW = await page.getByTestId("left-col-2").evaluate((el) => el.getBoundingClientRect().width);
+  assert.ok(unfoldedW >= 175, "Clicking folded strip must expand column");
+
+  // 9. EvalGen Per-Criteria Grading + Add + Edit + Reload Persistence
+  await page.getByTestId("tab-criteria").click();
+  await page.getByTestId("add-criterion-btn").click();
+  await page.getByTestId("new-criterion-form").locator("input").fill("引用具体理论概念");
+  await page.getByTestId("new-criterion-form").locator("textarea").fill("明确提到时间先在性或形态生成。");
+  await page.getByTestId("new-criterion-form").getByRole("button", { name: "保存" }).click();
+  const critRows = page.locator('[data-testid^="criterion-"]');
+  await page.waitForFunction(() => document.querySelectorAll('[data-testid^="criterion-"]').length === 2);
+  await critRows.first().locator('[data-testid^="crit-pass-"]').click();
+  await critRows.first().locator(".thumb-btn.up-on").waitFor();
+
+  if (screenshotDir) {
+    await page.screenshot({ path: path.join(screenshotDir, "03-opt1-scan-margin-dsh-evalgen.png") });
+  }
+
+  // 10. Save lightweight snapshot
+  await page.getByTestId("snapshot-btn").click();
+  await page.getByTestId("snapshot-popover").locator("input").first().fill("初轮验收快照");
+  await page.getByTestId("snapshot-popover").getByRole("button", { name: "保存快照" }).click();
+  await page.getByTestId("snapshot-popover").getByText("初轮验收快照").waitFor();
+
+  // 11. Reload page and verify all persistence (text-span highlight, whole-source chip, EvalGen pass grade & added criterion)
+  await page.reload({ waitUntil: "networkidle" });
+  await page.waitForSelector('mark.span-hl:has-text("视情况灵活切换")');
+  await page.waitForSelector(".doc-tags-line .chip");
+  await page.getByTestId("tab-criteria").click();
+  assert.equal(await page.locator('[data-testid^="criterion-"]').count(), 2, "Added criterion must persist after reload");
+  assert.equal(await page.locator(".thumb-btn.up-on").count(), 1, "EvalGen pass grade must persist after reload");
+
+  // 12. Ctrl+K cross-project search
+  await page.getByTestId("open-search-btn").click();
+  await page.getByTestId("search-palette").locator("input").fill("制度先在性");
+  await page.getByTestId("search-palette").getByText("访谈观察笔记", { exact: true }).waitFor();
+  await page.getByTestId("search-palette").getByText("访谈观察笔记", { exact: true }).click();
+  await page.waitForFunction(() => document.querySelector(".doc-title")?.textContent?.includes("访谈观察笔记"));
+
+  assert.equal(consoleErrors.length, 0, `Console errors: ${consoleErrors.join("; ")}`);
+  assert.equal(pageErrors.length, 0, `Page errors: ${pageErrors.join("; ")}`);
+  assert.equal(dialogEvents.length, 0, `Browser dialogs triggered: ${dialogEvents.join("; ")}`);
+
+  console.log("WP4 Playwright E2E: ALL 12 ASSERTION GROUPS PASSED (0 console/page/dialog errors).");
+} finally {
+  await browser.close();
+  server.close();
+  if (typeof store.close === "function") store.close();
+  try {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  } catch {
+    // Windows SQLite WAL handle may linger briefly
+  }
+}

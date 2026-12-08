@@ -1,0 +1,906 @@
+import React, { useMemo, useState } from "react";
+import type {
+  AnchoredQuotationDto,
+  BinaryVerdict,
+  CodeNode,
+  Coding,
+  OpenFields,
+  OutlierFlag,
+  QuotationTarget,
+  ResolvedStagingItem,
+  SourceBlockPreviewDto,
+  SourceMeta,
+  TextSpanTarget,
+} from "@tracecraft/core";
+import { ChevronIcon, FocusMarkerIcon, SparkleIcon, ThumbDownIcon, ThumbUpIcon } from "./Icons.js";
+import { MarkdownText } from "./MarkdownText.js";
+import {
+  describeQuotationTarget,
+  formatBytes,
+  formatDuration,
+  formatTokens,
+  roleLabel,
+  type TurnGroup,
+} from "../utils.js";
+
+export interface TurnAnnotationItem {
+  quotation: AnchoredQuotationDto;
+  coding: Coding;
+}
+
+interface InlineNoteCardProps {
+  item: TurnAnnotationItem;
+  codeMap: Map<string, CodeNode>;
+  blockToTurn: Map<string, number>;
+  activeQuotationId: string | null;
+  onFocusQuotation: (qid: string) => void;
+  onUpdateCoding: (
+    coding: Coding,
+    patch: { code_ids?: string[]; memo?: string; fields?: OpenFields },
+  ) => Promise<void>;
+  onDeleteCoding: (codingId: string) => Promise<void>;
+  onOpenCodePicker: (target: QuotationTarget, existingQuotationId: string, anchorRect: DOMRect) => void;
+}
+
+export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
+  ({
+    item,
+    codeMap,
+    blockToTurn,
+    activeQuotationId,
+    onFocusQuotation,
+    onUpdateCoding,
+    onDeleteCoding,
+    onOpenCodePicker,
+  }) => {
+    const { quotation, coding } = item;
+    const [memoDraft, setMemoDraft] = useState(coding.memo);
+    const [memoFocused, setMemoFocused] = useState(false);
+    const [addingField, setAddingField] = useState(false);
+    const [fieldKey, setFieldKey] = useState("");
+    const [fieldVal, setFieldVal] = useState("");
+
+    // Keep memo draft synced if backend refreshes externally while not actively typing
+    React.useEffect(() => {
+      if (!memoFocused) setMemoDraft(coding.memo);
+    }, [coding.memo, memoFocused]);
+
+    const templates = useMemo(() => {
+      const seen = new Set<string>();
+      const list: string[] = [];
+      for (const cid of coding.code_ids) {
+        const node = codeMap.get(cid);
+        if (!node) continue;
+        for (const tpl of node.templates ?? []) {
+          if (!seen.has(tpl)) {
+            seen.add(tpl);
+            list.push(tpl);
+          }
+        }
+      }
+      return list;
+    }, [coding.code_ids, codeMap]);
+
+    const commitMemo = async () => {
+      setMemoFocused(false);
+      if (memoDraft !== coding.memo) {
+        await onUpdateCoding(coding, { memo: memoDraft });
+      }
+    };
+
+    const appendTemplate = async (tpl: string) => {
+      const next = memoDraft.trim() ? `${memoDraft.trim()}；${tpl}` : tpl;
+      setMemoDraft(next);
+      await onUpdateCoding(coding, { memo: next });
+    };
+
+    const removeCode = async (cid: string) => {
+      const next = coding.code_ids.filter((id) => id !== cid);
+      await onUpdateCoding(coding, { code_ids: next });
+    };
+
+    const submitField = async (e: React.FormEvent) => {
+      e.preventDefault();
+      const k = fieldKey.trim();
+      if (!k) return;
+      await onUpdateCoding(coding, { fields: { [k]: fieldVal.trim() } });
+      setFieldKey("");
+      setFieldVal("");
+      setAddingField(false);
+    };
+
+    const removeField = async (k: string) => {
+      await onUpdateCoding(coding, { fields: { [k]: null } });
+    };
+
+    const fieldEntries = Object.entries(coding.fields ?? {}).filter(
+      ([, v]) => v !== null && v !== undefined && v !== "",
+    );
+
+    return (
+      <div
+        className={`wc-note${activeQuotationId === quotation.quotation_id ? " active-note" : ""}`}
+        onClick={(e) => {
+          e.stopPropagation();
+          onFocusQuotation(quotation.quotation_id);
+        }}
+      >
+        <div className="wc-chips">
+          {coding.code_ids.map((cid) => {
+            const node = codeMap.get(cid);
+            return (
+              <span key={cid} className="chip" title={node?.definition || undefined}>
+                <span className="code-dot" style={{ background: node?.color || "var(--steel)" }} />
+                <span>{node?.name ?? cid}</span>
+                <button
+                  type="button"
+                  className="rm"
+                  aria-label="移除编码"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void removeCode(cid);
+                  }}
+                >
+                  ×
+                </button>
+              </span>
+            );
+          })}
+          <button
+            type="button"
+            className="chip-add"
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenCodePicker(
+                quotation.target,
+                quotation.quotation_id,
+                e.currentTarget.getBoundingClientRect(),
+              );
+            }}
+          >
+            + 码
+          </button>
+        </div>
+
+        <textarea
+          className="wc-memo"
+          placeholder="记录批注备忘…"
+          value={memoDraft}
+          rows={memoDraft.length > 54 ? 3 : 2}
+          onFocus={() => setMemoFocused(true)}
+          onChange={(e) => setMemoDraft(e.target.value)}
+          onBlur={() => void commitMemo()}
+        />
+
+        {(memoFocused || memoDraft.trim() === "") && templates.length > 0 && (
+          <div className="wc-templates">
+            {templates.map((tpl, idx) => (
+              <button
+                key={idx}
+                type="button"
+                className="tpl-chip"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => void appendTemplate(tpl)}
+              >
+                + {tpl}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {fieldEntries.length > 0 && (
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 4 }}>
+            {fieldEntries.map(([k, v]) => (
+              <span key={k} className="field-pill">
+                <span>
+                  {k}: {String(v)}
+                </span>
+                <button
+                  type="button"
+                  style={{ color: "var(--text-3)", fontSize: 10 }}
+                  onClick={() => void removeField(k)}
+                  aria-label={`删除字段 ${k}`}
+                >
+                  ×
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+
+        {addingField && (
+          <form
+            onSubmit={submitField}
+            style={{ display: "flex", gap: 4, marginTop: 6 }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <input
+              className="flat-input"
+              style={{ flex: "0 0 84px" }}
+              placeholder="字段名"
+              value={fieldKey}
+              onChange={(e) => setFieldKey(e.target.value)}
+              autoFocus
+            />
+            <input
+              className="flat-input"
+              placeholder="值"
+              value={fieldVal}
+              onChange={(e) => setFieldVal(e.target.value)}
+            />
+            <button type="submit" className="flat-btn primary">
+              存
+            </button>
+            <button type="button" className="flat-btn" onClick={() => setAddingField(false)}>
+              ×
+            </button>
+          </form>
+        )}
+
+        <div className="wc-foot">
+          <span>{describeQuotationTarget(quotation.target, blockToTurn)}</span>
+          <div style={{ display: "inline-flex", gap: 6 }}>
+            <button
+              type="button"
+              className="micro-btn"
+              onClick={(e) => {
+                e.stopPropagation();
+                setAddingField((v) => !v);
+              }}
+            >
+              + 字段
+            </button>
+            <button
+              type="button"
+              className="micro-btn"
+              onClick={(e) => {
+                e.stopPropagation();
+                void onDeleteCoding(coding.coding_id);
+              }}
+            >
+              删除
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  },
+);
+
+MarginNoteCard.displayName = "MarginNoteCard";
+
+/* ==================== CLEAN AI SUGGESTION CARD (RULE 4) ==================== */
+
+interface AiSuggestionCardProps {
+  item: ResolvedStagingItem;
+  codeMap: Map<string, CodeNode>;
+  compact?: boolean;
+  onApprove: (item: ResolvedStagingItem, anchorRect: DOMRect) => void;
+  onReassign: (item: ResolvedStagingItem, anchorRect: DOMRect) => void;
+  onDismiss: (item: ResolvedStagingItem, anchorRect: DOMRect) => void;
+}
+
+export const AiSuggestionCard: React.FC<AiSuggestionCardProps> = React.memo(
+  ({ item, codeMap, compact, onApprove, onReassign, onDismiss }) => {
+    const resolvedTitle = (() => {
+      if (item.kind === "merge_conflict") return "快照合并冲突";
+      if (item.kind === "criteria_proposal") return "新评测标准建议";
+      if (item.suggested_code_id) {
+        return codeMap.get(item.suggested_code_id)?.name ?? item.suggested_code_name ?? "建议编码";
+      }
+      return item.suggested_code_name ?? "AI 建议";
+    })();
+
+    return (
+      <div
+        className={compact ? "wc-note ai-margin-note" : "ai-card"}
+        data-testid={`ai-card-${item.staging_id}`}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="ai-card-head">
+          <div className="ai-card-title">
+            <SparkleIcon size={12} />
+            <span>{resolvedTitle}</span>
+          </div>
+          <div className="ai-btns">
+            <button
+              type="button"
+              className="ai-btn accept"
+              onClick={(e) => onApprove(item, e.currentTarget.getBoundingClientRect())}
+            >
+              采纳
+            </button>
+            {item.kind !== "criteria_proposal" && item.kind !== "merge_conflict" && (
+              <button
+                type="button"
+                className="ai-btn"
+                onClick={(e) => onReassign(item, e.currentTarget.getBoundingClientRect())}
+              >
+                改判
+              </button>
+            )}
+            <button
+              type="button"
+              className="ai-btn"
+              onClick={(e) => onDismiss(item, e.currentTarget.getBoundingClientRect())}
+            >
+              拒为噪音
+            </button>
+          </div>
+        </div>
+        {item.rationale && <div className="ai-card-rationale">{item.rationale}</div>}
+      </div>
+    );
+  },
+);
+
+AiSuggestionCard.displayName = "AiSuggestionCard";
+
+/* ==================== MEMOIZED BLOCK VIEW (LAZY FOLD + ON-DEMAND FULL BLOCK) ==================== */
+
+interface BlockViewProps {
+  block: SourceBlockPreviewDto;
+  fullContentOverride?: string;
+  loadingFull?: boolean;
+  onLoadFullBlock: (blockId: string) => void;
+  spanQuotations: AnchoredQuotationDto[];
+  pendingSpan: TextSpanTarget | null;
+  activeQuotationId: string | null;
+  onClickQuotation: (qid: string) => void;
+  expandedFoldIds: ReadonlySet<string>;
+  onToggleFold: (blockId: string) => void;
+}
+
+const BlockView: React.FC<BlockViewProps> = React.memo(
+  ({
+    block,
+    fullContentOverride,
+    loadingFull,
+    onLoadFullBlock,
+    spanQuotations,
+    pendingSpan,
+    activeQuotationId,
+    onClickQuotation,
+    expandedFoldIds,
+    onToggleFold,
+  }) => {
+    const content = fullContentOverride ?? block.content;
+    const isTruncated = Boolean(block.content_truncated && fullContentOverride === undefined);
+    const isExpanded = expandedFoldIds.has(block.block_id);
+
+    const fallbackQuotations = useMemo(
+      () =>
+        spanQuotations.filter(
+          (q) => q.target.kind === "text_span" && !q.anchor.matched,
+        ),
+      [spanQuotations],
+    );
+
+    if (block.kind === "meta") {
+      if (block.meta_kind === "compaction") {
+        return <div className="compact-sep">上下文压缩 · {content || "已折叠更早历史"}</div>;
+      }
+      if (block.meta_kind === "stop_reason" || block.meta_kind === "context_edit") {
+        return <div className="compact-sep">{block.meta_kind} · {content}</div>;
+      }
+      return (
+        <div className="fold-item">
+          <button
+            type="button"
+            className="fold-btn"
+            onClick={() => onToggleFold(block.block_id)}
+          >
+            <ChevronIcon open={isExpanded} size={10} />
+            <span>元事件 ({block.meta_kind || "meta"})</span>
+          </button>
+          {isExpanded && (
+            <pre
+              className="fold-body mono"
+              data-block-id={block.block_id}
+            >
+              {content}
+            </pre>
+          )}
+        </div>
+      );
+    }
+
+    if (block.kind === "thinking") {
+      const tokLabel = formatTokens(block.think_tokens);
+      return (
+        <div className="fold-item">
+          <button
+            type="button"
+            className="fold-btn"
+            onClick={() => onToggleFold(block.block_id)}
+          >
+            <ChevronIcon open={isExpanded} size={10} />
+            <span>思考过程{tokLabel ? ` · ${tokLabel}` : ""}</span>
+          </button>
+          {/* Performance iron rule: do NOT mount body DOM while collapsed */}
+          {isExpanded && (
+            <div className="fold-body" data-block-id={block.block_id}>
+              {content}
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    if (block.kind === "tool_call") {
+      const argsText =
+        block.tool_args !== undefined
+          ? typeof block.tool_args === "string"
+            ? block.tool_args
+            : JSON.stringify(block.tool_args, null, 2)
+          : content;
+      return (
+        <div className="fold-item">
+          <button
+            type="button"
+            className="fold-btn"
+            onClick={() => onToggleFold(block.block_id)}
+          >
+            <ChevronIcon open={isExpanded} size={10} />
+            <span>调用工具 · {block.tool_name || "tool"}</span>
+          </button>
+          {isExpanded && (
+            <pre className="fold-body mono" data-block-id={block.block_id}>
+              {argsText}
+            </pre>
+          )}
+        </div>
+      );
+    }
+
+    if (block.kind === "tool_result") {
+      const isErr = block.ok === false;
+      const sizeStr =
+        typeof block.content_length === "number" ? ` · ${formatBytes(block.content_length)}` : "";
+      return (
+        <div className="fold-item">
+          <button
+            type="button"
+            className={`fold-btn${isErr ? " err" : ""}`}
+            onClick={() => onToggleFold(block.block_id)}
+            data-testid={`tool-toggle-${block.block_id}`}
+          >
+            <ChevronIcon open={isExpanded} size={10} />
+            <span>
+              工具结果 · {block.tool_name || "tool"}
+              {isErr ? " · 报错" : ""}
+              {isTruncated ? ` (预览${sizeStr})` : ""}
+            </span>
+          </button>
+          {/* Performance iron rule: plain <pre>, unmounted when collapsed, on-demand full load */}
+          {isExpanded && (
+            <div className="fold-body mono" data-block-id={block.block_id} data-truncated={isTruncated ? "true" : "false"}>
+              <pre style={{ margin: 0, whiteSpace: "pre-wrap", fontFamily: "inherit" }}>
+                {content}
+              </pre>
+              {isTruncated && (
+                <div className="trunc-bar">
+                  <span>
+                    当前显示头尾预览（原文 {formatBytes(block.content_length ?? content.length)}），划词标注前请先加载完整内容
+                  </span>
+                  <button
+                    type="button"
+                    className="flat-btn"
+                    data-testid={`load-full-${block.block_id}`}
+                    disabled={loadingFull}
+                    onClick={() => onLoadFullBlock(block.block_id)}
+                  >
+                    {loadingFull ? "加载中…" : "查看完整"}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    // Normal message prose block
+    return (
+      <div className="t-prose" data-block-id={block.block_id}>
+        {fallbackQuotations.map((q) => (
+          <div
+            key={q.quotation_id}
+            className="reanchor-warn"
+            onClick={(e) => {
+              e.stopPropagation();
+              onClickQuotation(q.quotation_id);
+            }}
+          >
+            <span>需重新定位：</span>
+            <span>
+              「{q.target.kind === "text_span" ? q.target.exact.slice(0, 40) : ""}」
+            </span>
+          </div>
+        ))}
+        <MarkdownText
+          text={content}
+          quotations={spanQuotations}
+          pendingSpan={pendingSpan}
+          activeQuotationId={activeQuotationId}
+          onClickQuotation={onClickQuotation}
+        />
+      </div>
+    );
+  },
+);
+
+BlockView.displayName = "BlockView";
+
+/* ==================== MEMOIZED TURN ROW ==================== */
+
+interface TurnRowProps {
+  turn: TurnGroup;
+  prevModel: string | null;
+  focused: boolean;
+  multiSelected: boolean;
+  dimmed: boolean;
+  scanAllMargin: boolean;
+  aiEnabled: boolean;
+  annotations: TurnAnnotationItem[];
+  pendingStaging: ResolvedStagingItem[];
+  codeMap: Map<string, CodeNode>;
+  blockToTurn: Map<string, number>;
+  activeQuotationId: string | null;
+  pendingSpan: TextSpanTarget | null;
+  fullBlockCache: Record<string, string>;
+  loadingBlockIds: ReadonlySet<string>;
+  expandedFoldIds: ReadonlySet<string>;
+  onToggleFold: (blockId: string) => void;
+  onLoadFullBlock: (blockId: string) => void;
+  onFocusTurn: (turnIdx: number) => void;
+  onToggleMultiSelect: (turnIdx: number, shiftKey: boolean) => void;
+  onClickQuotation: (qid: string) => void;
+  onOpenCodePicker: (target: QuotationTarget, existingQuotationId: string | null, anchorRect: DOMRect) => void;
+  onUpdateCoding: (
+    coding: Coding,
+    patch: { code_ids?: string[]; memo?: string; fields?: OpenFields },
+  ) => Promise<void>;
+  onDeleteCoding: (codingId: string) => Promise<void>;
+  onApproveStaging: (item: ResolvedStagingItem, anchorRect: DOMRect) => void;
+  onReassignStaging: (item: ResolvedStagingItem, anchorRect: DOMRect) => void;
+  onDismissStaging: (item: ResolvedStagingItem, anchorRect: DOMRect) => void;
+}
+
+export const TurnRow: React.FC<TurnRowProps> = React.memo(
+  ({
+    turn,
+    prevModel,
+    focused,
+    multiSelected,
+    dimmed,
+    scanAllMargin,
+    aiEnabled,
+    annotations,
+    pendingStaging,
+    codeMap,
+    blockToTurn,
+    activeQuotationId,
+    pendingSpan,
+    fullBlockCache,
+    loadingBlockIds,
+    expandedFoldIds,
+    onToggleFold,
+    onLoadFullBlock,
+    onFocusTurn,
+    onToggleMultiSelect,
+    onClickQuotation,
+    onOpenCodePicker,
+    onUpdateCoding,
+    onDeleteCoding,
+    onApproveStaging,
+    onReassignStaging,
+    onDismissStaging,
+  }) => {
+    const isUser = turn.role === "user";
+    const durStr = formatDuration(turn.duration_ms);
+    const tokStr = formatTokens(
+      turn.output_tokens ?? turn.think_tokens,
+    );
+    const showModel = Boolean(turn.model && turn.model !== prevModel);
+    const metaParts = [showModel ? turn.model : null, durStr, tokStr].filter(Boolean);
+
+    // Inline code chips shown under turn when Option 3 default (scanAllMargin OFF)
+    const inlineAnnotations = annotations;
+
+    const handleCodeThisTurn = (e: React.MouseEvent<HTMLButtonElement>) => {
+      e.stopPropagation();
+      const firstId = turn.blocks[0].block_id;
+      const lastId = turn.blocks[turn.blocks.length - 1].block_id;
+      const existing = annotations.find(
+        (a) =>
+          a.quotation.target.kind === "block_range" &&
+          a.quotation.target.start_block_id === firstId &&
+          a.quotation.target.end_block_id === lastId,
+      );
+      onOpenCodePicker(
+        { kind: "block_range", start_block_id: firstId, end_block_id: lastId },
+        existing?.quotation.quotation_id ?? null,
+        e.currentTarget.getBoundingClientRect(),
+      );
+    };
+
+    return (
+      <div
+        id={`turn-${turn.turn_idx}`}
+        data-turn-idx={turn.turn_idx}
+        className={`turn-row${dimmed ? " dimmed" : ""}`}
+      >
+        <div
+          className={`turn-main${isUser ? " role-user" : ""}${focused ? " focused" : ""}${multiSelected ? " multi-sel" : ""}`}
+          onClick={() => onFocusTurn(turn.turn_idx)}
+        >
+          {/* Rule 1: Multi-select checkbox floats in left gutter so role & prose share exact x-axis */}
+          <input
+            type="checkbox"
+            className="t-chk-gutter"
+            aria-label={`选择轮次 #${turn.turn_idx}`}
+            checked={multiSelected}
+            onChange={() => {}}
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleMultiSelect(turn.turn_idx, e.shiftKey);
+            }}
+          />
+
+          <div className="t-head">
+            <div className="t-head-l">
+              <span className={`t-role${isUser ? " user" : ""}`}>
+                {roleLabel(turn.role)} #{turn.turn_idx}
+              </span>
+              {/* Rule 3: Local focus cue placed right after role so left edge NEVER jitters */}
+              {focused && (
+                <span className="focus-cue" aria-label="当前聚焦" title="当前聚焦轮次">
+                  <FocusMarkerIcon size={9} />
+                </span>
+              )}
+            </div>
+
+            {/* Rule 1: Duration / token telemetry aligned cleanly on the RIGHT */}
+            <div className="t-head-r">
+              {metaParts.length > 0 && <span className="t-meta">{metaParts.join(" · ")}</span>}
+              <div className="t-ops">
+                <button type="button" className="t-op" onClick={handleCodeThisTurn}>
+                  + 贴码
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {turn.blocks.map((blk) => {
+            const spanQs = annotations
+              .map((a) => a.quotation)
+              .filter(
+                (q) => q.target.kind === "text_span" && q.target.block_id === blk.block_id,
+              );
+            const blockPending =
+              pendingSpan && pendingSpan.block_id === blk.block_id ? pendingSpan : null;
+            return (
+              <BlockView
+                key={blk.block_id}
+                block={blk}
+                fullContentOverride={fullBlockCache[blk.block_id]}
+                loadingFull={loadingBlockIds.has(blk.block_id)}
+                onLoadFullBlock={onLoadFullBlock}
+                spanQuotations={spanQs}
+                pendingSpan={blockPending}
+                activeQuotationId={activeQuotationId}
+                onClickQuotation={onClickQuotation}
+                expandedFoldIds={expandedFoldIds}
+                onToggleFold={onToggleFold}
+              />
+            );
+          })}
+
+          {/* Option 3 compact inline chips + AI suggestions when Scan-All Margin is OFF */}
+          {!scanAllMargin && inlineAnnotations.length > 0 && (
+            <div className="inline-footer">
+              {inlineAnnotations.map(({ quotation, coding }) =>
+                coding.code_ids.map((cid) => {
+                  const node = codeMap.get(cid);
+                  return (
+                    <span
+                      key={`${coding.coding_id}-${cid}`}
+                      className="chip"
+                      title={coding.memo || node?.definition || undefined}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onClickQuotation(quotation.quotation_id);
+                      }}
+                    >
+                      <span
+                        className="code-dot"
+                        style={{ background: node?.color || "var(--steel)" }}
+                      />
+                      <span>{node?.name ?? cid}</span>
+                    </span>
+                  );
+                }),
+              )}
+            </div>
+          )}
+
+          {!scanAllMargin &&
+            aiEnabled &&
+            pendingStaging.map((st) => (
+              <AiSuggestionCard
+                key={st.staging_id}
+                item={st}
+                codeMap={codeMap}
+                onApprove={onApproveStaging}
+                onReassign={onReassignStaging}
+                onDismiss={onDismissStaging}
+              />
+            ))}
+        </div>
+
+        {/* Option 1 Scan-All Word-Comment Margin Column */}
+        {scanAllMargin && (
+          <div className="margin-track" data-testid={`margin-turn-${turn.turn_idx}`}>
+            {annotations.map((ann) => (
+              <MarginNoteCard
+                key={ann.coding.coding_id}
+                item={ann}
+                codeMap={codeMap}
+                blockToTurn={blockToTurn}
+                activeQuotationId={activeQuotationId}
+                onFocusQuotation={onClickQuotation}
+                onUpdateCoding={onUpdateCoding}
+                onDeleteCoding={onDeleteCoding}
+                onOpenCodePicker={onOpenCodePicker}
+              />
+            ))}
+            {aiEnabled &&
+              pendingStaging.map((st) => (
+                <AiSuggestionCard
+                  key={st.staging_id}
+                  item={st}
+                  codeMap={codeMap}
+                  compact
+                  onApprove={onApproveStaging}
+                  onReassign={onReassignStaging}
+                  onDismiss={onDismissStaging}
+                />
+              ))}
+          </div>
+        )}
+      </div>
+    );
+  },
+);
+
+TurnRow.displayName = "TurnRow";
+
+/* ==================== DOCUMENT HEADER (LEVEL-1 WHOLE SOURCE) ==================== */
+
+interface DocHeaderProps {
+  meta: SourceMeta;
+  outlierFlags: OutlierFlag[];
+  needsDriftRereview: boolean;
+  wholeSourceAnnotations: TurnAnnotationItem[];
+  codeMap: Map<string, CodeNode>;
+  onUpdateVerdict: (verdict: BinaryVerdict | null) => Promise<void>;
+  onOpenWholeCodePicker: (existingQuotationId: string | null, anchorRect: DOMRect) => void;
+  onClickQuotation: (qid: string) => void;
+  onUpdateCoding: (
+    coding: Coding,
+    patch: { code_ids?: string[]; memo?: string; fields?: OpenFields },
+  ) => Promise<void>;
+}
+
+export const DocHeader: React.FC<DocHeaderProps> = React.memo(
+  ({
+    meta,
+    outlierFlags,
+    needsDriftRereview,
+    wholeSourceAnnotations,
+    codeMap,
+    onUpdateVerdict,
+    onOpenWholeCodePicker,
+    onClickQuotation,
+    onUpdateCoding,
+  }) => {
+    const primaryWhole = wholeSourceAnnotations[0] ?? null;
+
+    return (
+      <header className="doc-head">
+        <div className="doc-kicker">
+          <span>{meta.harness}</span>
+          {meta.primary_model && <span>· {meta.primary_model}</span>}
+          <span>· {meta.turn_count} 轮</span>
+          {meta.source_truncated && (
+            <span className="warn-pill" title="原始导入文件本身已截断">
+              源日志有截断
+            </span>
+          )}
+          {outlierFlags.map((flag, i) => (
+            <span key={i} className="outlier-pill" title={`超过项目 P90 基线 (${flag.p90_threshold})`}>
+              {flag.label}
+            </span>
+          ))}
+          {needsDriftRereview && (
+            <span className="drift-pill" title="该轨迹关联的编码曾拆分或漂移，建议复核">
+              含待复核编码
+            </span>
+          )}
+        </div>
+
+        <div className="doc-title-row">
+          <h1 className="doc-title">{meta.title}</h1>
+          <div className="verdict-group" aria-label="整条轨迹判定">
+            <button
+              type="button"
+              className={`thumb-btn${meta.verdict === "pass" ? " up-on" : ""}`}
+              onClick={() => void onUpdateVerdict(meta.verdict === "pass" ? null : "pass")}
+              title="整条通过 (Pass)"
+            >
+              <ThumbUpIcon size={12} />
+              <span>Pass</span>
+            </button>
+            <button
+              type="button"
+              className={`thumb-btn${meta.verdict === "fail" ? " dn-on" : ""}`}
+              onClick={() => void onUpdateVerdict(meta.verdict === "fail" ? null : "fail")}
+              title="整条失败 (Fail)"
+            >
+              <ThumbDownIcon size={12} />
+              <span>Fail</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="doc-tags-line">
+          {wholeSourceAnnotations.map(({ quotation, coding }) =>
+            coding.code_ids.map((cid) => {
+              const node = codeMap.get(cid);
+              return (
+                <span
+                  key={`${coding.coding_id}-${cid}`}
+                  className="chip"
+                  title={coding.memo || node?.definition || undefined}
+                  onClick={() => onClickQuotation(quotation.quotation_id)}
+                >
+                  <span className="code-dot" style={{ background: node?.color || "var(--steel)" }} />
+                  <span>{node?.name ?? cid}</span>
+                  <button
+                    type="button"
+                    className="rm"
+                    aria-label="移除整条编码"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      const next = coding.code_ids.filter((id) => id !== cid);
+                      void onUpdateCoding(coding, { code_ids: next });
+                    }}
+                  >
+                    ×
+                  </button>
+                </span>
+              );
+            }),
+          )}
+          <button
+            type="button"
+            className="chip-add"
+            data-testid="whole-source-code-btn"
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenWholeCodePicker(
+                primaryWhole?.quotation.quotation_id ?? null,
+                e.currentTarget.getBoundingClientRect(),
+              );
+            }}
+          >
+            + 整条贴码
+          </button>
+        </div>
+      </header>
+    );
+  },
+);
+
+DocHeader.displayName = "DocHeader";

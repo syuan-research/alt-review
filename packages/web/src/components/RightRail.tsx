@@ -1,0 +1,817 @@
+import React, { useMemo, useState } from "react";
+import type {
+  AnchoredQuotationDto,
+  BinaryVerdict,
+  CalibrationStatsDto,
+  CodeNode,
+  Coding,
+  Criterion,
+  EvalMethod,
+  OpenFields,
+  QuotationTarget,
+  ResolvedStagingItem,
+} from "@tracecraft/core";
+import { ChevronIcon, ThumbDownIcon, ThumbUpIcon } from "./Icons.js";
+import { ResizableRail } from "./ResizableRail.js";
+import {
+  AiSuggestionCard,
+  MarginNoteCard,
+  type TurnAnnotationItem,
+} from "./TurnStream.js";
+import {
+  describeQuotationTarget,
+  resolveStagingTarget,
+  targetFirstTurn,
+  targetTouchesTurn,
+} from "../utils.js";
+
+export type RightTab = "focus" | "criteria" | "all";
+
+interface RightRailProps {
+  folded: boolean;
+  onFoldChange: (folded: boolean) => void;
+  width: number;
+  onWidthChange: (w: number) => void;
+  activeTab: RightTab;
+  onTabChange: (tab: RightTab) => void;
+  focusedTurn: number;
+  activeQuotationId: string | null;
+  onFocusQuotation: (qid: string) => void;
+  onJumpTurn: (turnIdx: number) => void;
+  annotations: TurnAnnotationItem[];
+  quotationMap: Map<string, AnchoredQuotationDto>;
+  codeMap: Map<string, CodeNode>;
+  blockToTurn: Map<string, number>;
+  aiEnabled: boolean;
+  staging: ResolvedStagingItem[];
+  criteria: Criterion[];
+  criteriaGrades: Record<string, BinaryVerdict | null>;
+  calibration: CalibrationStatsDto | null;
+  onUpdateCoding: (
+    coding: Coding,
+    patch: { code_ids?: string[]; memo?: string; fields?: OpenFields },
+  ) => Promise<void>;
+  onDeleteCoding: (codingId: string) => Promise<void>;
+  onOpenCodePicker: (
+    target: QuotationTarget,
+    existingQuotationId: string | null,
+    anchorRect: DOMRect,
+  ) => void;
+  onApproveStaging: (item: ResolvedStagingItem, anchorRect: DOMRect) => void;
+  onReassignStaging: (item: ResolvedStagingItem, anchorRect: DOMRect) => void;
+  onDismissStaging: (item: ResolvedStagingItem, anchorRect: DOMRect) => void;
+  onBatchApproveStaging: (items: ResolvedStagingItem[]) => Promise<void>;
+  onBatchDismissStaging: (items: ResolvedStagingItem[]) => Promise<void>;
+  onAddCriterion: (payload: {
+    title: string;
+    description: string;
+    eval_method: EvalMethod;
+  }) => Promise<void>;
+  onPatchCriterion: (
+    criterionId: string,
+    payload: { title?: string; description?: string; eval_method?: EvalMethod },
+  ) => Promise<void>;
+  onDeleteCriterion: (criterionId: string) => Promise<void>;
+  onGradeCriterion: (criterionId: string, grade: BinaryVerdict | null) => Promise<void>;
+  hasSource: boolean;
+  focusedTurnTarget: QuotationTarget | null;
+}
+
+export const RightRail: React.FC<RightRailProps> = React.memo(
+  ({
+    folded,
+    onFoldChange,
+    width,
+    onWidthChange,
+    activeTab,
+    onTabChange,
+    focusedTurn,
+    activeQuotationId,
+    onFocusQuotation,
+    onJumpTurn,
+    annotations,
+    quotationMap,
+    codeMap,
+    blockToTurn,
+    aiEnabled,
+    staging,
+    criteria,
+    criteriaGrades,
+    calibration,
+    onUpdateCoding,
+    onDeleteCoding,
+    onOpenCodePicker,
+    onApproveStaging,
+    onReassignStaging,
+    onDismissStaging,
+    onBatchApproveStaging,
+    onBatchDismissStaging,
+    onAddCriterion,
+    onPatchCriterion,
+    onDeleteCriterion,
+    onGradeCriterion,
+    hasSource,
+    focusedTurnTarget,
+  }) => {
+    // Criteria inline add state
+    const [showNewCrit, setShowNewCrit] = useState(false);
+    const [critTitle, setCritTitle] = useState("");
+    const [critDesc, setCritDesc] = useState("");
+    const [critMethod, setCritMethod] = useState<EvalMethod>("llm_judge");
+
+    // All-tab filter & batch staging selection
+    const [allCodeFilter, setAllCodeFilter] = useState<string>("");
+    const [selectedStagingIds, setSelectedStagingIds] = useState<Set<string>>(new Set());
+    const [dismissedOpen, setDismissedOpen] = useState(false);
+
+    const alignmentByCrit = useMemo(() => {
+      const m = new Map<string, { pass: number; fail: number }>();
+      for (const ca of calibration?.criteria_alignment ?? []) {
+        m.set(ca.criterion_id, { pass: ca.pass_count, fail: ca.fail_count });
+      }
+      return m;
+    }, [calibration]);
+
+    const focusedAnnotations = useMemo(() => {
+      if (activeQuotationId) {
+        const hit = annotations.find((a) => a.quotation.quotation_id === activeQuotationId);
+        if (hit) {
+          // Put clicked quotation first, then others on the same turn
+          const rest = annotations.filter(
+            (a) =>
+              a.quotation.quotation_id !== activeQuotationId &&
+              targetTouchesTurn(a.quotation.target, focusedTurn, blockToTurn),
+          );
+          return [hit, ...rest];
+        }
+      }
+      return annotations.filter(
+        (a) =>
+          a.quotation.target.kind === "whole_source" ||
+          targetTouchesTurn(a.quotation.target, focusedTurn, blockToTurn),
+      );
+    }, [annotations, activeQuotationId, focusedTurn, blockToTurn]);
+
+    const pendingStaging = useMemo(
+      () => staging.filter((s) => s.status === "pending"),
+      [staging],
+    );
+    const dismissedStaging = useMemo(
+      () => staging.filter((s) => s.status === "dismissed"),
+      [staging],
+    );
+
+    const focusedPendingStaging = useMemo(() => {
+      if (!aiEnabled) return [];
+      return pendingStaging.filter((s) => {
+        const target = resolveStagingTarget(s, quotationMap);
+        if (!target || target.kind === "whole_source") return true;
+        return targetTouchesTurn(target, focusedTurn, blockToTurn);
+      });
+    }, [aiEnabled, pendingStaging, quotationMap, focusedTurn, blockToTurn]);
+
+    const filteredAllAnnotations = useMemo(() => {
+      if (!allCodeFilter) return annotations;
+      return annotations.filter((a) => a.coding.code_ids.includes(allCodeFilter));
+    }, [annotations, allCodeFilter]);
+
+    const handleAddCrit = async (e: React.FormEvent) => {
+      e.preventDefault();
+      if (!critTitle.trim()) return;
+      await onAddCriterion({
+        title: critTitle.trim(),
+        description: critDesc.trim(),
+        eval_method: critMethod,
+      });
+      setCritTitle("");
+      setCritDesc("");
+      setShowNewCrit(false);
+    };
+
+    const toggleStageSel = (id: string) => {
+      setSelectedStagingIds((prev) => {
+        const next = new Set(prev);
+        if (next.has(id)) next.delete(id);
+        else next.add(id);
+        return next;
+      });
+    };
+
+    const selectAllPending = () => {
+      setSelectedStagingIds(new Set(pendingStaging.map((s) => s.staging_id)));
+    };
+
+    const invertPending = () => {
+      setSelectedStagingIds((prev) => {
+        const next = new Set<string>();
+        for (const s of pendingStaging) {
+          if (!prev.has(s.staging_id)) next.add(s.staging_id);
+        }
+        return next;
+      });
+    };
+
+    const selectedPendingItems = pendingStaging.filter((s) =>
+      selectedStagingIds.has(s.staging_id),
+    );
+
+    const usedCodesInSource = useMemo(() => {
+      const ids = new Set<string>();
+      for (const a of annotations) {
+        for (const cid of a.coding.code_ids) ids.add(cid);
+      }
+      return Array.from(ids)
+        .map((id) => codeMap.get(id))
+        .filter((n): n is CodeNode => Boolean(n));
+    }, [annotations, codeMap]);
+
+    return (
+      <ResizableRail
+        className="right-col"
+        side="right"
+        folded={folded}
+        onFoldChange={onFoldChange}
+        width={width}
+        onWidthChange={onWidthChange}
+        foldLabel="批注与打分"
+        testId="right-col"
+      >
+        <div className="right-tabs" role="tablist">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "focus"}
+            className={`r-tab${activeTab === "focus" ? " active" : ""}`}
+            onClick={() => onTabChange("focus")}
+            data-testid="tab-focus"
+          >
+            边注细项
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "criteria"}
+            className={`r-tab${activeTab === "criteria" ? " active" : ""}`}
+            onClick={() => onTabChange("criteria")}
+            data-testid="tab-criteria"
+          >
+            逐标准打分
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "all"}
+            className={`r-tab${activeTab === "all" ? " active" : ""}`}
+            onClick={() => onTabChange("all")}
+            data-testid="tab-all"
+          >
+            全部
+            {aiEnabled && pendingStaging.length > 0 ? ` (${pendingStaging.length})` : ""}
+          </button>
+        </div>
+
+        {/* ==================== TAB 1: FOCUS MARGIN NOTES ==================== */}
+        {activeTab === "focus" && (
+          <div className="right-scroll">
+            {!hasSource ? (
+              <div style={{ fontSize: 12, color: "var(--text-3)" }}>未打开轨迹。</div>
+            ) : (
+              <>
+                <div className="sec-title">
+                  <span>轮次 #{focusedTurn} 及整条批注</span>
+                  {focusedTurnTarget && (
+                    <button
+                      type="button"
+                      className="micro-btn"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpenCodePicker(
+                          focusedTurnTarget,
+                          null,
+                          e.currentTarget.getBoundingClientRect(),
+                        );
+                      }}
+                    >
+                      + 新批注
+                    </button>
+                  )}
+                </div>
+
+                {focusedAnnotations.length === 0 ? (
+                  <div
+                    style={{
+                      padding: "10px 8px",
+                      fontSize: 12,
+                      color: "var(--text-3)",
+                      background: "var(--canvas)",
+                      borderRadius: 5,
+                      marginBottom: 10,
+                    }}
+                  >
+                    当前轮次尚无批注。可在正文划词、按 <span className="kbd">c</span> 或点左栏编码直接贴码。
+                  </div>
+                ) : (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 12 }}>
+                    {focusedAnnotations.map((ann) => (
+                      <MarginNoteCard
+                        key={ann.coding.coding_id}
+                        item={ann}
+                        codeMap={codeMap}
+                        blockToTurn={blockToTurn}
+                        activeQuotationId={activeQuotationId}
+                        onFocusQuotation={onFocusQuotation}
+                        onUpdateCoding={onUpdateCoding}
+                        onDeleteCoding={onDeleteCoding}
+                        onOpenCodePicker={onOpenCodePicker}
+                      />
+                    ))}
+                  </div>
+                )}
+
+                {aiEnabled && focusedPendingStaging.length > 0 && (
+                  <>
+                    <div className="sec-title">
+                      <span>AI 待审建议 ({focusedPendingStaging.length})</span>
+                    </div>
+                    <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                      {focusedPendingStaging.map((st) => (
+                        <AiSuggestionCard
+                          key={st.staging_id}
+                          item={st}
+                          codeMap={codeMap}
+                          compact
+                          onApprove={onApproveStaging}
+                          onReassign={onReassignStaging}
+                          onDismiss={onDismissStaging}
+                        />
+                      ))}
+                    </div>
+                  </>
+                )}
+              </>
+            )}
+          </div>
+        )}
+
+        {/* ==================== TAB 2: EVALGEN PER-CRITERIA GRADING ==================== */}
+        {activeTab === "criteria" && (
+          <div className="right-scroll">
+            <div className="sec-title">
+              <span>逐标准打分</span>
+              <button
+                type="button"
+                className="micro-btn"
+                data-testid="add-criterion-btn"
+                onClick={() => setShowNewCrit((v) => !v)}
+              >
+                + 新标准
+              </button>
+            </div>
+
+            {showNewCrit && (
+              <form
+                className="inline-panel-box"
+                style={{ margin: "0 0 10px" }}
+                onSubmit={handleAddCrit}
+                data-testid="new-criterion-form"
+              >
+                <input
+                  className="flat-input"
+                  placeholder="标准名称（如：明确区分两派立场）"
+                  value={critTitle}
+                  onChange={(e) => setCritTitle(e.target.value)}
+                  autoFocus
+                />
+                <textarea
+                  className="flat-input"
+                  style={{ height: 48, padding: "4px 6px", resize: "vertical" }}
+                  placeholder="判据描述（可随时修改）"
+                  value={critDesc}
+                  onChange={(e) => setCritDesc(e.target.value)}
+                />
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <div style={{ display: "flex", gap: 4 }}>
+                    <button
+                      type="button"
+                      className={`filter-chip${critMethod === "llm_judge" ? " active" : ""}`}
+                      onClick={() => setCritMethod("llm_judge")}
+                    >
+                      LLM
+                    </button>
+                    <button
+                      type="button"
+                      className={`filter-chip${critMethod === "code" ? " active" : ""}`}
+                      onClick={() => setCritMethod("code")}
+                    >
+                      Python
+                    </button>
+                  </div>
+                  <div style={{ display: "flex", gap: 4 }}>
+                    <button type="button" className="flat-btn" onClick={() => setShowNewCrit(false)}>
+                      取消
+                    </button>
+                    <button type="submit" className="flat-btn primary" disabled={!critTitle.trim()}>
+                      保存
+                    </button>
+                  </div>
+                </div>
+              </form>
+            )}
+
+            {criteria.length === 0 ? (
+              <div style={{ fontSize: 12, color: "var(--text-3)", padding: "8px 0" }}>
+                暂无评测标准。点击「+ 新标准」添加逐条检查项。
+              </div>
+            ) : (
+              criteria.map((crit) => {
+                const currentGrade = criteriaGrades[crit.criterion_id] ?? null;
+                const counts = alignmentByCrit.get(crit.criterion_id) ?? { pass: 0, fail: 0 };
+                return (
+                  <CriterionRow
+                    key={crit.criterion_id}
+                    criterion={crit}
+                    currentGrade={currentGrade}
+                    passCount={counts.pass}
+                    failCount={counts.fail}
+                    disabled={!hasSource}
+                    onGrade={(g) => onGradeCriterion(crit.criterion_id, g)}
+                    onPatch={(p) => onPatchCriterion(crit.criterion_id, p)}
+                    onDelete={() => onDeleteCriterion(crit.criterion_id)}
+                  />
+                );
+              })
+            )}
+
+            {calibration && (
+              <div className="eg-metrics">
+                <div style={{ display: "flex", justifyContent: "space-between" }}>
+                  <span>人机一致率</span>
+                  <strong>
+                    {calibration.agreement_rate === null
+                      ? "—"
+                      : `${Math.round(calibration.agreement_rate * 100)}%`}
+                  </strong>
+                </div>
+                {calibration.criteria_alignment
+                  .filter((ca) => ca.alignment.failure_coverage !== null)
+                  .slice(0, 3)
+                  .map((ca) => (
+                    <div
+                      key={ca.criterion_id}
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        fontSize: 11,
+                        color: "var(--text-3)",
+                      }}
+                    >
+                      <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 130 }}>
+                        {ca.title}
+                      </span>
+                      <span>
+                        覆盖 {Math.round((ca.alignment.failure_coverage ?? 0) * 100)}% · 误报{" "}
+                        {Math.round((ca.alignment.false_failure_rate ?? 0) * 100)}%
+                      </span>
+                    </div>
+                  ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ==================== TAB 3: ALL EXCERPTS & BATCH INBOX ==================== */}
+        {activeTab === "all" && (
+          <div className="right-scroll">
+            <div className="sec-title">
+              <span>本条全部批注 ({filteredAllAnnotations.length})</span>
+            </div>
+
+            {usedCodesInSource.length > 0 && (
+              <div className="filter-strip" style={{ padding: "0 0 8px" }}>
+                <button
+                  type="button"
+                  className={`filter-chip${allCodeFilter === "" ? " active" : ""}`}
+                  onClick={() => setAllCodeFilter("")}
+                >
+                  全部
+                </button>
+                {usedCodesInSource.map((c) => (
+                  <button
+                    key={c.code_id}
+                    type="button"
+                    className={`filter-chip${allCodeFilter === c.code_id ? " active" : ""}`}
+                    onClick={() => setAllCodeFilter(allCodeFilter === c.code_id ? "" : c.code_id)}
+                  >
+                    {c.name}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {filteredAllAnnotations.length === 0 ? (
+              <div style={{ fontSize: 12, color: "var(--text-3)", marginBottom: 14 }}>
+                当前轨迹暂无匹配批注。
+              </div>
+            ) : (
+              <div style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 16 }}>
+                {filteredAllAnnotations.map(({ quotation, coding }) => {
+                  const turn = targetFirstTurn(quotation.target, blockToTurn);
+                  return (
+                    <div
+                      key={coding.coding_id}
+                      className={`wc-note${activeQuotationId === quotation.quotation_id ? " active-note" : ""}`}
+                      style={{ cursor: "pointer" }}
+                      onClick={() => {
+                        onFocusQuotation(quotation.quotation_id);
+                        if (turn !== null) onJumpTurn(turn);
+                      }}
+                    >
+                      <div className="wc-chips" style={{ marginBottom: 3 }}>
+                        {coding.code_ids.map((cid) => {
+                          const node = codeMap.get(cid);
+                          return (
+                            <span key={cid} className="chip">
+                              <span
+                                className="code-dot"
+                                style={{ background: node?.color || "var(--steel)" }}
+                              />
+                              <span>{node?.name ?? cid}</span>
+                            </span>
+                          );
+                        })}
+                      </div>
+                      {coding.memo && (
+                        <div style={{ fontSize: 12, color: "var(--ink-soft)", marginBottom: 3 }}>
+                          {coding.memo}
+                        </div>
+                      )}
+                      <div style={{ fontSize: 11, color: "var(--text-3)" }}>
+                        {describeQuotationTarget(quotation.target, blockToTurn)}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Staging Inbox (visible when AI ON) */}
+            {aiEnabled && (
+              <>
+                <div className="sec-title">
+                  <span>AI 建议收件箱 ({pendingStaging.length})</span>
+                  {pendingStaging.length > 0 && (
+                    <div style={{ display: "flex", gap: 4 }}>
+                      <button type="button" className="micro-btn" onClick={selectAllPending}>
+                        全选
+                      </button>
+                      <button type="button" className="micro-btn" onClick={invertPending}>
+                        反选
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {selectedPendingItems.length > 0 && (
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      padding: "6px 8px",
+                      marginBottom: 8,
+                      background: "var(--ai-ground)",
+                      border: "1px solid var(--ai-border)",
+                      borderRadius: 5,
+                      fontSize: 11.5,
+                    }}
+                  >
+                    <span>已选 {selectedPendingItems.length} 条</span>
+                    <div style={{ display: "flex", gap: 4 }}>
+                      <button
+                        type="button"
+                        className="flat-btn"
+                        onClick={async () => {
+                          await onBatchApproveStaging(selectedPendingItems);
+                          setSelectedStagingIds(new Set());
+                        }}
+                      >
+                        批量采纳
+                      </button>
+                      <button
+                        type="button"
+                        className="flat-btn danger"
+                        onClick={async () => {
+                          await onBatchDismissStaging(selectedPendingItems);
+                          setSelectedStagingIds(new Set());
+                        }}
+                      >
+                        批量拒噪
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {pendingStaging.length === 0 ? (
+                  <div style={{ fontSize: 12, color: "var(--text-3)", marginBottom: 12 }}>
+                    本条暂无待审 AI 建议。
+                  </div>
+                ) : (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 14 }}>
+                    {pendingStaging.map((st) => {
+                      const t = resolveStagingTarget(st, quotationMap);
+                      const turnIdx = targetFirstTurn(t, blockToTurn);
+                      return (
+                        <div key={st.staging_id} style={{ display: "flex", gap: 6, alignItems: "flex-start" }}>
+                          <input
+                            type="checkbox"
+                            style={{ marginTop: 10, accentColor: "var(--steel)" }}
+                            checked={selectedStagingIds.has(st.staging_id)}
+                            onChange={() => toggleStageSel(st.staging_id)}
+                          />
+                          <div
+                            style={{ flex: 1, minWidth: 0, cursor: turnIdx ? "pointer" : "default" }}
+                            onClick={() => turnIdx !== null && onJumpTurn(turnIdx)}
+                          >
+                            <AiSuggestionCard
+                              item={st}
+                              codeMap={codeMap}
+                              compact
+                              onApprove={onApproveStaging}
+                              onReassign={onReassignStaging}
+                              onDismiss={onDismissStaging}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* Tucked collapsible dismissed noise archive */}
+                <div style={{ borderTop: "1px solid var(--hairline)", paddingTop: 8 }}>
+                  <button
+                    type="button"
+                    className="micro-btn"
+                    style={{ width: "100%", justifyContent: "flex-start" }}
+                    onClick={() => setDismissedOpen((v) => !v)}
+                  >
+                    <ChevronIcon open={dismissedOpen} size={10} />
+                    <span>已拒噪音 ({dismissedStaging.length})</span>
+                  </button>
+                  {dismissedOpen && (
+                    <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 6 }}>
+                      {dismissedStaging.length === 0 ? (
+                        <div style={{ fontSize: 11.5, color: "var(--text-3)", paddingLeft: 14 }}>
+                          暂无已拒噪音
+                        </div>
+                      ) : (
+                        dismissedStaging.map((st) => (
+                          <div
+                            key={st.staging_id}
+                            style={{
+                              padding: "6px 8px",
+                              borderRadius: 4,
+                              background: "var(--canvas)",
+                              fontSize: 11.5,
+                              color: "var(--text-3)",
+                            }}
+                          >
+                            <div>{st.rationale}</div>
+                            {st.latest_calibration?.rationale && (
+                              <div style={{ marginTop: 2, color: "var(--text-2)" }}>
+                                拒因：{st.latest_calibration.rationale}
+                              </div>
+                            )}
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+        )}
+      </ResizableRail>
+    );
+  },
+);
+
+RightRail.displayName = "RightRail";
+
+/* ==================== EVALGEN CRITERION ROW (INLINE EDITABLE) ==================== */
+
+interface CriterionRowProps {
+  criterion: Criterion;
+  currentGrade: BinaryVerdict | null;
+  passCount: number;
+  failCount: number;
+  disabled: boolean;
+  onGrade: (grade: BinaryVerdict | null) => Promise<void>;
+  onPatch: (patch: { title?: string; description?: string; eval_method?: EvalMethod }) => Promise<void>;
+  onDelete: () => Promise<void>;
+}
+
+const CriterionRow: React.FC<CriterionRowProps> = React.memo(
+  ({ criterion, currentGrade, passCount, failCount, disabled, onGrade, onPatch, onDelete }) => {
+    const [title, setTitle] = useState(criterion.title);
+    const [desc, setDesc] = useState(criterion.description);
+    const [confirmDel, setConfirmDel] = useState(false);
+
+    React.useEffect(() => {
+      setTitle(criterion.title);
+      setDesc(criterion.description);
+    }, [criterion.title, criterion.description]);
+
+    return (
+      <div className="eg-row" data-testid={`criterion-${criterion.criterion_id}`}>
+        <div className="eg-top">
+          <div className="eg-thumbs">
+            <button
+              type="button"
+              disabled={disabled}
+              className={`thumb-btn${currentGrade === "pass" ? " up-on" : ""}`}
+              onClick={() => void onGrade(currentGrade === "pass" ? null : "pass")}
+              title="该标准通过"
+              data-testid={`crit-pass-${criterion.criterion_id}`}
+            >
+              <ThumbUpIcon size={11} />
+              <span>{passCount}</span>
+            </button>
+            <button
+              type="button"
+              disabled={disabled}
+              className={`thumb-btn${currentGrade === "fail" ? " dn-on" : ""}`}
+              onClick={() => void onGrade(currentGrade === "fail" ? null : "fail")}
+              title="该标准未通过"
+              data-testid={`crit-fail-${criterion.criterion_id}`}
+            >
+              <ThumbDownIcon size={11} />
+              <span>{failCount}</span>
+            </button>
+          </div>
+
+          <input
+            className="eg-title"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            onBlur={() => {
+              if (title.trim() && title.trim() !== criterion.title) {
+                void onPatch({ title: title.trim() });
+              }
+            }}
+          />
+
+          <button
+            type="button"
+            className="eg-method"
+            title="点击切换评估方式（LLM / Python）"
+            onClick={() =>
+              void onPatch({
+                eval_method: criterion.eval_method === "llm_judge" ? "code" : "llm_judge",
+              })
+            }
+          >
+            {criterion.eval_method === "llm_judge" ? "LLM" : "Python"}
+          </button>
+
+          {confirmDel ? (
+            <button
+              type="button"
+              className="micro-btn"
+              style={{ color: "var(--c-red)" }}
+              onClick={() => void onDelete()}
+            >
+              删?
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="micro-btn"
+              title="删除此标准"
+              onClick={() => setConfirmDel(true)}
+              onMouseLeave={() => setConfirmDel(false)}
+            >
+              ×
+            </button>
+          )}
+        </div>
+
+        <textarea
+          className="eg-desc"
+          rows={2}
+          placeholder="填写标准细则…"
+          value={desc}
+          onChange={(e) => setDesc(e.target.value)}
+          onBlur={() => {
+            if (desc !== criterion.description) {
+              void onPatch({ description: desc });
+            }
+          }}
+        />
+      </div>
+    );
+  },
+);
+
+CriterionRow.displayName = "CriterionRow";

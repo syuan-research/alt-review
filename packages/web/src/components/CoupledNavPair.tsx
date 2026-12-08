@@ -1,0 +1,324 @@
+import React, { useMemo, useRef, useState } from "react";
+import type { TurnOutlineEntry } from "@tracecraft/core";
+import { formatDuration, roleLabel } from "../utils.js";
+
+export type NavSnapSide = "left" | "right";
+export type DshDockMode = "collapsed" | "attached" | "top";
+export type DshScaleMode = "sequence" | "duration";
+
+interface CoupledNavPairProps {
+  turnOutline: TurnOutlineEntry[];
+  focusedTurn: number;
+  aiEnabled: boolean;
+  snapSide: NavSnapSide;
+  onToggleSnapSide: () => void;
+  dshDock: DshDockMode;
+  onChangeDshDock: (dock: DshDockMode) => void;
+  dshScale: DshScaleMode;
+  onChangeDshScale: (scale: DshScaleMode) => void;
+  onJumpTurn: (turnIdx: number) => void;
+  rangeFilter: [number, number] | null;
+  onSetRangeFilter: (range: [number, number] | null) => void;
+}
+
+function segmentColor(t: TurnOutlineEntry): string {
+  if (t.tool_error_count > 0) return "#a84a42";
+  if (t.code_colors.length > 0) return t.code_colors[0];
+  if (t.role === "user") return "#466a94";
+  if (t.tool_count > 0) return "#3a7a75";
+  return "#a3a3a8";
+}
+
+function computeDshSegments(turnOutline: TurnOutlineEntry[], scale: DshScaleMode) {
+  if (turnOutline.length === 0) return [];
+  const hasRealDuration = turnOutline.some((t) => typeof t.duration_ms === "number" && t.duration_ms > 0);
+  const useDuration = scale === "duration" && hasRealDuration;
+  const weights = turnOutline.map((t) => {
+    if (!useDuration) return 1;
+    return typeof t.duration_ms === "number" && t.duration_ms > 0 ? t.duration_ms : 250;
+  });
+  const total = weights.reduce((a, b) => a + b, 0) || 1;
+  let cursor = 0;
+  return turnOutline.map((t, idx) => {
+    const pct = (weights[idx] / total) * 100;
+    const start = cursor;
+    cursor += pct;
+    return {
+      entry: t,
+      start,
+      size: Math.max(pct, 0.8),
+      color: segmentColor(t),
+    };
+  });
+}
+
+/**
+ * Bound Navigation Pair:
+ * Alt Theory ScrubRail (ticks + code color bars + AI hollow dots)
+ * + attached collapsible DSH sequence/duration strip.
+ * Snaps together to LEFT edge or RIGHT edge of the center reading column!
+ */
+export const CoupledNavPair: React.FC<CoupledNavPairProps> = React.memo(
+  ({
+    turnOutline,
+    focusedTurn,
+    aiEnabled,
+    snapSide,
+    onToggleSnapSide,
+    dshDock,
+    onChangeDshDock,
+    dshScale,
+    onChangeDshScale,
+    onJumpTurn,
+    rangeFilter,
+    onSetRangeFilter,
+  }) => {
+    const [tip, setTip] = useState<{ text: string; x: number; y: number } | null>(null);
+    const lastTipKey = useRef<string>("");
+
+    const segments = useMemo(
+      () => computeDshSegments(turnOutline, dshScale),
+      [turnOutline, dshScale],
+    );
+
+    const showTip = (entry: TurnOutlineEntry, e: React.MouseEvent) => {
+      const dur = formatDuration(entry.duration_ms);
+      const text = `#${entry.turn_idx} ${roleLabel(entry.role)}${dur ? ` (${dur})` : ""} · ${entry.preview_60 || "（无正文）"}`;
+      const key = `${entry.turn_idx}`;
+      if (lastTipKey.current === key && tip) return;
+      lastTipKey.current = key;
+      const x = snapSide === "right" ? Math.max(12, e.clientX - 310) : Math.min(window.innerWidth - 312, e.clientX + 16);
+      const y = Math.max(12, Math.min(window.innerHeight - 40, e.clientY - 12));
+      setTip({ text, x, y });
+    };
+
+    const hideTip = () => {
+      if (!lastTipKey.current) return;
+      lastTipKey.current = "";
+      setTip(null);
+    };
+
+    if (turnOutline.length === 0) return null;
+
+    return (
+      <>
+        <div
+          className={`nav-pair ${snapSide === "right" ? "snap-right" : "snap-left"}`}
+          data-testid="coupled-nav-pair"
+          data-snap={snapSide}
+        >
+          {/* Sleek ScrubRail */}
+          <div className="scrub-bar">
+            <div className="nav-micro-controls">
+              <button
+                type="button"
+                className="nav-tiny-btn"
+                data-testid="nav-snap-toggle"
+                onClick={onToggleSnapSide}
+                title={snapSide === "right" ? "整组导航条吸附到左侧" : "整组导航条吸附到右侧"}
+              >
+                ⇄
+              </button>
+              <button
+                type="button"
+                className={`nav-tiny-btn${dshDock === "attached" ? " active" : ""}`}
+                data-testid="dsh-toggle-btn"
+                onClick={() =>
+                  onChangeDshDock(dshDock === "attached" ? "collapsed" : "attached")
+                }
+                title={dshDock === "attached" ? "收起轨迹缩略带" : "展开轨迹缩略带"}
+              >
+                ▤
+              </button>
+            </div>
+
+            <div className="scrub-ticks" onMouseLeave={hideTip}>
+              {turnOutline.map((t) => {
+                const isActive = focusedTurn === t.turn_idx;
+                const primaryColor = t.code_colors[0];
+                return (
+                  <div
+                    key={t.turn_idx}
+                    className={`s-slot${t.role === "user" ? " is-user" : ""}${isActive ? " active" : ""}`}
+                    onClick={() => onJumpTurn(t.turn_idx)}
+                    onMouseEnter={(e) => showTip(t, e)}
+                  >
+                    {primaryColor && (
+                      <span className="s-cbar" style={{ background: primaryColor }} />
+                    )}
+                    <span className="s-line" />
+                    {aiEnabled && t.pending_ai_count > 0 && <span className="s-aidot" />}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Attached collapsible DSH sequence/duration band */}
+          {dshDock === "attached" && (
+            <div className="dsh-attached" data-testid="dsh-attached">
+              <div className="dsh-mini-head">
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <span>轨迹带</span>
+                  <button
+                    type="button"
+                    className="micro-btn"
+                    style={{ height: 16, fontSize: 10, padding: "0 3px" }}
+                    onClick={() => onChangeDshDock("top")}
+                    title="放到顶部横向展示"
+                  >
+                    置顶
+                  </button>
+                </div>
+                <div className="dsh-mode-row">
+                  <button
+                    type="button"
+                    className={dshScale === "sequence" ? "active" : ""}
+                    onClick={() => onChangeDshScale("sequence")}
+                  >
+                    等宽
+                  </button>
+                  <button
+                    type="button"
+                    className={dshScale === "duration" ? "active" : ""}
+                    onClick={() => onChangeDshScale("duration")}
+                  >
+                    耗时
+                  </button>
+                </div>
+              </div>
+
+              <div className="dsh-v-tracks" onMouseLeave={hideTip}>
+                <div className="dsh-v-col">
+                  {segments.map(({ entry, start, size, color }) => {
+                    const inFilter =
+                      !rangeFilter ||
+                      (entry.turn_idx >= rangeFilter[0] && entry.turn_idx <= rangeFilter[1]);
+                    return (
+                      <div
+                        key={entry.turn_idx}
+                        className={`dsh-v-seg${focusedTurn === entry.turn_idx ? " active" : ""}`}
+                        style={{
+                          top: `${start}%`,
+                          height: `calc(${size}% - 1px)`,
+                          background: color,
+                          opacity: inFilter ? 0.85 : 0.22,
+                        }}
+                        onClick={(e) => {
+                          if (e.shiftKey) {
+                            const lo = Math.min(focusedTurn, entry.turn_idx);
+                            const hi = Math.max(focusedTurn, entry.turn_idx);
+                            onSetRangeFilter([lo, hi]);
+                          } else {
+                            onJumpTurn(entry.turn_idx);
+                          }
+                        }}
+                        onMouseEnter={(e) => showTip(entry, e)}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
+              {rangeFilter && (
+                <button
+                  type="button"
+                  className="flat-btn"
+                  style={{ height: 20, fontSize: 10 }}
+                  onClick={() => onSetRangeFilter(null)}
+                >
+                  清除区间
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+
+        {tip && (
+          <div className="scrub-tip" style={{ left: tip.x, top: tip.y }}>
+            {tip.text}
+          </div>
+        )}
+      </>
+    );
+  },
+);
+
+CoupledNavPair.displayName = "CoupledNavPair";
+
+/* ==================== OPTIONAL TOP HORIZONTAL DSH DOCK ==================== */
+
+interface TopDshDockProps {
+  turnOutline: TurnOutlineEntry[];
+  focusedTurn: number;
+  dshScale: DshScaleMode;
+  onChangeDshScale: (scale: DshScaleMode) => void;
+  onChangeDshDock: (dock: DshDockMode) => void;
+  onJumpTurn: (turnIdx: number) => void;
+}
+
+export const TopDshDock: React.FC<TopDshDockProps> = React.memo(
+  ({
+    turnOutline,
+    focusedTurn,
+    dshScale,
+    onChangeDshScale,
+    onChangeDshDock,
+    onJumpTurn,
+  }) => {
+    const segments = useMemo(
+      () => computeDshSegments(turnOutline, dshScale),
+      [turnOutline, dshScale],
+    );
+
+    return (
+      <div className="dsh-top-dock" data-testid="dsh-top-dock">
+        <div className="dsh-h-bar">
+          <span style={{ fontSize: 11, color: "var(--text-3)", whiteSpace: "nowrap" }}>
+            轨迹带
+          </span>
+          <div className="dsh-h-track">
+            {segments.map(({ entry, size, color }) => (
+              <div
+                key={entry.turn_idx}
+                className={`dsh-h-seg${focusedTurn === entry.turn_idx ? " active" : ""}`}
+                style={{ width: `${size}%`, background: color, opacity: 0.85 }}
+                title={`#${entry.turn_idx} ${roleLabel(entry.role)}`}
+                onClick={() => onJumpTurn(entry.turn_idx)}
+              />
+            ))}
+          </div>
+          <button
+            type="button"
+            className={`filter-chip${dshScale === "sequence" ? " active" : ""}`}
+            onClick={() => onChangeDshScale("sequence")}
+          >
+            等宽
+          </button>
+          <button
+            type="button"
+            className={`filter-chip${dshScale === "duration" ? " active" : ""}`}
+            onClick={() => onChangeDshScale("duration")}
+          >
+            耗时
+          </button>
+          <button
+            type="button"
+            className="micro-btn"
+            onClick={() => onChangeDshDock("attached")}
+          >
+            贴回导航条
+          </button>
+          <button
+            type="button"
+            className="micro-btn"
+            onClick={() => onChangeDshDock("collapsed")}
+          >
+            收起
+          </button>
+        </div>
+      </div>
+    );
+  },
+);
+
+TopDshDock.displayName = "TopDshDock";
