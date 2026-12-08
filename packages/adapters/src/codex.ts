@@ -15,9 +15,9 @@ const callTypes = new Set([
 const resultTypes = new Set(["function_call_output", "custom_tool_call_output", "tool_search_output"]);
 const eventTypes = new Set([
   "task_started", "task_complete", "turn_started", "turn_complete", "turn_aborted",
-  "turn_interrupted", "thread_rolled_back", "context_compacted", "error", "warning", "item_completed",
-  "user_message", "agent_message", "agent_reasoning",
+  "turn_interrupted", "thread_rolled_back", "context_compacted", "error", "warning",
 ]);
+const rawEventTypes = new Set(["user_message", "agent_message", "agent_reasoning", "item_completed"]);
 
 function readableReasoning(item: OpenFields): string | undefined {
   for (const value of [item.content, item.summary, item.thinking, item.text]) {
@@ -66,7 +66,7 @@ export const codex: HarnessAdapter = {
       const item = record(row.value.payload);
       const type = str(item.type) ?? "";
       if (rolledBack.has(row)) {
-        meta(blocks, row, "rolled_back");
+        meta(blocks, row, "rolled_back", "");
         continue;
       }
       switch (row.value.type) {
@@ -98,6 +98,9 @@ export const codex: HarnessAdapter = {
               think_tokens: duplicate ? null : num(usage.reasoning_output_tokens),
               output_tokens: duplicate ? null : num(usage.output_tokens),
             });
+          } else if (rawEventTypes.has(type)) {
+            // The full event remains in meta_data; the text index reads content.
+            meta(blocks, row, type, "");
           } else {
             meta(blocks, row, eventTypes.has(type) ? type : "unknown_record", item.message ?? item.text);
           }

@@ -153,6 +153,8 @@ describe("trajectory and note adapters", () => {
       expect(detail.blocks.slice(0, -2)).toEqual(original);
       expect(detail.blocks.slice(-2).map((item) => item.kind)).toEqual(["message", "meta"]);
       expect(detail.quotations[0]).toMatchObject({ quotation_id: quotation.quotation_id, anchor: { matched: true } });
+      const hits = store.search("Read the toy file", { project_slug: "example" });
+      expect(hits.map((hit) => hit.role)).toEqual(["user", "user"]);
     } finally {
       store.close();
     }
@@ -218,7 +220,7 @@ describe("trajectory and note adapters", () => {
     expect(blocks.filter((block) => block.kind === "message").map((block) => block.content))
       .toEqual(["Read this.", "Continue reading."]);
     expect(blocks).toContainEqual(expect.objectContaining({
-      kind: "meta", meta_kind: "rolled_back", meta_data: { type: "response_item", payload: { type: "message", role: "user", content: "Accidental request." } },
+      kind: "meta", meta_kind: "rolled_back", content: "", meta_data: { type: "response_item", payload: { type: "message", role: "user", content: "Accidental request." } },
     }));
   });
 });
