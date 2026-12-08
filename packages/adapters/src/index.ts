@@ -17,7 +17,8 @@ import {
   type TurnOutlineEntry,
 } from "@tracecraft/core";
 import { altTheory } from "./alt-theory.js";
-import { agy, codex, genericJsonl } from "./jsonl.js";
+import { codex } from "./codex.js";
+import { agy, genericJsonl } from "./jsonl.js";
 import { markdown } from "./markdown.js";
 
 export interface AdapterDecodeResult {

@@ -34,13 +34,14 @@ function createSession() {
     message("u2", "t1", "user", "Retry this"),
     message("old", "u2", "assistant", "Discarded attempt"),
     message("detached", "a1", "assistant", "Detached import context"),
-    message("a2", "u2", "assistant", "Tree fallback", { timestamp: "2026-01-01T12:00:00Z" }),
+    message("a2", "u2", "assistant", "Tree fallback", { timestamp: "2026-01-01T12:00:00Z", stopReason: "stop" }),
     { type: "context_edit", id: "edit", parentId: "a2", targetId: "u2", content: "Context before resubmission" },
     message("retry", "edit", "assistant", [
       { type: "thinking", thinking: "Check the entire result." },
       { type: "text", text: "Looking." },
       { type: "toolCall", id: "read-id", name: "read", arguments: { path: "example.txt" } },
-    ], { model: "entry-model", thinkingLevel: "medium", stopReason: "aborted" }),
+      { type: "text", text: "" },
+    ], { model: "entry-model", thinkingLevel: "medium", stopReason: "aborted", duration_ms: 35 }),
     message("return", "retry", "toolResult", [{ type: "text", text: longOutput }], { toolCallId: "read-id", isError: false }),
     { type: "compaction", id: "compact", parentId: "return", summary: "Old context", details: { displayAfterEntryId: "u2" } },
     { type: "custom_message", id: "mail", parentId: "compact", content: "Last idle notification" },
@@ -91,7 +92,12 @@ it("reads the manifest history and preserves the active retry, full tail, displa
   expect(byId.get("compact:0")).toMatchObject({ meta_kind: "compaction", parent_id: "return:0" });
   expect(byId.get("edit:0")).toMatchObject({ meta_kind: "context_edit", content: "Context before resubmission" });
   expect(byId.get("retry:stop-reason")).toMatchObject({ meta_kind: "stop_reason", content: "aborted" });
-  expect(byId.get("return:0")).toMatchObject({ kind: "tool_result", tool_call_id: "read-id", tool_name: "read", ok: true, content: longOutput });
+  expect(ids).not.toContain("a2:stop-reason");
+  expect(byId.get("a2:0")?.meta_data).toMatchObject({ message: { stopReason: "stop" } });
+  expect(blocks.filter((block) => block.raw_ref?.entry_id === "retry").map((block) => block.block_id))
+    .toEqual(["retry:0#thinking", "retry:0", "retry:1", "retry:stop-reason"]);
+  expect(byId.get("retry:0")).toMatchObject({ duration_ms: 35, meta_data: { message: { stopReason: "aborted" } } });
+  expect(byId.get("return:0")).toMatchObject({ kind: "tool_result", parent_id: "retry:0", tool_call_id: "read-id", tool_name: "read", ok: true, content: longOutput });
   expect(byId.get("mail:0")).toMatchObject({ content: "Last idle notification" });
   expect(["a0:0", "a1:0", "a2:0", "retry:0"].map((id) => [byId.get(id)?.model, byId.get(id)?.thinking_level]))
     .toEqual([["base-model", "minimal"], ["fork-model", "low"], ["tree-model", "high"], ["entry-model", "medium"]]);

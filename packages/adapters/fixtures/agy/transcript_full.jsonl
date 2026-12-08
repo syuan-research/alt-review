@@ -1,5 +1,0 @@
-{"type":"USER","content":"Read both toy files.","session_id":"example-agy-id"}
-{"type":"MODEL","thinking":"Compare both.","content":"Full character sequence.","tool_calls":[{"id":"first","name":"read","arguments":{"path":"first.txt"}},{"id":"second","name":"read","arguments":{"path":"second.txt"}}]}
-{"type":"GENERIC","content":"The file says failed."}
-{"type":"GENERIC","content":"No text.","is_error":true}
-{"type":"GENERIC","content":"Unmatched output."}

@@ -192,13 +192,13 @@ function project(entries: Entry[], config: Map<string, Settings>): NormalizedBlo
       const flush = () => {
         if (!words.length && !thoughts.length) return;
         const id = `${entry.id}:${ordinal++}`;
-        if (words.length) {
-          blocks.add({ ...common, block_id: id, kind: "message", role: "assistant", content: words.join("\n") });
-        }
         if (thoughts.length) {
           blocks.add({
             ...common, block_id: `${id}#thinking`, kind: "thinking", role: "assistant", content: thoughts.join("\n"),
           });
+        }
+        if (words.length) {
+          blocks.add({ ...common, block_id: id, kind: "message", role: "assistant", content: words.join("\n") });
         }
         words = [];
         thoughts = [];
@@ -206,7 +206,8 @@ function project(entries: Entry[], config: Map<string, Settings>): NormalizedBlo
       for (const part of message.content) {
         const item = record(part);
         if (item.type === "thinking" || item.type === "reasoning") {
-          thoughts.push(text(item.thinking ?? item.text ?? item.summary ?? item));
+          const thinking = text(item.thinking ?? item.text ?? item.summary ?? item);
+          if (thinking.trim()) thoughts.push(thinking);
         } else if (item.type === "toolCall") {
           flush();
           const id = `${entry.id}:${ordinal++}`;
@@ -214,7 +215,8 @@ function project(entries: Entry[], config: Map<string, Settings>): NormalizedBlo
           if (tool.tool_call_id) calls.set(tool.tool_call_id, tool.tool_name);
           blocks.add({ ...common, ...tool, block_id: id, kind: "tool_call", role: "tool" });
         } else {
-          words.push(text(part));
+          const content = text(part);
+          if (content !== "") words.push(content);
         }
       }
       flush();
@@ -241,14 +243,14 @@ function project(entries: Entry[], config: Map<string, Settings>): NormalizedBlo
         content: entry.unparsed ?? text(value.summary ?? details.markerText ?? value.content ?? value),
       });
     }
-    const initial = blocks.items[start];
-    primaryByEntry.set(entry.id, initial.block_id);
-    Object.assign(initial, metrics({ ...value, ...message }), { meta_data: value });
+    const primary = blocks.items.slice(start).find((block) => block.kind === "message") ?? blocks.items[start];
+    primaryByEntry.set(entry.id, primary.block_id);
+    Object.assign(primary, metrics({ ...value, ...message }), { meta_data: value });
     const stop = str(message.stopReason ?? value.stopReason);
-    if (stop) {
+    if (stop && stop !== "stop" && stop !== "toolUse") {
       blocks.add({
         ...provenance, block_id: `${entry.id}:stop-reason`, kind: "meta", role: "system",
-        meta_kind: "stop_reason", content: stop, parent_id: initial.block_id,
+        meta_kind: "stop_reason", content: stop, parent_id: primary.block_id,
       });
     }
   }
