@@ -15,7 +15,7 @@ interface LeftSourceNavProps {
   activeSlug: string | null;
   onSelectProject: (slug: string) => void;
   onCreateProject: (name: string) => Promise<void>;
-  onImportPath: (filePath: string, importMarks: boolean, archiveRaw: boolean) => Promise<void>;
+  onOpenImport: () => void;
   sources: SourceListItemDto[];
   activeSourceId: string | null;
   onSelectSource: (sourceId: string) => void;
@@ -35,7 +35,7 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
     activeSlug,
     onSelectProject,
     onCreateProject,
-    onImportPath,
+    onOpenImport,
     sources,
     activeSourceId,
     onSelectSource,
@@ -52,10 +52,6 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
     // Inline forms (ZERO window.prompt)
     const [showNewProj, setShowNewProj] = useState(false);
     const [newProjName, setNewProjName] = useState("");
-    const [showImport, setShowImport] = useState(false);
-    const [importPathVal, setImportPathVal] = useState("");
-    const [importMarks, setImportMarks] = useState(true);
-    const [archiveRaw, setArchiveRaw] = useState(false);
     const [busy, setBusy] = useState(false);
 
     const filteredSources = sources.filter((s) => {
@@ -87,19 +83,6 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
       }
     };
 
-    const handleImport = async (e: React.FormEvent) => {
-      e.preventDefault();
-      if (!importPathVal.trim() || busy) return;
-      setBusy(true);
-      try {
-        await onImportPath(importPathVal.trim(), importMarks, archiveRaw);
-        setImportPathVal("");
-        setShowImport(false);
-      } finally {
-        setBusy(false);
-      }
-    };
-
     return (
       <ResizableRail
         className="left-col-1"
@@ -123,11 +106,13 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
               <button
                 type="button"
                 className="micro-btn"
+                data-testid="open-import-btn"
+                disabled={!activeSlug}
                 onClick={() => {
-                  setShowImport((v) => !v);
                   setShowNewProj(false);
+                  onOpenImport();
                 }}
-                title="从本机路径导入轨迹或 Markdown"
+                title="导入本机对话、文件或文件夹"
               >
                 导入
               </button>
@@ -136,7 +121,6 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
                 className="micro-btn"
                 onClick={() => {
                   setShowNewProj((v) => !v);
-                  setShowImport(false);
                 }}
                 title="新建项目"
               >
@@ -178,45 +162,6 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
                   </button>
                   <button type="submit" className="flat-btn primary" disabled={busy || !newProjName.trim()}>
                     创建
-                  </button>
-                </div>
-              </form>
-            )}
-
-            {showImport && (
-              <form className="inline-panel-box" onSubmit={handleImport}>
-                <input
-                  className="flat-input"
-                  placeholder="本机轨迹路径（或 ZCode 路径::会话ID）"
-                  value={importPathVal}
-                  onChange={(e) => setImportPathVal(e.target.value)}
-                  autoFocus
-                />
-                <label style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 11, color: "var(--text-2)" }}>
-                  <input
-                    type="checkbox"
-                    checked={importMarks}
-                    onChange={(e) => setImportMarks(e.target.checked)}
-                  />
-                  同步导入 Alt Theory 书签
-                </label>
-                <label
-                  style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 11, color: "var(--text-2)" }}
-                  title="将原始文件去重拷入 raw-library/ 并记相对路径，方便跨 Win/Mac 使用"
-                >
-                  <input
-                    type="checkbox"
-                    checked={archiveRaw}
-                    onChange={(e) => setArchiveRaw(e.target.checked)}
-                  />
-                  保留原文件副本到 raw-library（跨设备）
-                </label>
-                <div style={{ display: "flex", gap: 4, justifyContent: "flex-end" }}>
-                  <button type="button" className="flat-btn" onClick={() => setShowImport(false)}>
-                    取消
-                  </button>
-                  <button type="submit" className="flat-btn primary" disabled={busy || !importPathVal.trim()}>
-                    {busy ? "导入中…" : "导入"}
                   </button>
                 </div>
               </form>

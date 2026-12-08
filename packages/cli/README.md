@@ -22,7 +22,7 @@ For QDA version checkpoints and partial reuse across versions without duplicatin
 
 `tracecraft serve` listens at `http://127.0.0.1:4318` by default and serves `packages/web/dist` at the same origin. `--port` selects another port. JSON response and mutation shapes use the types in [core DTOs](../core/src/dto.ts) and [domain types](../core/src/types.ts). Send JSON mutation bodies with `Content-Type: application/json`. Errors have an `{ "error": "…" }` body.
 
-Project routes below are relative to `/api/projects/<project-slug>`. The global routes are `GET /api/projects`, `POST /api/projects` with `{name, slug?, description?}`, `GET /api/search?q=…&project=…&role=…&limit=…` (filters optional), and `POST /api/reindex`.
+Project routes below are relative to `/api/projects/<project-slug>`. The global routes are `GET /api/projects`, `POST /api/projects` with `{name, slug?, description?}`, `GET /api/search?q=…&project=…&role=…&limit=…` (filters optional), `POST /api/reindex`, `POST /api/system/pick-folder` (OS native folder picker → `{path, cancelled}`), and `POST /api/system/pick-files` (OS native multi-file picker → `{paths, cancelled}`).
 
 | Method and path | Request or response |
 |---|---|
@@ -30,7 +30,11 @@ Project routes below are relative to `/api/projects/<project-slug>`. The global 
 | `PATCH /` | `{name?, description?, fields?}` → `ProjectConfig` (e.g. `fields.working_doc`, `fields.archive_raw`, `fields.raw_library_dir`) |
 | `GET /working-doc` | Read-only text/Markdown preview for the file configured in `project.fields.working_doc` |
 | `GET /sources` | `SourceListItemDto[]` |
-| `POST /import` | `{path, adapter?, as_new?, import_marks?, archive_raw?, raw_library_dir?}` → import result |
+| `POST /import` | `{path, adapter?, as_new?, import_marks?, archive_raw?, raw_library_dir?}` → import result (automatically strips wrapping quotes on `path`) |
+| `GET /import/discover?limit=…` | Auto-discovers local Alt Theory, Codex, Antigravity (`agy`), and ZCode conversations (`{harnesses, sessions}` with `already_imported`) |
+| `GET /import/preview?target=…` | Decodes up to 16 turns of a discovered/local target for right-pane preview (`ImportPreviewDto`) |
+| `POST /import/scan-folder` | `{path}` → scans a local folder (single Alt Theory session or folder of notes/sessions) and returns `{folder, sessions}` |
+| `POST /import/upload` | `{files: [{relative_path, content_base64}], import_marks?, archive_raw?}` → direct browser drag-and-drop / file-picker upload import |
 | `GET /sources/<id>` | `WorkbenchSourceDetailDto`; long tool results include a preview and full UTF-8 byte `content_length` |
 | `GET /sources/<id>/annotations` | `SourceAnnotationsDto` for annotation and review refreshes |
 | `GET /sources/<id>/blocks/<block-id>` | Full normalized block text; URL-encode the block ID |

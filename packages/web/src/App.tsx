@@ -30,6 +30,10 @@ import {
 } from "./components/CoupledNavPair.js";
 import { SearchIcon, SparkleIcon } from "./components/Icons.js";
 import {
+  collectUploadPayloadFromDataTransfer,
+  ImportDialog,
+} from "./components/ImportDialog.js";
+import {
   CodePickerPopover,
   DismissNoisePopover,
   SearchPalette,
@@ -141,6 +145,9 @@ export const App: React.FC = () => {
   const [snapshots, setSnapshots] = useState<SnapshotMeta[]>([]);
   const [searchOpen, setSearchOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [importDialogOpen, setImportDialogOpen] = useState(false);
+  const [globalDragOver, setGlobalDragOver] = useState(false);
+  const globalDragDepthRef = useRef(0);
   const [workingDocOpen, setWorkingDocOpen] = useState(false);
   const [workingDocState, setWorkingDocState] = useState<{
     path: string | null;
@@ -516,28 +523,52 @@ export const App: React.FC = () => {
     [handleSelectProject, showToast],
   );
 
-  const handleImportPath = useCallback(
-    async (filePath: string, importMarks: boolean, archiveRaw: boolean) => {
+  const handleImportedDone = useCallback(
+    async (lastSourceId: string | null, summaryMessage: string) => {
       if (!activeSlug) return;
-      try {
-        const res = await api.importPath(activeSlug, {
-          path: filePath,
-          import_marks: importMarks,
-          ...(archiveRaw ? { archive_raw: true } : {}),
-        });
-        await loadProjectMeta(activeSlug);
-        await loadFullSource(activeSlug, res.meta.source_id);
-        const rawNote = res.raw_archive?.archived_path
-          ? "（已归档原件到 raw-library）"
-          : res.raw_archive?.skipped_reason === "multi_session_sqlite_skipped"
-            ? "（多会话 SQLite 库未整库复制）"
-            : "";
-        showToast(`已导入：${res.meta.title}${rawNote}`);
-      } catch (err) {
-        showToast(err instanceof Error ? err.message : "导入失败", true);
+      await loadProjectMeta(activeSlug);
+      if (lastSourceId) {
+        await loadFullSource(activeSlug, lastSourceId);
       }
+      showToast(summaryMessage);
     },
     [activeSlug, loadProjectMeta, loadFullSource, showToast],
+  );
+
+  const handleGlobalDrop = useCallback(
+    async (e: React.DragEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      globalDragDepthRef.current = 0;
+      setGlobalDragOver(false);
+      if (!activeSlug || importDialogOpen) return;
+      const dt = e.dataTransfer;
+      if (!dt || (dt.files.length === 0 && dt.items.length === 0)) return;
+      try {
+        const files = await collectUploadPayloadFromDataTransfer(dt);
+        if (files.length === 0) return;
+        const archiveRaw =
+          projects.find((p) => p.slug === activeSlug)?.fields?.archive_raw !== false;
+        const res = await api.uploadImportFiles(activeSlug, {
+          files,
+          import_marks: true,
+          archive_raw: archiveRaw,
+        });
+        if (res.imported.length === 0) {
+          showToast(res.errors[0]?.error || "未能识别拖入的文件格式", true);
+          return;
+        }
+        const last = res.imported[res.imported.length - 1];
+        await handleImportedDone(
+          last.meta.source_id,
+          res.imported.length === 1
+            ? `已导入：${last.meta.title}`
+            : `已导入 ${res.imported.length} 个文件`,
+        );
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "拖入导入失败", true);
+      }
+    },
+    [activeSlug, importDialogOpen, projects, handleImportedDone, showToast],
   );
 
   const copyTextToClipboard = useCallback(
@@ -1250,6 +1281,7 @@ export const App: React.FC = () => {
         setPendingSelection(null);
         setSearchOpen(false);
         setHelpOpen(false);
+        setImportDialogOpen(false);
         return;
       }
       if (isTyping || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -1346,7 +1378,29 @@ export const App: React.FC = () => {
   const progress = summary?.progress;
 
   return (
-    <div className="shell" onClick={closeTransientPopovers}>
+    <div
+      className="shell"
+      onClick={closeTransientPopovers}
+      onDragEnter={(e) => {
+        if (!activeSlug || importDialogOpen) return;
+        if (e.dataTransfer?.types?.includes("Files")) {
+          globalDragDepthRef.current++;
+          setGlobalDragOver(true);
+        }
+      }}
+      onDragOver={(e) => {
+        if (!activeSlug || importDialogOpen) return;
+        if (e.dataTransfer?.types?.includes("Files")) {
+          e.preventDefault();
+        }
+      }}
+      onDragLeave={() => {
+        if (!activeSlug || importDialogOpen) return;
+        globalDragDepthRef.current = Math.max(0, globalDragDepthRef.current - 1);
+        if (globalDragDepthRef.current === 0) setGlobalDragOver(false);
+      }}
+      onDrop={(e) => void handleGlobalDrop(e)}
+    >
       {/* Left Column 1: Projects, Sources, Turn Outline */}
       <LeftSourceNav
         folded={left1Folded}
@@ -1357,7 +1411,7 @@ export const App: React.FC = () => {
         activeSlug={activeSlug}
         onSelectProject={(s) => void handleSelectProject(s)}
         onCreateProject={handleCreateProject}
-        onImportPath={handleImportPath}
+        onOpenImport={() => setImportDialogOpen(true)}
         sources={summary?.sources ?? []}
         activeSourceId={activeSourceId}
         onSelectSource={(id) => void handleSelectSource(id)}
@@ -1558,9 +1612,29 @@ export const App: React.FC = () => {
               <div className="empty-state">
                 <h2>Tracecraft 标注工作台</h2>
                 <p>
-                  在左侧新建或选择项目，然后点击「导入」填入本机 Alt Theory / Codex / agy / ZCode / Markdown
-                  轨迹路径，或使用终端运行 <code>tracecraft import &lt;path&gt;</code>。
+                  可直接浏览本机 Alt Theory / Codex / Antigravity / ZCode 的最近对话，或把 Markdown、JSONL
+                  文件与会话文件夹直接拖进窗口开始标注。
                 </p>
+                {activeSlug ? (
+                  <div style={{ display: "flex", gap: 8, marginTop: 14 }}>
+                    <button
+                      type="button"
+                      className="flat-btn primary"
+                      style={{ height: 32, padding: "0 14px", fontSize: 13 }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setImportDialogOpen(true);
+                      }}
+                      data-testid="empty-open-import-btn"
+                    >
+                      导入本机对话或文件…
+                    </button>
+                  </div>
+                ) : (
+                  <p style={{ fontSize: 12, color: "var(--text-3)" }}>
+                    请先点击左侧「+项目」创建一个标注项目。
+                  </p>
+                )}
               </div>
             ) : (
               <div className={`stage-inner${scanAllMargin ? " scan-margin" : ""}`}>
@@ -1853,6 +1927,26 @@ export const App: React.FC = () => {
           onRefresh={() => loadWorkingDoc(activeSlug)}
           onSaveConfig={handleSaveProjectConfig}
         />
+      )}
+
+      {/* Dual-Pane Local Import Dialog (Auto-Discovery + Native File/Folder Picker + Drag-Drop) */}
+      {importDialogOpen && activeSlug && activeProjectConfig && (
+        <ImportDialog
+          projectSlug={activeSlug}
+          projectName={activeProjectConfig.name}
+          defaultArchiveRaw={activeProjectConfig.fields?.archive_raw !== false}
+          onClose={() => setImportDialogOpen(false)}
+          onImported={handleImportedDone}
+        />
+      )}
+
+      {/* Global Drag & Drop Overlay */}
+      {globalDragOver && activeSlug && !importDialogOpen && (
+        <div className="global-drop-overlay" aria-hidden="true">
+          <div className="global-drop-card">
+            松开鼠标即可导入到「{activeProjectConfig?.name ?? activeSlug}」
+          </div>
+        </div>
       )}
 
       {/* Quiet Toast */}

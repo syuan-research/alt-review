@@ -1,13 +1,22 @@
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { importPathIntoStore } from "@tracecraft/adapters";
+import {
+  discoverLocalSessions,
+  importPathIntoStore,
+  previewImportTarget,
+  scanFolderForImportables,
+  type DiscoveredSession,
+} from "@tracecraft/adapters";
 import { StoreError, type Coding, type OpenFields, type Quotation, type WorkspaceStore } from "@tracecraft/core";
 import {
   choice, codeIds, evalMethods, findCriterion, InputError, integer, object, projectSlug, quotation, required,
   reviewStates, sourceBlocks, stagingStates, verdicts,
 } from "./inputs.js";
+import { pickLocalFiles, pickLocalFolder } from "./native-picker.js";
 import { workbenchSource } from "./views.js";
 
 const webDist = fileURLToPath(new URL("../../web/dist/", import.meta.url));
@@ -75,6 +84,58 @@ function sourceId(id: string | undefined): string {
 
 const conflictPolicies = ["stage", "skip", "overwrite"] as const;
 
+function stripWrappingQuotes(raw: string): string {
+  const trimmed = raw.trim();
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+function normalizePathKey(p: string): string {
+  const resolved = path.resolve(p);
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
+function annotateAlreadyImported(
+  store: WorkspaceStore,
+  project: string,
+  sessions: DiscoveredSession[],
+): Array<DiscoveredSession & { already_imported: boolean }> {
+  const existing = store.getProjectSummary(project).sources;
+  const nativeKeys = new Set<string>();
+  const pathKeys = new Set<string>();
+  for (const s of existing) {
+    try {
+      const meta = store.getSourceMeta(project, s.source_id);
+      if (meta.native_session_id) nativeKeys.add(`${meta.harness}:${meta.native_session_id}`);
+      if (meta.raw_ref?.path) pathKeys.add(normalizePathKey(meta.raw_ref.path));
+      if (meta.raw_ref?.original_path) pathKeys.add(normalizePathKey(meta.raw_ref.original_path));
+    } catch {
+      // ignore missing meta
+    }
+  }
+  return sessions.map((item) => {
+    const byNative = item.native_session_id
+      ? nativeKeys.has(`${item.harness}:${item.native_session_id}`)
+      : false;
+    const byPath = !item.import_target.includes("::")
+      ? pathKeys.has(normalizePathKey(item.import_target))
+      : false;
+    return { ...item, already_imported: byNative || byPath };
+  });
+}
+
+function safeRelativeUploadPath(raw: string): string {
+  const normalized = raw.replace(/\\/g, "/").replace(/^\/+/, "");
+  const parts = normalized.split("/").filter((seg) => seg && seg !== "." && seg !== "..");
+  if (parts.length === 0) throw new InputError("Invalid uploaded filename.");
+  return parts.join(path.sep);
+}
+
 async function staticAsset(req: IncomingMessage, res: ServerResponse, root: string, pathname: string): Promise<void> {
   if (req.method !== "GET" && req.method !== "HEAD") throw new InputError("Method not allowed.", 405);
   const candidate = path.resolve(root, "." + pathname);
@@ -121,6 +182,18 @@ async function api(
   if (service === "reindex" && !slug && method === "POST") {
     json(res, 200, store.reindex());
     return;
+  }
+  if (service === "system" && method === "POST") {
+    if (slug === "pick-folder") {
+      const chosen = await pickLocalFolder();
+      json(res, 200, { path: chosen, cancelled: chosen === null });
+      return;
+    }
+    if (slug === "pick-files") {
+      const paths = await pickLocalFiles();
+      json(res, 200, { paths, cancelled: paths.length === 0 });
+      return;
+    }
   }
   if (service !== "projects" || segments.length > 6 ||
     (blockId && (resource !== "sources" || operation !== "blocks" || method !== "GET"))) {
@@ -219,15 +292,132 @@ async function api(
     }
   }
 
-  if (!id && resource === "import" && method === "POST") {
-    const input = await body(req);
-    json(res, 200, await importPathIntoStore(store, required(input.path, "Source path"), {
-      project_slug: project, adapter: text(input.adapter),
-      as_new: input.as_new === true, import_marks: input.import_marks === true,
-      archive_raw: input.archive_raw === undefined ? undefined : input.archive_raw === true,
-      raw_library_dir: text(input.raw_library_dir),
-    }));
-    return;
+  if (resource === "import") {
+    if (!id && method === "POST") {
+      const input = await body(req);
+      const cleanPath = stripWrappingQuotes(required(input.path, "Source path"));
+      json(res, 200, await importPathIntoStore(store, cleanPath, {
+        project_slug: project, adapter: text(input.adapter),
+        as_new: input.as_new === true, import_marks: input.import_marks === true,
+        archive_raw: input.archive_raw === undefined ? undefined : input.archive_raw === true,
+        raw_library_dir: text(input.raw_library_dir),
+      }));
+      return;
+    }
+    if (id === "discover" && !operation && method === "GET") {
+      const limitParam = query.get("limit");
+      const limit = limitParam === null ? undefined : integer(limitParam, "Limit", 1);
+      const result = discoverLocalSessions({ limitPerHarness: limit });
+      json(res, 200, {
+        harnesses: result.harnesses,
+        sessions: annotateAlreadyImported(store, project, result.sessions),
+      });
+      return;
+    }
+    if (id === "preview" && !operation && method === "GET") {
+      const target = stripWrappingQuotes(required(query.get("target"), "Import target"));
+      json(res, 200, previewImportTarget(target));
+      return;
+    }
+    if (id === "scan-folder" && !operation && method === "POST") {
+      const input = await body(req);
+      const folder = stripWrappingQuotes(required(input.path, "Folder path"));
+      const sessions = scanFolderForImportables(folder);
+      json(res, 200, {
+        folder: path.resolve(folder),
+        sessions: annotateAlreadyImported(store, project, sessions),
+      });
+      return;
+    }
+    if (id === "upload" && !operation && method === "POST") {
+      const input = await body(req);
+      if (!Array.isArray(input.files) || input.files.length === 0) {
+        throw new InputError("Upload at least one file.");
+      }
+      const importMarks = input.import_marks === true;
+      const archiveRaw = input.archive_raw !== false;
+      const batchId = `${Date.now()}-${randomBytes(4).toString("hex")}`;
+      const hasNestedPaths = input.files.some((rawFile) => {
+        const rel = safeRelativeUploadPath(required(object(rawFile, "Uploaded file").relative_path, "File relative_path"));
+        return rel.includes(path.sep);
+      });
+      const keepStageDir = archiveRaw && hasNestedPaths;
+      const stageRoot = keepStageDir
+        ? path.join(store.dataRoot, "raw-library", "uploaded", batchId)
+        : fs.mkdtempSync(path.join(os.tmpdir(), "tracecraft-upload-"));
+      fs.mkdirSync(stageRoot, { recursive: true });
+
+      const writtenFiles: string[] = [];
+      try {
+        for (const rawFile of input.files) {
+          const item = object(rawFile, "Uploaded file");
+          const rel = safeRelativeUploadPath(required(item.relative_path, "File relative_path"));
+          const b64 = required(item.content_base64, "File content_base64");
+          const dest = path.join(stageRoot, rel);
+          const inside = path.relative(stageRoot, dest);
+          if (inside.startsWith("..") || path.isAbsolute(inside)) {
+            throw new InputError("Uploaded file path escapes staging root.");
+          }
+          fs.mkdirSync(path.dirname(dest), { recursive: true });
+          fs.writeFileSync(dest, Buffer.from(b64, "base64"));
+          writtenFiles.push(dest);
+        }
+
+        const imported: unknown[] = [];
+        const errors: Array<{ file: string; error: string }> = [];
+
+        if (hasNestedPaths) {
+          const candidates = scanFolderForImportables(stageRoot);
+          if (candidates.length === 0) {
+            throw new InputError("未在拖入的文件夹中识别到可导入的对话或 Markdown 文件。");
+          }
+          for (const cand of candidates) {
+            try {
+              imported.push(
+                await importPathIntoStore(store, cand.import_target, {
+                  project_slug: project,
+                  import_marks: importMarks,
+                  archive_raw: false,
+                }),
+              );
+            } catch (err) {
+              errors.push({
+                file: cand.title,
+                error: err instanceof Error ? err.message : String(err),
+              });
+            }
+          }
+        } else {
+          for (const filePath of writtenFiles) {
+            try {
+              imported.push(
+                await importPathIntoStore(store, filePath, {
+                  project_slug: project,
+                  import_marks: importMarks,
+                  archive_raw: archiveRaw,
+                }),
+              );
+            } catch (err) {
+              errors.push({
+                file: path.basename(filePath),
+                error: err instanceof Error ? err.message : String(err),
+              });
+            }
+          }
+        }
+
+        json(res, 200, { imported, errors });
+      } finally {
+        if (!keepStageDir) {
+          try {
+            fs.rmSync(stageRoot, { recursive: true, force: true });
+          } catch {
+            // ignore temp cleanup failure
+          }
+        }
+      }
+      return;
+    }
   }
   if (resource === "sources" && id) {
     const source = sourceId(id);

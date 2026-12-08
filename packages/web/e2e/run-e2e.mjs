@@ -339,11 +339,28 @@ try {
   await page.getByTestId("search-palette").getByText("访谈观察笔记", { exact: true }).click();
   await page.waitForFunction(() => document.querySelector(".doc-title")?.textContent?.includes("访谈观察笔记"));
 
+  // 13. Dual-pane Import Dialog (local discovery + drag/file upload)
+  await page.getByTestId("open-import-btn").click();
+  await page.getByTestId("import-dialog").waitFor();
+  if (screenshotDir) {
+    await page.screenshot({ path: path.join(screenshotDir, "04-import-dialog-recent.png") });
+  }
+  await page.getByTestId("import-tab-files").click();
+  await page.getByTestId("import-dropzone").waitFor();
+  if (screenshotDir) {
+    await page.screenshot({ path: path.join(screenshotDir, "05-import-dialog-files.png") });
+  }
+  const uploadedMd = path.join(fixtureDir, "uploaded-note.md");
+  fs.writeFileSync(uploadedMd, "# 拖拽上传测试笔记\n\n通过浏览器文件选择器直接导入，无需手敲路径。\n", "utf8");
+  await page.getByTestId("import-file-input").setInputFiles(uploadedMd);
+  await page.getByTestId("import-dialog").waitFor({ state: "detached" });
+  await page.waitForFunction(() => document.querySelector(".doc-title")?.textContent?.includes("拖拽上传测试笔记"));
+
   assert.equal(consoleErrors.length, 0, `Console errors: ${consoleErrors.join("; ")}`);
   assert.equal(pageErrors.length, 0, `Page errors: ${pageErrors.join("; ")}`);
   assert.equal(dialogEvents.length, 0, `Browser dialogs triggered: ${dialogEvents.join("; ")}`);
 
-  console.log("WP4 Playwright E2E: ALL 12 ASSERTION GROUPS PASSED (0 console/page/dialog errors).");
+  console.log("WP4 Playwright E2E: ALL 13 ASSERTION GROUPS PASSED (0 console/page/dialog errors).");
 } finally {
   await browser.close();
   server.close();

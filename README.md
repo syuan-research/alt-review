@@ -1,6 +1,8 @@
 # Tracecraft
 
-Local research workbench for multi-source agent trajectory reading, QDA-reliable human–AI hybrid coding, eval question / golden authoring, and human–AI calibration review.
+Local research workbench for multi-source agent trajectory reading, QDA-reliable human–AI hybrid coding, eval criteria grading, and human–AI calibration review.
 
-- **Status:** Wayfinding & architecture research (pre-v0.1).
-- **Process map:** See `AGENTS.md` for links to the active Wayfinder map and engineering conventions.
+- **Version:** `v0.1.2` (see [CHANGELOG.md](CHANGELOG.md))
+- **Quickstart:** Double-click `Start-Tracecraft.cmd` (Windows) or run `pnpm build && node packages/cli/dist/main.js serve`; see [docs/getting-started.html](docs/getting-started.html).
+- **CLI & Local API:** [packages/cli/README.md](packages/cli/README.md)
+- **Process & conventions:** [AGENTS.md](AGENTS.md)

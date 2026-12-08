@@ -200,7 +200,7 @@
 <body>
   <div class="wrap">
     <header>
-      <div class="kicker">TRACECRAFT v0.1 · QUICKSTART</div>
+      <div class="kicker">TRACECRAFT v0.1.2 · QUICKSTART</div>
       <h1>Tracecraft 使用入门指南</h1>
       <p class="lead">面向多来源 AI 轨迹与 Markdown 笔记的本地质性编码（QDA）工作台：纯文件存 OneDrive、本机 SQLite 可重建索引、支持外部 Coding Agent 协同。</p>
       <nav class="toc">
@@ -228,47 +228,52 @@
     </section>
 
     <section id="import">
-      <h2>2. 导入你的第一批材料</h2>
-      <p>打开网页后，在最左栏点 <strong>+项目</strong> 建一个研究项目（例如 <code><sample-project></code>），然后点 <strong>导入</strong> 粘贴本机路径即可（也可用命令行 <code>tracecraft import</code>）。</p>
+      <h2>2. 导入你的第一批材料（无需记路径）</h2>
+      <p>打开工作台后，在最左栏点 <strong>+项目</strong> 建一个研究项目（例如 <code><sample-project></code>），然后点 <strong>导入</strong>（或空画布中央的「导入本机对话或文件…」）打开双栏导入面板，有三种零门槛方式：</p>
+      <ol>
+        <li><strong>直接勾选本机最近对话（默认）</strong>：系统自动扫描本机 <strong>Alt Theory、Codex、Antigravity (agy)、ZCode</strong> 四个工具的历史对话；左栏按工具筛选、按标题/首轮内容/目录搜索，点任意一条在右栏实时预览前 16 轮对话内容，勾选 1 条或多条一键导入（已入库的条目会自动标出「已导入」）。</li>
+        <li><strong>直接拖拽进窗口</strong>：把任意 <code>.md</code> / <code>.jsonl</code> / <code>.jsonl.zst</code> 文件或整个 Alt Theory 会话文件夹，直接拖进导入面板或工作台任意位置即可导入。</li>
+        <li><strong>系统原生文件 / 文件夹选择器</strong>：切到导入面板的「文件与文件夹」标签页，点「选择本地文件…」多选上传，或点「选择本地文件夹…」调用 Windows/macOS 原生选框自动扫描整个目录，再勾选需要导入的条目。</li>
+      </ol>
       <table>
         <thead>
           <tr>
-            <th style="width: 120px;">来源工具</th>
-            <th>常见本机路径与导入方式</th>
-            <th style="width: 210px;">小提示</th>
+            <th style="width: 130px;">自动发现的来源</th>
+            <th>自动扫描行为与格式特性</th>
+            <th style="width: 220px;">小提示</th>
           </tr>
         </thead>
         <tbody>
           <tr>
             <td><strong>Alt Theory</strong></td>
-            <td>直接填会话目录或 <code>.jsonl</code> 文件路径</td>
-            <td>勾选「同步导入 Alt Theory 书签」可一次性带入原有标星</td>
+            <td>自动读取本机 <code>alt-theory/sessions/</code> 目录，完整保留分支与上下文压缩</td>
+            <td>选中含书签的会话时，底部会自动出现「同步导入 Alt Theory 书签」开关</td>
           </tr>
           <tr>
             <td><strong>Codex</strong></td>
-            <td><code>%USERPROFILE%\.codex\sessions\YYYY\MM\DD\rollout-*.jsonl</code>（或 <code>.jsonl.zst</code>）</td>
+            <td>自动扫描 <code>~/.codex/sessions/</code> 下的 <code>.jsonl</code> 与 <code>.jsonl.zst</code></td>
             <td>自动拼接 <code>history_base</code> 前史，保留生成图片数据</td>
           </tr>
           <tr>
             <td><strong>Antigravity (agy)</strong></td>
-            <td><code>%USERPROFILE%\.gemini\antigravity-cli\brain\&lt;uuid&gt;\.system_generated\logs\transcript_full.jsonl</code></td>
-            <td>优先导入 <code>transcript_full.jsonl</code>（避免截断版）</td>
+            <td>自动扫描 <code>~/.gemini/antigravity-cli/brain/</code>，优先读 <code>transcript_full.jsonl</code></td>
+            <td>自动剥离提示词包装标签，标题直接显示真实提问</td>
           </tr>
           <tr>
             <td><strong>ZCode</strong></td>
-            <td>先填 <code>%USERPROFILE%\.zcode</code> 查看近期会话 ID，再填 <code>%USERPROFILE%\.zcode::&lt;session-id&gt;</code></td>
-            <td>自动按官方回撤分支还原，只读打开 <code>db.sqlite</code></td>
+            <td>只读打开本机 <code>~/.zcode/cli/db/db.sqlite</code>，直接按单条会话列出</td>
+            <td>无需手敲 <code>路径::会话ID</code>，自动按官方回撤分支还原</td>
           </tr>
           <tr>
-            <td><strong>Markdown</strong></td>
-            <td>任意 <code>.md</code> 笔记路径（如 Obsidian 里的田野笔记/方案草稿）</td>
+            <td><strong>Markdown / JSONL</strong></td>
+            <td>直接拖入窗口、点「选择本地文件…」或选目录批量扫描</td>
             <td>可和对话轨迹放同一个项目里统一编码、统一检索</td>
           </tr>
         </tbody>
       </table>
       <div class="callout">
         <strong>跨 Windows / Mac 保留原文件副本（Zotero 式原件库）：</strong>
-        导入时勾选「<strong>保留原文件副本到 raw-library（跨设备）</strong>」（或在右上角「<strong>工作文档</strong> → 配置路径」里开启项目默认归档、甚至自定义原件库目录），单文件日志会自动按 SHA-256 去重拷进 OneDrive 的 <code>raw-library/</code> 并记相对路径；多会话 SQLite（如 ZCode 的 <code>db.sqlite</code>）会自动跳过整库复制。
+        导入面板底部默认勾选「<strong>保留原文件副本到 raw-library（跨设备保真）</strong>」（也可在右上角「<strong>工作文档</strong> → 配置路径」里调整项目默认设置）。单文件日志会自动按 SHA-256 去重拷进 OneDrive 的 <code>raw-library/</code> 并记相对路径；多会话 SQLite（如 ZCode 的 <code>db.sqlite</code>）会自动跳过整库复制。
       </div>
     </section>
 

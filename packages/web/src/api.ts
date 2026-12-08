@@ -66,6 +66,57 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await res.json()) as T;
 }
 
+export interface DiscoveredSessionDto {
+  import_target: string;
+  harness: "alt-theory" | "codex" | "agy" | "zcode" | "markdown" | "generic-jsonl";
+  native_session_id: string | null;
+  title: string;
+  preview: string;
+  updated_at: string;
+  cwd: string | null;
+  model: string | null;
+  message_count: number | null;
+  has_marks: boolean;
+  size_bytes: number;
+  already_imported: boolean;
+}
+
+export interface DiscoveredHarnessDto {
+  harness: "alt-theory" | "codex" | "agy" | "zcode";
+  label: string;
+  count: number;
+  roots: string[];
+}
+
+export interface DiscoveryResponseDto {
+  harnesses: DiscoveredHarnessDto[];
+  sessions: DiscoveredSessionDto[];
+}
+
+export interface ImportPreviewDto {
+  import_target: string;
+  title: string;
+  harness: string;
+  primary_model: string | null;
+  total_turns: number;
+  total_blocks: number;
+  source_truncated: boolean;
+  has_marks: boolean;
+  turns: Array<{
+    turn_idx: number;
+    role: string;
+    text: string;
+    model: string | null;
+    has_thinking: boolean;
+    tool_count: number;
+  }>;
+}
+
+export interface UploadImportResultDto {
+  imported: Array<{ meta: SourceMeta; created: boolean; appended_blocks?: number }>;
+  errors: Array<{ file: string; error: string }>;
+}
+
 const enc = encodeURIComponent;
 
 export const api = {
@@ -128,6 +179,41 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     });
+  },
+  discoverLocalSessions(slug: string, limit?: number): Promise<DiscoveryResponseDto> {
+    const qs = limit ? `?limit=${limit}` : "";
+    return request(`/api/projects/${enc(slug)}/import/discover${qs}`);
+  },
+  previewImportTarget(slug: string, target: string): Promise<ImportPreviewDto> {
+    return request(`/api/projects/${enc(slug)}/import/preview?target=${enc(target)}`);
+  },
+  scanImportFolder(
+    slug: string,
+    folderPath: string,
+  ): Promise<{ folder: string; sessions: DiscoveredSessionDto[] }> {
+    return request(`/api/projects/${enc(slug)}/import/scan-folder`, {
+      method: "POST",
+      body: JSON.stringify({ path: folderPath }),
+    });
+  },
+  uploadImportFiles(
+    slug: string,
+    body: {
+      files: Array<{ relative_path: string; content_base64: string }>;
+      import_marks?: boolean;
+      archive_raw?: boolean;
+    },
+  ): Promise<UploadImportResultDto> {
+    return request(`/api/projects/${enc(slug)}/import/upload`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  },
+  pickLocalFolder(): Promise<{ path: string | null; cancelled: boolean }> {
+    return request("/api/system/pick-folder", { method: "POST", body: "{}" });
+  },
+  pickLocalFiles(): Promise<{ paths: string[]; cancelled: boolean }> {
+    return request("/api/system/pick-files", { method: "POST", body: "{}" });
   },
   getSourceDetail(slug: string, sourceId: string): Promise<WorkbenchSourceDetailDto> {
     return request(`/api/projects/${enc(slug)}/sources/${enc(sourceId)}`);

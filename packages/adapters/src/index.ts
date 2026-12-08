@@ -173,3 +173,13 @@ export async function importPathIntoStore(
 }
 
 export const buildTurnOutline = coreBuildTurnOutline;
+export {
+  discoverLocalSessions,
+  previewImportTarget,
+  scanFolderForImportables,
+  type DiscoveredHarnessSummary,
+  type DiscoveredSession,
+  type DiscoveryResult,
+  type ImportPreviewDto,
+  type PreviewTurnDto,
+} from "./discover.js";
