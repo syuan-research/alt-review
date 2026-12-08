@@ -18,6 +18,24 @@ importers:
         specifier: ^3.1.0
         version: 3.2.7(@types/node@22.20.7)(yaml@2.9.1)
 
+  packages/adapters:
+    dependencies:
+      '@tracecraft/core':
+        specifier: workspace:*
+        version: link:../core
+      yaml:
+        specifier: ^2.7.0
+        version: 2.9.1
+
+  packages/cli:
+    dependencies:
+      '@tracecraft/adapters':
+        specifier: workspace:*
+        version: link:../adapters
+      '@tracecraft/core':
+        specifier: workspace:*
+        version: link:../core
+
   packages/core:
     dependencies:
       yaml:
