@@ -6,6 +6,8 @@ Tracecraft looks for `<private-workspace>/<research-workspace>` under `OneDriveC
 
 `tracecraft --help` lists the commands. Commands emit compact JSON, or indented JSON with `--pretty`. Diagnostics go to stderr. A command failure exits nonzero. Source commands can find a project by Source ID. Other project-scoped commands infer the project when the workspace contains one.
 
+To import ZCode, run `tracecraft import "<store-path>::<session-id>" --adapter zcode`. The store path can be `~/.zcode/cli/db/db.sqlite`, a copy of that SQLite database, the `~/.zcode` or `~/.zcode/v2` directory, or `~/.zcode/v2/tasks-index.sqlite` alongside the original store. Expand `~` to your home directory when quoting the argument. Auto detection also recognizes the ZCode store. A path without a session ID imports its only nonempty session, or lists recent IDs if several sessions are available. ZCode sessions migrated into this store use the same command.
+
 `tracecraft search <query>` returns matching block IDs, turn numbers and snippets. Use `--project`, `--role` and `--limit` to narrow the results.
 
 For `show`, `--turns` accepts `3` or `3..6` and returns `shown_turns`, `total_turns`, and annotations that intersect the window or describe the whole Source. The Source metadata includes any import gap. Use `--before` and `--after` for adjacent context and `--include-tools`, `--include-thinking`, or `--include-meta` for the corresponding data. `block_index` is 1-based across the entire Source. Targets accept `source`, `turns:3..6`, `blocks:4..6`, and `span:<block-id>:<quote>`. For repeated text, pass `span:{"block_id":"…","exact":"…","prefix":"…","suffix":"…","occurrence":0}` as one argument.

@@ -70,7 +70,7 @@ const usage = {
   workspace: ["--project <slug>", "--data-dir <path>", "--index-path <file>", "--pretty"],
   commands: [
     "init <project> [--slug <slug>] [--description <text>]",
-    "import <path> [--adapter auto|alt-theory|codex|agy|markdown|jsonl] [--as-new] [--import-marks]",
+    "import <path> [--adapter auto|alt-theory|codex|agy|markdown|jsonl|zcode] [--as-new] [--import-marks]",
     "list [--status unreviewed|reviewed|deferred] [--code <id>] [--q <text>]",
     "search <query> [--project <slug>] [--role all|user|assistant|tool|system] [--limit <n>]",
     "show <source-id> [--turns 3..6] [--before <turns>] [--after <turns>] [--include-tools] [--include-thinking] [--include-meta]",

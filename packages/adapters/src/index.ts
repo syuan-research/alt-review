@@ -14,6 +14,7 @@ import { altTheory } from "./alt-theory.js";
 import { codex } from "./codex.js";
 import { agy, genericJsonl } from "./jsonl.js";
 import { markdown } from "./markdown.js";
+import { zcode, zcodeInput } from "./zcode.js";
 
 export interface AdapterDecodeResult {
   title: string;
@@ -40,11 +41,18 @@ export interface HarnessAdapter {
   decode(inputPath: string): AdapterDecodeResult;
 }
 
-const adapters = [altTheory, agy, markdown, codex, genericJsonl];
+const adapters = [zcode, altTheory, agy, markdown, codex, genericJsonl];
 
 export function detectAdapter(inputPath: string, hint = "auto"): HarnessAdapter {
-  if (!fs.existsSync(inputPath)) throw new Error(`Source path not found: ${inputPath}`);
   const name = hint === "jsonl" ? "generic-jsonl" : hint;
+  if (!fs.existsSync(inputPath)) {
+    const { storePath, sessionId } = zcodeInput(inputPath);
+    if (sessionId && (name === "auto" || name === "zcode") && fs.existsSync(storePath)) {
+      if (name === "zcode" || zcode.detect(inputPath)) return zcode;
+      throw new Error(`No adapter recognizes: ${inputPath}`);
+    }
+    throw new Error(`Source path not found: ${inputPath}`);
+  }
   const adapter = name === "auto"
     ? adapters.find((candidate) => candidate.detect(inputPath))
     : adapters.find((candidate) => candidate.harness === name);
