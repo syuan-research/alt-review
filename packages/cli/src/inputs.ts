@@ -94,6 +94,13 @@ export function quotation(value: unknown, blocks: readonly NormalizedBlock[]): Q
 
 export function cliTarget(value: string, blocks: readonly NormalizedBlock[]): QuotationTarget {
   if (value === "source") return { kind: "whole_source" };
+  if (value.startsWith("turns:")) {
+    const [first, last] = range(value.slice(6), "Turn range");
+    const start = blocks.find((block) => block.turn_idx === first);
+    const end = blocks.findLast((block) => block.turn_idx === last);
+    if (!start || !end) throw new InputError("Turn range does not exist on this Source.");
+    return { kind: "block_range", start_block_id: start.block_id, end_block_id: end.block_id };
+  }
   if (value.startsWith("blocks:")) {
     const [first, last] = range(value.slice(7), "Block range");
     if (last > blocks.length) throw new InputError(`This Source has ${blocks.length} blocks.`);
@@ -119,7 +126,13 @@ export function cliTarget(value: string, blocks: readonly NormalizedBlock[]): Qu
       }, blocks);
     }
   }
-  throw new InputError("Use --target source, blocks:4..6, or span:<block-id>:<quote>.");
+  throw new InputError("Use --target source, turns:3..6, blocks:4..6, or span:<block-id>:<quote>.");
+}
+
+export function findCriterion(store: WorkspaceStore, project: string, id: string) {
+  const criterion = store.getCriteria(project).criteria.find((item) => item.criterion_id === id);
+  if (!criterion) throw new InputError(`Criterion not found: ${id}`, 404);
+  return criterion;
 }
 
 export function codeIds(store: WorkspaceStore, project: string, input: unknown): string[] {

@@ -2,11 +2,15 @@
 
 Build the workspace with `pnpm build`. Run `node packages/cli/dist/main.js --help` from the repository, or use the `tracecraft` bin from `@tracecraft/cli`.
 
-Tracecraft defaults to `tracecraft-data-collection` in the local OneDrive research checkout when it finds that checkout. The portable fallback is `~/tracecraft-data-collection`. Set `TRACECRAFT_DATA_DIR` or pass `--data-dir` to use another workspace. Each workspace has its own SQLite index in local app data/cache. Set `TRACECRAFT_INDEX_PATH` or pass `--index-path` to choose a specific local index file.
+Tracecraft looks for `<private-workspace>/<research-workspace>` under `OneDriveConsumer`, `OneDrive`, `OneDriveCommercial`, and `~/Library/CloudStorage/OneDrive-Personal`, in that order. It uses `tracecraft-data-collection` in the first matching checkout. The portable fallback is `~/tracecraft-data-collection`. Set `TRACECRAFT_DATA_DIR` or pass `--data-dir` to use another workspace. Each workspace has its own SQLite index in local app data/cache. Set `TRACECRAFT_INDEX_PATH` or pass `--index-path` to choose a specific local index file.
 
 `tracecraft --help` lists the commands. Commands emit compact JSON, or indented JSON with `--pretty`. Diagnostics go to stderr. A command failure exits nonzero. Source commands can find a project by Source ID. Other project-scoped commands infer the project when the workspace contains one.
 
-For `show`, `--turns` accepts `3` or `3..6`. Use `--before` and `--after` for adjacent context and `--include-tools`, `--include-thinking`, or `--include-meta` for the corresponding data. `block_index` is 1-based across the entire Source. Targets accept `source`, `blocks:4..6`, and `span:<block-id>:<quote>`. For repeated text, `span:{"block_id":"…","exact":"…","prefix":"…","suffix":"…","occurrence":0}` provides the full text selector.
+`tracecraft search <query>` returns matching block IDs, turn numbers and snippets. Use `--project`, `--role` and `--limit` to narrow the results.
+
+For `show`, `--turns` accepts `3` or `3..6` and returns `shown_turns`, `total_turns`, and annotations that intersect the window or describe the whole Source. The Source metadata includes any import gap. Use `--before` and `--after` for adjacent context and `--include-tools`, `--include-thinking`, or `--include-meta` for the corresponding data. `block_index` is 1-based across the entire Source. Targets accept `source`, `turns:3..6`, `blocks:4..6`, and `span:<block-id>:<quote>`. For repeated text, pass `span:{"block_id":"…","exact":"…","prefix":"…","suffix":"…","occurrence":0}` as one argument.
+
+`tracecraft annotate --quotation <id>` updates an existing Quotation's Coding. Omitting `--codes` in that mode keeps its current Code IDs. To propose a new Code, use `tracecraft stage add --code-name <name>`. A `--kind criteria_proposal` may be submitted at Source level with no target.
 
 ## Workbench API
 
@@ -19,10 +23,12 @@ Project routes below are relative to `/api/projects/<project-slug>`. The global 
 | `GET /summary` | `ProjectSummaryDto` |
 | `GET /sources` | `SourceListItemDto[]` |
 | `POST /import` | `{path, adapter?, as_new?, import_marks?}` → import result |
-| `GET /sources/<id>` | `SourceDetailDto` |
+| `GET /sources/<id>` | `WorkbenchSourceDetailDto`; long tool results include a preview and full UTF-8 byte `content_length` |
+| `GET /sources/<id>/annotations` | `SourceAnnotationsDto` for annotation and review refreshes |
+| `GET /sources/<id>/blocks/<block-id>` | Full normalized block text; URL-encode the block ID |
 | `GET /sources/<id>/outline` | `{meta, turn_outline, outlier_flags}` |
 | `PATCH /sources/<id>` | `UpdateSourceStateRequest` → `SourceMeta` |
-| `GET /poll` | `PollCursorDto` and `ETag` |
+| `GET /poll?source_id=…` | `PollCursorDto` and `ETag`; `source_id` adds the open Source to project-level watches |
 | `GET /codes` | `CodebookFile` |
 | `POST /codes` | `{name, parent_id?, color?, definition?, templates?, eval_method?}` → `CodeNode` |
 | `PATCH /codes/<id>` | `{name?, color?, definition?, templates?, eval_method?}` → `CodeNode` |
@@ -33,12 +39,16 @@ Project routes below are relative to `/api/projects/<project-slug>`. The global 
 | `DELETE /codings/<id>` | Returns removed `Coding` for Undo |
 | `POST /codings/restore` | `RestoreCodingRequest` → `Coding` |
 | `GET /staging?source_id=…&status=…` | `ResolvedStagingItem[]` (filters optional) |
-| `POST /staging/<id>/decide` | `DecideStagingRequest` → `DecideStagingResponse` |
+| `POST /staging/<id>/decide` | `DecideStagingRequest` → `DecideStagingResponse`, including `previous_coding` for Undo |
 | `POST /staging/<id>/retract` | Appends an Undo `CalibrationEvent` |
 | `GET /calibration` | `CalibrationStatsDto` |
 | `GET /drift-context/<code-id>` | `DriftContextDto` |
 | `GET /criteria` | `CriteriaFile` |
 | `POST /criteria` | `{title, description?, eval_method?, linked_code_id?}` → `Criterion` |
+| `PATCH /criteria/<id>` | Update selected Criterion fields (`linked_code_id: null` clears the link) |
+| `DELETE /criteria/<id>` | Remove a Criterion from the active list; grade events remain in history |
 | `POST /criteria/<id>/grade` | `{source_id, grade, note?}` (`grade: null` clears) → `CriterionGradeEvent` |
 
-Poll `/poll` every two seconds with `If-None-Match` set to the previous `ETag`. A `304` leaves the current view in place. On a new `ETag`, refresh the summary and whichever Source or Staging view is open. For Undo of a Staging decision, retract the decision and restore the previous Coding or delete the Coding created by that decision.
+Poll `/poll?source_id=<id>` every two seconds with `If-None-Match` set to the previous `ETag`. A `304` leaves the current view in place. After a Coding, review-state, Criterion grade or Staging change, refresh `/sources/<id>/annotations` and the summary as needed. When the Source grows, fetch its updated detail. For a preview marked `content_truncated`, fetch the block route before anchoring quotations in the full tool result.
+
+For a Staging suggestion with a Code ID, `approve` can use that Code. For a suggestion with only a Code name, the reviewer chooses an existing Code or explicitly creates one with `POST /codes`. Send its ID as `confirmed_code_id` to the decision endpoint. Successful Coding decisions append the confirmed Code while preserving prior Codes and the memo. For Undo, restore the returned `previous_coding`, or delete `applied_coding` if the decision created it, then retract the Staging decision.

@@ -9,9 +9,9 @@ Use the project's Codebook to connect a consequential observation to a Quotation
 
 ## Read the Source
 
-Use `tracecraft list --project <slug>` to locate a Source and `tracecraft outline <source-id>` to locate the relevant turns. Read them with `tracecraft show <source-id> --turns <range>`. Add preceding turns, thinking, or tool results when they could change the interpretation. Use `tracecraft code list --project <slug>` for Code IDs and definitions.
+Use `tracecraft list --project <slug>` to locate a Source or `tracecraft search <query> --project <slug>` to find matching turns and block IDs. Check `tracecraft outline <source-id>` when you need to orient yourself in the Source. Read the relevant turns with `tracecraft show <source-id> --turns <range>`. Add preceding turns, thinking, or tool results when they could change the interpretation. Use `tracecraft code list --project <slug>` for Code IDs and definitions.
 
-For a Code change, use `tracecraft drift-context <code-id> --project <slug>`. Use the positive examples and current definition to guide reading of `candidate_rereview_sources`. Propose a missed Coding when the evidence makes a material difference to how the revised Code applies.
+For a Code change, use `tracecraft drift-context <code-id> --project <slug>`. Use the positive examples and current definition to guide reading of `candidate_rereview_sources`. Stage a `drift_rescan` proposal when missed evidence makes a material difference to how the revised Code applies.
 
 ## Propose Coding
 
@@ -19,10 +19,12 @@ Read `human_coded_sources` from `tracecraft list --project <slug>`. Begin projec
 
 Read `tracecraft stage list --project <slug> --status dismissed` before submitting a suggestion. Use the dismissal reasons to recognize evidence the reviewer considers too weak or low priority.
 
-Choose the smallest Quotation that carries the evidence. Use the `block_id` from `show` for a text span and `block_index` for a block range. Submit the proposal through Staging so the reviewer can accept, change, or dismiss it.
+Choose the smallest Quotation that carries the evidence. Use `turns:3..6` for a turn range, `blocks:4..6` for a block range, or `span:<block-id>:<quote>` for a text span. For repeated text, pass a JSON text selector after `span:` with `block_id`, `exact`, and the surrounding `prefix` and `suffix` or a zero-based `occurrence`.
+
+Write proposals through `tracecraft stage add`. Reserve changes to Coding, the Codebook, and Criteria for actions the user explicitly asks you to carry out. Use the Code ID when a Code fits. When the evidence calls for a new Code, use `--code-name` and explain the distinction that makes it useful. Use `span_proposal` when the Quotation itself is the finding. For a `criteria_proposal`, add a Quotation when it helps the reviewer assess the Criterion. Use `--field` for proposal attributes the project already uses.
 
 ```sh
-tracecraft stage add --project <slug> --source <source-id> --target 'span:<block-id>:<quote>' --code <code-id> --rationale '<why this evidence fits the Code>'
+tracecraft stage add --project "project-slug" --source "source-id" --target "turns:3..6" --code "code-id" --rationale "Why this evidence fits the Code"
 ```
 
-Report the `staging_id` for each proposal you made. If the evidence did not support a proposal, tell the user what you found in the Source.
+Report each `staging_id`. If the Source offers no consequential evidence you can support, submit zero proposals and tell the user what you found.

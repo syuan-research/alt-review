@@ -59,15 +59,28 @@ export interface AnchoredQuotationDto extends Quotation {
   anchor: ReanchorResult;
 }
 
-export interface SourceDetailDto {
+export interface SourceAnnotationsDto {
   meta: SourceMeta;
-  blocks: NormalizedBlock[];
-  turn_outline: TurnOutlineEntry[];
-  outlier_flags: OutlierFlag[];
   quotations: AnchoredQuotationDto[];
   codings: Coding[];
   staging: ResolvedStagingItem[];
   criteria_grades: Record<string, BinaryVerdict | null>;
+}
+
+export interface SourceDetailDto extends SourceAnnotationsDto {
+  blocks: NormalizedBlock[];
+  turn_outline: TurnOutlineEntry[];
+  outlier_flags: OutlierFlag[];
+}
+
+export interface SourceBlockPreviewDto extends Omit<NormalizedBlock, "meta_data"> {
+  content_truncated?: true;
+  /** Full UTF-8 byte count when content is a preview. */
+  content_length?: number;
+}
+
+export interface WorkbenchSourceDetailDto extends Omit<SourceDetailDto, "blocks"> {
+  blocks: SourceBlockPreviewDto[];
 }
 
 export interface SearchHitDto {
@@ -167,6 +180,7 @@ export interface DecideStagingResponse {
   event: CalibrationEvent;
   applied_coding?: Coding | null;
   applied_quotation?: Quotation | null;
+  previous_coding?: Coding | null;
 }
 
 export interface RetractCalibrationRequest {

@@ -7,10 +7,11 @@ import { parseArgs } from "node:util";
 import { importPathIntoStore } from "@tracecraft/adapters";
 import { resolveDefaultIndexPath, WorkspaceStore, type OpenFields, type StagingTarget } from "@tracecraft/core";
 import {
-  choice, cliTarget, codeIds, evalMethods, InputError, integer, projectSlug, range, required,
+  choice, cliTarget, codeIds, evalMethods, findCriterion, InputError, integer, projectSlug, range, required,
   reviewStates, sourceBlocks, stagingStates, verdicts,
 } from "./inputs.js";
 import { createTracecraftServer } from "./server.js";
+import { windowAnnotations } from "./views.js";
 
 const options = {
   help: { type: "boolean", short: "h" },
@@ -25,7 +26,10 @@ const options = {
   "import-marks": { type: "boolean" },
   status: { type: "string" },
   code: { type: "string" },
+  "code-name": { type: "string" },
   q: { type: "string" },
+  role: { type: "string" },
+  limit: { type: "string" },
   turns: { type: "string" },
   before: { type: "string" },
   after: { type: "string" },
@@ -49,6 +53,7 @@ const options = {
   kind: { type: "string" },
   force: { type: "boolean" },
   note: { type: "string" },
+  title: { type: "string" },
   port: { type: "string" },
 } as const;
 
@@ -64,12 +69,13 @@ const usage = {
     "init <project> [--slug <slug>] [--description <text>]",
     "import <path> [--adapter auto|alt-theory|codex|agy|markdown|jsonl] [--as-new] [--import-marks]",
     "list [--status unreviewed|reviewed|deferred] [--code <id>] [--q <text>]",
+    "search <query> [--project <slug>] [--role all|user|assistant|tool|system] [--limit <n>]",
     "show <source-id> [--turns 3..6] [--before <turns>] [--after <turns>] [--include-tools] [--include-thinking] [--include-meta]",
     "outline <source-id>",
     "code list | add <name> | rename <id> <name> | move <id> <parent-id|root> | merge <from-id> <to-id> | split <id> <name>... [--as-children]",
-    "criteria list | add <title> [--description <text>] [--eval-method code|llm_judge] [--code <id>] | grade <criterion-id> <source-id> <pass|fail|clear> [--note <text>]",
-    "annotate <source-id> --target source|blocks:4..6|span:<block-id>:<quote> [--codes <id,...>] [--memo <text>] [--field k=v]",
-    "stage add --source <id> --target <target> --code <id> --rationale <text> [--agent <name>] [--kind <kind>] [--force]",
+    "criteria list | add <title> | edit <criterion-id> [--title <text>] [--description <text>] [--eval-method code|llm_judge] [--code <id|none>] | delete <criterion-id> | grade <criterion-id> <source-id> <pass|fail|clear> [--note <text>]",
+    "annotate <source-id> [--target source|turns:3..6|blocks:4..6|span:<block-id>:<quote> | --quotation <id>] [--codes <id,...>] [--memo <text>] [--field k=v]",
+    "stage add --source <id> [--target <target> | --quotation <id>] [--code <id> | --code-name <name>] --rationale <text> [--agent <name>] [--kind <kind>] [--field k=v] [--force]",
     "stage list [--source <id>] [--status pending|approved|reassigned|dismissed]",
     "calibrate stats",
     "drift-context <code-id>",
@@ -94,9 +100,13 @@ function fields(values: string[] = []): OpenFields {
 }
 
 function openStore(values: Args["values"]): WorkspaceStore {
-  const oneDrive = process.env.OneDrive;
-  const research = oneDrive && path.join(oneDrive, "<private-workspace>", "<research-workspace>");
-  const defaultRoot = path.resolve(research && fs.existsSync(research) ? research : os.homedir(), "tracecraft-data-collection");
+  const research = [
+    process.env.OneDriveConsumer, process.env.OneDrive, process.env.OneDriveCommercial,
+    path.join(os.homedir(), "Library", "CloudStorage", "OneDrive-Personal"),
+  ].filter((candidate): candidate is string => Boolean(candidate))
+    .map((candidate) => path.join(candidate, "<private-workspace>", "<research-workspace>"))
+    .find((candidate) => fs.statSync(candidate, { throwIfNoEntry: false })?.isDirectory());
+  const defaultRoot = path.resolve(research ?? os.homedir(), "tracecraft-data-collection");
   const dataRoot = path.resolve(values["data-dir"] ?? process.env.TRACECRAFT_DATA_DIR ?? defaultRoot);
   const defaultIndex = resolveDefaultIndexPath();
   const rootKey = createHash("sha256").update(dataRoot).digest("hex").slice(0, 16);
@@ -136,6 +146,12 @@ async function command(store: WorkspaceStore, args: Args): Promise<unknown> {
         ),
       };
     }
+    case "search":
+      return store.search(required(action, "Search query"), {
+        project_slug: v.project ? project() : undefined,
+        role: v.role && v.role !== "all" ? choice(v.role, ["user", "assistant", "tool", "system"], "Role") : undefined,
+        limit: v.limit === undefined ? undefined : integer(v.limit, "Limit", 1),
+      });
     case "outline":
     case "show": {
       const source = required(action, "Source ID");
@@ -146,7 +162,7 @@ async function command(store: WorkspaceStore, args: Args): Promise<unknown> {
       const [start, end] = v.turns ? range(v.turns, "Turn range") : [1, Infinity];
       const before = v.before === undefined ? 0 : integer(v.before, "--before");
       const after = v.after === undefined ? 0 : integer(v.after, "--after");
-      const visibleMeta = new Set(["compaction", "context_edit", "stop_reason"]);
+      const visibleMeta = new Set(["compaction", "context_edit", "stop_reason", "history_gap"]);
       const blocks = detail.blocks.flatMap(({ meta_data, ...block }, index) => {
         if (block.turn_idx < start - before || block.turn_idx > end + after) return [];
         if (block.kind === "thinking" && !v["include-thinking"]) return [];
@@ -154,6 +170,17 @@ async function command(store: WorkspaceStore, args: Args): Promise<unknown> {
         if (block.kind === "meta" && !v["include-meta"] && !visibleMeta.has(block.meta_kind ?? "")) return [];
         return [{ block_index: index + 1, ...block, ...(v["include-meta"] ? { meta_data } : {}) }];
       });
+      if (v.turns) {
+        const { turn_outline, blocks: allBlocks, ...snapshot } = detail;
+        return {
+          ...snapshot,
+          ...windowAnnotations(detail, start - before, end + after),
+          blocks,
+          shown_turns: turn_outline.filter((turn) => turn.turn_idx >= start - before && turn.turn_idx <= end + after)
+            .map((turn) => turn.turn_idx),
+          total_turns: turn_outline.length,
+        };
+      }
       return { ...detail, blocks };
     }
     case "code": {
@@ -191,11 +218,24 @@ async function command(store: WorkspaceStore, args: Args): Promise<unknown> {
             eval_method: choice(v["eval-method"] ?? "llm_judge", evalMethods, "Evaluation method"),
             linked_code_id: v.code ? codeIds(store, slug, [v.code])[0] : null,
           });
+        case "edit": {
+          const current = findCriterion(store, slug, required(first, "Criterion ID"));
+          return store.upsertCriterion(slug, {
+            criterion_id: current.criterion_id,
+            title: v.title === undefined ? current.title : required(v.title, "Criterion title"),
+            description: v.description ?? current.description,
+            eval_method: v["eval-method"] === undefined ? current.eval_method : choice(v["eval-method"], evalMethods, "Evaluation method"),
+            linked_code_id: v.code === "none" ? null : v.code === undefined ? undefined : codeIds(store, slug, [v.code])[0],
+          });
+        }
+        case "delete": {
+          const id = required(first, "Criterion ID");
+          findCriterion(store, slug, id);
+          return { deleted: await store.deleteCriterion(slug, id), criterion_id: id };
+        }
         case "grade": {
           const id = required(first, "Criterion ID");
-          if (!store.getCriteria(slug).criteria.some((criterion) => criterion.criterion_id === id)) {
-            throw new InputError(`Criterion not found: ${id}`, 404);
-          }
+          findCriterion(store, slug, id);
           return store.gradeCriterion(slug, {
             criterion_id: id, source_id: second!,
             grade: third === "clear" ? null : choice(third, verdicts, "Grade"),
@@ -208,10 +248,19 @@ async function command(store: WorkspaceStore, args: Args): Promise<unknown> {
     case "annotate": {
       const source = required(action, "Source ID");
       const slug = project(source);
+      const quote = v.quotation;
+      if (quote && !store.listQuotations(slug, source).some((item) => item.quotation_id === quote)) {
+        throw new InputError("Quotation not found on this Source.", 404);
+      }
+      const previous = quote
+        ? store.listCodings(slug, source).find((item) => item.quotation_id === quote)
+        : undefined;
       return store.upsertCoding(slug, {
         source_id: source,
-        target: cliTarget(required(v.target, "--target"), sourceBlocks(store, slug, source)),
-        code_ids: codeIds(store, slug, v.codes?.flatMap((item) => item.split(",").map((id) => id.trim())) ?? []),
+        quotation_id: quote,
+        target: quote ? undefined : cliTarget(required(v.target, "--target"), sourceBlocks(store, slug, source)),
+        code_ids: v.codes ? codeIds(store, slug, v.codes.flatMap((item) => item.split(",").map((id) => id.trim())))
+          : previous?.code_ids ?? [],
         memo: v.memo, fields: v.field ? fields(v.field) : undefined,
       });
     }
@@ -223,20 +272,24 @@ async function command(store: WorkspaceStore, args: Args): Promise<unknown> {
       if (action === "add") {
         const source = required(v.source, "--source");
         const slug = project(source);
-        let target: StagingTarget;
+        const kind = v.kind ?? "code_suggestion";
+        let target: StagingTarget | undefined;
         if (v.quotation) {
           if (!store.listQuotations(slug, source).some((item) => item.quotation_id === v.quotation)) {
             throw new InputError("Quotation not found on this Source.", 404);
           }
           target = { quotation_id: v.quotation };
-        } else {
+        } else if (v.target !== undefined || kind !== "criteria_proposal") {
           target = { inline_target: cliTarget(required(v.target, "--target"), sourceBlocks(store, slug, source)) };
         }
-        const kind = v.kind ?? "code_suggestion";
+        const codeName = v["code-name"] === undefined ? undefined : required(v["code-name"], "--code-name").trim();
+        if (kind === "code_suggestion" && !v.code && !codeName) {
+          throw new InputError("Supply --code or --code-name for a Code suggestion.");
+        }
         return store.addStagingItem({
           project_slug: slug, source_id: source, kind, agent: v.agent ?? "coding-agent", target,
-          suggested_code_id: v.code || kind === "code_suggestion"
-            ? codeIds(store, slug, [required(v.code, "--code")])[0] : null,
+          suggested_code_id: v.code ? codeIds(store, slug, [v.code])[0] : null,
+          suggested_code_name: codeName,
           rationale: required(v.rationale, "--rationale"), fields: fields(v.field), force: v.force,
         });
       }

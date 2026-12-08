@@ -31,22 +31,53 @@ afterEach(() => {
   for (const root of workspaces.splice(0)) fs.rmSync(root, { recursive: true, force: true });
 });
 
+it("uses the personal OneDrive checkout with both personal and school accounts present", async () => {
+  const { root, indexPath } = workspace();
+  const personal = path.join(root, "personal");
+  const school = path.join(root, "school");
+  const research = path.join(personal, "<private-workspace>", "<research-workspace>");
+  fs.mkdirSync(research, { recursive: true });
+  fs.mkdirSync(school);
+  const env: NodeJS.ProcessEnv = { ...process.env, OneDriveConsumer: personal, OneDrive: school };
+  delete env.TRACECRAFT_DATA_DIR;
+  await run(process.execPath, [
+    "--disable-warning=ExperimentalWarning", executable, "--index-path", indexPath, "init", "Example",
+  ], { env });
+  expect(fs.existsSync(path.join(research, "tracecraft-data-collection", "projects", "example", "project.yaml"))).toBe(true);
+});
+
 it("runs the CLI on a fresh workspace through import, Coding, Staging, calibration and reindex", async () => {
   const { root, cli } = workspace();
   const file = path.join(root, "study.md");
-  fs.writeFileSync(file, "# Reading sample\n\nThe participant explained the decision.\n");
+  fs.writeFileSync(file, "# Reading sample\n\nThe participant explained the decision.\n\n## Later context\n\nA different observation.\n");
   await expect(cli("init", "Example")).resolves.toMatchObject({ slug: "example" });
   const { meta } = await cli("import", file, "--project", "example");
   const source = meta.source_id;
   const outline = await cli("outline", source);
-  expect(outline.turn_outline).toMatchObject([{ preview_60: "# Reading sample The participant explained the decision." }]);
+  expect(outline.turn_outline).toMatchObject([
+    { preview_60: "# Reading sample The participant explained the decision." },
+    { preview_60: "## Later context A different observation." },
+  ]);
   const show = await cli("show", source, "--turns", "1");
   expect(show.blocks).toMatchObject([{ block_index: 1, block_id: outline.turn_outline[0].turn_id }]);
   const code = await cli("code", "add", "Decision evidence", "--definition", "A reason given for a decision");
   const target = `span:${show.blocks[0].block_id}:explained the decision`;
   const coding = await cli("annotate", source, "--target", target, "--codes", code.code_id, "--memo", "Direct account");
   expect(coding).toMatchObject({ quotation: { target: { exact: "explained the decision" } } });
-  const stage = ["stage", "add", "--source", source, "--target", "blocks:1", "--code", code.code_id, "--rationale", "The participant gives a reason."];
+  const updated = await cli("annotate", source, "--quotation", coding.quotation.quotation_id, "--memo", "Updated account");
+  expect(updated.coding).toMatchObject({ memo: "Updated account", code_ids: [code.code_id] });
+  await cli("annotate", source, "--target", "turns:2", "--memo", "Later observation");
+  const clipped = await cli("show", source, "--turns", "1");
+  expect(clipped).toMatchObject({
+    shown_turns: [1], total_turns: 2,
+    quotations: [{ quotation_id: coding.quotation.quotation_id }],
+    codings: [{ coding_id: coding.coding.coding_id }],
+  });
+  expect(clipped).not.toHaveProperty("turn_outline");
+  expect(await cli("search", "explained the decision", "--role", "user", "--limit", "5")).toMatchObject([
+    { source_id: source, turn_idx: 1, block_id: show.blocks[0].block_id },
+  ]);
+  const stage = ["stage", "add", "--source", source, "--target", "turns:1", "--code", code.code_id, "--rationale", "The participant gives a reason."];
   await expect(cli(...stage)).rejects.toMatchObject({
     code: 1, stdout: "", stderr: expect.stringContaining("Cold-start guard"),
   });
@@ -59,8 +90,10 @@ it("runs the CLI on a fresh workspace through import, Coding, Staging, calibrati
   });
   await expect(cli("reindex")).resolves.toMatchObject({ projects: 1, sources: 1 });
   await expect(cli("list", "--q", "participant", "--code", code.code_id)).resolves.toMatchObject({
-    sources: [{ source_id: source, coding_count: 1, pending_ai_count: 1 }],
+    sources: [{ source_id: source, coding_count: 2, pending_ai_count: 1 }],
   });
+  await expect(cli("stage", "add", "--source", source, "--kind", "criteria_proposal", "--rationale", "Distinguish recording from inference.", "--force"))
+    .resolves.toMatchObject({ kind: "criteria_proposal", target: null });
 }, 15000);
 
 it("lets the local workbench see CLI Staging appends and perform human decisions and Undo", async () => {
@@ -87,15 +120,22 @@ it("lets the local workbench see CLI Staging appends and perform human decisions
     expect((await api("/projects", request({ name: "Workbench" }))).status).toBe(201);
     const imported = await (await api(project + "/import", request({ path: file }))).json();
     const source = imported.meta.source_id;
-    const code = await (await api(project + "/codes", request({ name: "Interpretation" }))).json();
-    const original = await api(project + "/poll");
+    const code = await (await api(project + "/codes", request({ name: "Interpretation", parent_id: null, eval_method: "llm_judge" }))).json();
+    expect(code).toMatchObject({ parent_id: null, eval_method: "llm_judge" });
+    expect(await (await api(project + "/codes/" + code.code_id, request({ eval_method: null }, "PATCH"))).json())
+      .toMatchObject({ code_id: code.code_id, eval_method: null });
+    const manual = await (await api(project + "/codings", request({
+      source_id: source, target: { kind: "whole_source" }, code_ids: [code.code_id], memo: "Reviewed by hand",
+    }))).json();
+    const pollRoute = project + "/poll?source_id=" + source;
+    const original = await api(pollRoute);
     const tag = original.headers.get("etag")!;
-    const poll = (previous: string) => api(project + "/poll", { headers: { "If-None-Match": previous } });
+    const poll = (previous: string) => api(pollRoute, { headers: { "If-None-Match": previous } });
     expect((await poll(tag)).status).toBe(304);
 
     const [suggestion, parallelPoll] = await Promise.all([
       cli("stage", "add", "--project", "workbench", "--source", source, "--target", "source",
-        "--code", code.code_id, "--rationale", "The Source addresses interpretation.", "--force"),
+        "--code-name", "Interpretive ambiguity", "--rationale", "The Source addresses interpretation.", "--force"),
       poll(tag),
     ]);
     await parallelPoll.arrayBuffer();
@@ -103,24 +143,54 @@ it("lets the local workbench see CLI Staging appends and perform human decisions
     expect(changed.status).toBe(200);
     expect(changed.headers.get("etag")).not.toBe(tag);
     const listing = await (await api(project + "/staging?status=pending")).json();
-    expect(listing).toMatchObject([{ staging_id: suggestion.staging_id, status: "pending" }]);
+    expect(listing).toMatchObject([{ staging_id: suggestion.staging_id, status: "pending", suggested_code_name: "Interpretive ambiguity" }]);
     const stage = project + "/staging/" + suggestion.staging_id;
-    const decision = await (await api(stage + "/decide", request({ action: "approve" }))).json();
+    expect((await api(stage + "/decide", request({ action: "approve" }))).status).toBe(409);
+    expect(store.getCalibrationStats("workbench")).toMatchObject({ approved: 0, pending: 1 });
+    const confirmed = await (await api(project + "/codes", request({ name: suggestion.suggested_code_name }))).json();
+    const decision = await (await api(stage + "/decide", request({ action: "approve", confirmed_code_id: confirmed.code_id }))).json();
     expect(decision).toMatchObject({
-      event: { action: "approve" }, applied_coding: { code_ids: [code.code_id] },
+      event: { action: "approve", confirmed_code_id: confirmed.code_id, applied_coding_id: manual.coding.coding_id },
+      applied_coding: { code_ids: [code.code_id, confirmed.code_id], memo: "Reviewed by hand" },
+      previous_coding: manual.coding,
     });
-    const stateTag = (await api(project + "/poll")).headers.get("etag")!;
+    const stateTag = (await api(pollRoute)).headers.get("etag")!;
     const detail = await (await api(project + "/sources/" + source, request({ review_state: "reviewed" }, "PATCH"))).json();
     expect(detail.review_state).toBe("reviewed");
     expect((await poll(stateTag)).status).toBe(200);
     expect(await (await api("/search?q=interpretation")).json()).toMatchObject([{ project_slug: "workbench", source_id: source }]);
-    const codingRoute = project + "/codings/" + decision.applied_coding.coding_id;
-    const deleted = await (await api(codingRoute, { method: "DELETE" })).json();
-    expect((await api(project + "/codings/restore", request({ coding: deleted }))).status).toBe(200);
-    expect((await api(codingRoute, { method: "DELETE" })).status).toBe(200);
+    expect((await api(project + "/codings/restore", request({ coding: decision.previous_coding }))).status).toBe(200);
     expect((await api(stage + "/retract", { method: "POST" })).status).toBe(200);
-    const undone = await (await api(project + "/sources/" + source)).json();
-    expect(undone).toMatchObject({ codings: [], staging: [{ status: "pending" }] });
+    const annotations = project + "/sources/" + source + "/annotations";
+    const undone = await (await api(annotations)).json();
+    expect(undone).toMatchObject({ codings: [manual.coding], staging: [{ status: "pending" }] });
+    expect(undone).not.toHaveProperty("blocks");
+
+    const criterion = await (await api(project + "/criteria", request({ title: "Initial criterion", linked_code_id: code.code_id }))).json();
+    const criterionRoute = project + "/criteria/" + criterion.criterion_id;
+    const patched = await (await api(criterionRoute, request({ title: "Revised criterion", linked_code_id: null }, "PATCH"))).json();
+    expect(patched).toMatchObject({ title: "Revised criterion", linked_code_id: null });
+    expect((await api(criterionRoute + "/grade", request({ source_id: source, grade: "pass" }))).status).toBe(200);
+    expect(await (await api(annotations)).json()).toMatchObject({ criteria_grades: { [criterion.criterion_id]: "pass" } });
+    expect((await api(criterionRoute, { method: "DELETE" })).status).toBe(200);
+    expect(await (await api(project + "/criteria")).json()).toMatchObject({ criteria: [] });
+
+    const rollout = path.join(root, "rollout.jsonl");
+    const full = "Start " + "中🧠".repeat(8000) + " end";
+    fs.writeFileSync(rollout, [
+      { type: "session_meta", payload: { id: "long-tool-output" } },
+      { type: "response_item", payload: { type: "function_call_output", call_id: "long", output: full } },
+    ].map((row) => JSON.stringify(row)).join("\n"));
+    const longImport = await (await api(project + "/import", request({ path: rollout }))).json();
+    const longSource = project + "/sources/" + longImport.meta.source_id;
+    const read = await (await api(longSource)).json();
+    const preview = read.blocks.find((block: { kind: string }) => block.kind === "tool_result");
+    expect(preview).toMatchObject({ content_truncated: true, content_length: Buffer.byteLength(full) });
+    expect(preview.content).toMatch(/^Start .*….* end$/s);
+    expect(preview.content).not.toContain("\uFFFD");
+    expect(preview).not.toHaveProperty("meta_data");
+    expect(await (await api(longSource + "/blocks/" + encodeURIComponent(preview.block_id))).json())
+      .toMatchObject({ content: full });
   } finally {
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
     store.close();

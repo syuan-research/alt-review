@@ -6,9 +6,10 @@ import { fileURLToPath } from "node:url";
 import { importPathIntoStore } from "@tracecraft/adapters";
 import type { Coding, OpenFields, Quotation, WorkspaceStore } from "@tracecraft/core";
 import {
-  choice, codeIds, evalMethods, InputError, integer, object, projectSlug, quotation, required,
+  choice, codeIds, evalMethods, findCriterion, InputError, integer, object, projectSlug, quotation, required,
   reviewStates, sourceBlocks, stagingStates, verdicts,
 } from "./inputs.js";
+import { workbenchSource } from "./views.js";
 
 const webDist = fileURLToPath(new URL("../../web/dist/", import.meta.url));
 const mimeTypes: Record<string, string> = {
@@ -64,7 +65,7 @@ function codeOptions(input: OpenFields) {
     color: text(input.color),
     definition: text(input.definition),
     templates: texts(input.templates, "Templates"),
-    eval_method: input.eval_method === undefined ? undefined : choice(input.eval_method, evalMethods, "Evaluation method"),
+    eval_method: input.eval_method == null ? input.eval_method : choice(input.eval_method, evalMethods, "Evaluation method"),
   };
 }
 
@@ -73,19 +74,21 @@ function sourceId(id: string | undefined): string {
   return id;
 }
 
-function currentCursor(store: WorkspaceStore, project: string) {
+function currentCursor(store: WorkspaceStore, project: string, source?: string) {
   const cursor = store.getPollCursor(project);
-  const dir = path.join(store.projectDir(project), "sources");
+  if (!source) return cursor;
   const hash = createHash("sha1").update(cursor.etag);
-  const sources = fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory() ? fs.readdirSync(dir).sort() : [];
   // The parent directory's mtime stays put while a CLI process updates an existing Source.
-  for (const source of sources) {
-    for (const filename of ["meta.json", "blocks.jsonl"]) {
-      const stat = fs.statSync(path.join(dir, source, filename), { throwIfNoEntry: false });
-      if (stat) hash.update(`${source}/${filename}:${stat.size}:${stat.mtimeMs}\n`);
+  const changed_files = [...cursor.changed_files];
+  for (const name of ["meta.json", "blocks.jsonl"]) {
+    const relative = `sources/${source}/${name}`;
+    const stat = fs.statSync(path.join(store.projectDir(project), relative), { throwIfNoEntry: false });
+    if (stat) {
+      hash.update(`${relative}:${stat.size}:${stat.mtimeMs}\n`);
+      changed_files.push(relative);
     }
   }
-  return { ...cursor, etag: hash.digest("hex").slice(0, 16) };
+  return { ...cursor, etag: hash.digest("hex").slice(0, 16), changed_files };
 }
 
 async function staticAsset(req: IncomingMessage, res: ServerResponse, root: string, pathname: string): Promise<void> {
@@ -117,7 +120,7 @@ async function staticAsset(req: IncomingMessage, res: ServerResponse, root: stri
 async function api(
   store: WorkspaceStore, req: IncomingMessage, res: ServerResponse, url: URL, segments: string[],
 ): Promise<void> {
-  const [service, slug, resource, id, operation] = segments;
+  const [service, slug, resource, id, operation, blockId] = segments;
   const method = req.method;
   const query = url.searchParams;
 
@@ -135,7 +138,10 @@ async function api(
     json(res, 200, store.reindex());
     return;
   }
-  if (service !== "projects" || segments.length > 5) throw new InputError("API route not found.", 404);
+  if (service !== "projects" || segments.length > 6 ||
+    (blockId && (resource !== "sources" || operation !== "blocks" || method !== "GET"))) {
+    throw new InputError("API route not found.", 404);
+  }
   if (!slug && method === "GET") {
     json(res, 200, store.listProjects());
     return;
@@ -160,7 +166,8 @@ async function api(
         json(res, 200, store.getProjectSummary(project).sources);
         return;
       case "poll": {
-        const cursor = currentCursor(store, project);
+        const focused = query.get("source_id");
+        const cursor = currentCursor(store, project, focused === null ? undefined : sourceId(focused));
         const tag = `"${cursor.etag}"`;
         res.setHeader("ETag", tag);
         if (req.headers["if-none-match"] === tag) {
@@ -201,11 +208,22 @@ async function api(
   }
   if (resource === "sources" && id) {
     const source = sourceId(id);
+    if (method === "GET" && operation === "annotations") {
+      json(res, 200, store.getSourceAnnotations(project, source));
+      return;
+    }
+    if (method === "GET" && operation === "blocks" && blockId) {
+      const block = sourceBlocks(store, project, source).find((item) => item.block_id === blockId);
+      if (!block) throw new InputError("Block not found on this Source.", 404);
+      const { meta_data, ...visible } = block;
+      json(res, 200, visible);
+      return;
+    }
     if (method === "GET" && (!operation || operation === "outline")) {
       const detail = store.getSourceDetail(project, source);
       json(res, 200, operation === "outline"
         ? { meta: detail.meta, turn_outline: detail.turn_outline, outlier_flags: detail.outlier_flags }
-        : detail);
+        : workbenchSource(detail));
       return;
     }
     if (method === "PATCH" && !operation) {
@@ -223,7 +241,8 @@ async function api(
       const input = await body(req);
       if (!id) {
         json(res, 201, await store.addCode(project, {
-          ...codeOptions(input), name: required(input.name, "Code name"), parent_id: text(input.parent_id),
+          ...codeOptions(input), name: required(input.name, "Code name"),
+          parent_id: input.parent_id === null ? null : text(input.parent_id),
         }));
         return;
       }
@@ -314,9 +333,24 @@ async function api(
     if (operation === "decide") {
       const input = await body(req);
       const action = choice(input.action, ["approve", "reassign", "dismiss"], "Staging decision");
-      const confirmed = text(input.confirmed_code_id);
-      if (confirmed) codeIds(store, project, [confirmed]);
-      if (action === "reassign") required(confirmed, "Confirmed Code ID");
+      const item = store.listStagingItems(project).find((proposal) => proposal.staging_id === id);
+      if (!item) throw new InputError("Staging item not found.", 404);
+      const selected = text(input.confirmed_code_id ?? undefined);
+      const confirmed = action === "approve" ? selected ?? item.suggested_code_id ?? undefined
+        : action === "reassign" ? selected : undefined;
+      const appliesCoding = action !== "dismiss" &&
+        (action === "reassign" || item.kind === "code_suggestion" || confirmed || (item.target && item.suggested_code_name));
+      if (appliesCoding) {
+        if (!confirmed) throw new InputError("Select or create a Code and supply its confirmed_code_id.", 409);
+        if (!item.target) throw new InputError("A Coding requires a Quotation target.", 409);
+        codeIds(store, project, [confirmed]);
+        if ("quotation_id" in item.target) {
+          const quotationId = item.target.quotation_id;
+          if (!store.listQuotations(project, item.source_id).some((quote) => quote.quotation_id === quotationId)) {
+            throw new InputError("Quotation not found on this Source.", 404);
+          }
+        }
+      }
       json(res, 200, await store.decideStagingItem(project, id, {
         action, confirmed_code_id: confirmed, rationale: text(input.rationale),
       }));
@@ -327,9 +361,9 @@ async function api(
       return;
     }
   }
-  if (resource === "criteria" && method === "POST") {
-    const input = await body(req);
-    if (!id) {
+  if (resource === "criteria") {
+    if (!id && method === "POST") {
+      const input = await body(req);
       json(res, 201, await store.upsertCriterion(project, {
         title: required(input.title, "Criterion title"),
         description: text(input.description) ?? "",
@@ -338,10 +372,26 @@ async function api(
       }));
       return;
     }
-    if (operation === "grade") {
-      if (!store.getCriteria(project).criteria.some((criterion) => criterion.criterion_id === id)) {
-        throw new InputError("Criterion not found.", 404);
-      }
+    if (id && !operation && method === "PATCH") {
+      const input = await body(req);
+      const current = findCriterion(store, project, id);
+      json(res, 200, await store.upsertCriterion(project, {
+        criterion_id: id,
+        title: input.title === undefined ? current.title : required(input.title, "Criterion title"),
+        description: text(input.description) ?? current.description,
+        eval_method: input.eval_method === undefined ? current.eval_method : choice(input.eval_method, evalMethods, "Evaluation method"),
+        linked_code_id: input.linked_code_id == null ? input.linked_code_id : codeIds(store, project, [input.linked_code_id])[0],
+      }));
+      return;
+    }
+    if (id && !operation && method === "DELETE") {
+      if (!await store.deleteCriterion(project, id)) throw new InputError("Criterion not found.", 404);
+      json(res, 200, { deleted: true, criterion_id: id });
+      return;
+    }
+    if (id && operation === "grade" && method === "POST") {
+      const input = await body(req);
+      findCriterion(store, project, id);
       const source = sourceId(text(input.source_id));
       store.getSourceMeta(project, source);
       json(res, 200, store.gradeCriterion(project, {
@@ -379,8 +429,9 @@ export function createTracecraftServer(store: WorkspaceStore, webRoot = webDist)
       }
       const message = error instanceof Error ? error.message : String(error);
       const status = error instanceof InputError ? error.status :
-        error instanceof URIError ? 400 : /not found/i.test(message) ? 404 :
-          /changed non-appendably/i.test(message) ? 409 : 500;
+        error instanceof URIError || /^(No adapter recognizes|Unknown adapter|Invalid project slug)/.test(message) ? 400 :
+          /not found/i.test(message) ? 404 :
+            /changed non-appendably|Cannot merge|Cycle detected|Cold-start guard/i.test(message) ? 409 : 500;
       json(res, status, { error: message });
     }
   });

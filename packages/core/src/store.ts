@@ -22,6 +22,7 @@ import type {
   ProjectSummaryDto,
   RestoreCodingRequest,
   SearchHitDto,
+  SourceAnnotationsDto,
   SourceDetailDto,
   SourceListItemDto,
   SplitCodeRequest,
@@ -645,6 +646,11 @@ export class WorkspaceStore {
     projectSlug: string,
     req: UpsertCodingRequest,
   ): Promise<{ coding: Coding; quotation: Quotation }> {
+    const { coding, quotation } = await this.writeCoding(projectSlug, req);
+    return { coding, quotation };
+  }
+
+  private writeCoding(projectSlug: string, req: UpsertCodingRequest, appendCodes = false) {
     this.assertProjectExists(projectSlug);
     return this.writeQueue.enqueue(`annotations:${projectSlug}`, () => {
       const quotations = readJsonlSync<Quotation>(this.quotationsPath(projectSlug)).items;
@@ -681,9 +687,10 @@ export class WorkspaceStore {
       let coding = codings.find(
         (c) => c.source_id === req.source_id && c.quotation_id === quotation!.quotation_id,
       );
+      const previousCoding = appendCodes && coding ? { ...coding } : null;
       if (coding) {
-        coding.code_ids = Array.from(new Set(req.code_ids));
-        if (req.memo !== undefined) coding.memo = req.memo;
+        coding.code_ids = Array.from(new Set(appendCodes ? [...coding.code_ids, ...req.code_ids] : req.code_ids));
+        if (!appendCodes && req.memo !== undefined) coding.memo = req.memo;
         if (req.fields !== undefined) coding.fields = { ...coding.fields, ...req.fields };
         coding.updated_at = now;
       } else {
@@ -701,7 +708,7 @@ export class WorkspaceStore {
       }
 
       writeJsonlAtomicSync(this.codingsPath(projectSlug), codings);
-      return { coding, quotation };
+      return { coding, quotation, previousCoding };
     });
   }
 
@@ -808,6 +815,7 @@ export class WorkspaceStore {
 
     let appliedCoding: Coding | null = null;
     let appliedQuotation: Quotation | null = null;
+    let previousCoding: Coding | null = null;
     const confirmedCodeId =
       req.action === "approve"
         ? (req.confirmed_code_id ?? item.suggested_code_id ?? null)
@@ -816,25 +824,18 @@ export class WorkspaceStore {
           : null;
 
     if ((req.action === "approve" || req.action === "reassign") && confirmedCodeId && item.target) {
-      const existingCodings = this.listCodings(projectSlug, item.source_id);
       const qid = "quotation_id" in item.target ? item.target.quotation_id : undefined;
       const inlineTarget = "inline_target" in item.target ? item.target.inline_target : undefined;
-      const prevCoding = qid
-        ? existingCodings.find((c) => c.quotation_id === qid)
-        : undefined;
-      const nextCodes = prevCoding
-        ? Array.from(new Set([...prevCoding.code_ids, confirmedCodeId]))
-        : [confirmedCodeId];
-
-      const res = await this.upsertCoding(projectSlug, {
+      const res = await this.writeCoding(projectSlug, {
         source_id: item.source_id,
         quotation_id: qid,
         target: inlineTarget,
-        code_ids: nextCodes,
-        memo: prevCoding?.memo ?? (req.rationale || ""),
-      });
+        code_ids: [confirmedCodeId],
+        memo: req.rationale,
+      }, true);
       appliedCoding = res.coding;
       appliedQuotation = res.quotation;
+      previousCoding = res.previousCoding;
     }
 
     const event: CalibrationEvent = {
@@ -849,7 +850,7 @@ export class WorkspaceStore {
       created_at: nowIso(),
     };
     appendJsonlLineSync(this.calibrationPath(projectSlug), event);
-    return { event, applied_coding: appliedCoding, applied_quotation: appliedQuotation };
+    return { event, applied_coding: appliedCoding, applied_quotation: appliedQuotation, previous_coding: previousCoding };
   }
 
   /** Undo a staging decision cleanly by appending a `retract` event to `calibration.jsonl`. */
@@ -1073,19 +1074,22 @@ export class WorkspaceStore {
     });
   }
 
-  getSourceDetail(projectSlug: string, sourceId: string): SourceDetailDto {
+  getSourceAnnotations(
+    projectSlug: string,
+    sourceId: string,
+    blocks?: readonly NormalizedBlock[],
+  ): SourceAnnotationsDto {
     const meta = this.getSourceMeta(projectSlug, sourceId);
-    const blocks = this.getSourceBlocks(projectSlug, sourceId);
-    const blockMap = new Map(blocks.map((b) => [b.block_id, b]));
     const quotations = this.listQuotations(projectSlug, sourceId);
     const codings = this.listCodings(projectSlug, sourceId);
-    const codebook = this.getCodebook(projectSlug);
     const staging = this.listStagingItems(projectSlug, { source_id: sourceId });
     const gradeEvents = readJsonlSync<CriterionGradeEvent>(this.criteriaGradesPath(projectSlug)).items;
     const gradesBySource = resolveCriteriaGrades(gradeEvents);
 
+    let blockMap: Map<string, NormalizedBlock> | undefined;
     const anchoredQuotations: AnchoredQuotationDto[] = quotations.map((q) => {
       if (q.target.kind === "text_span") {
+        blockMap ??= new Map((blocks ?? this.getSourceBlocks(projectSlug, sourceId)).map((b) => [b.block_id, b]));
         const blk = blockMap.get(q.target.block_id);
         const anchor = blk
           ? reanchorTextSpan(blk.content, q.target)
@@ -1098,19 +1102,24 @@ export class WorkspaceStore {
       };
     });
 
-    const turn_outline = this.buildTurnOutline(blocks, quotations, codings, codebook, staging);
-    const population = this.index.getProjectMetricPopulation(projectSlug);
-    const outlier_flags = computeOutlierFlags(computeBlockTotals(blocks), population);
-
     return {
       meta,
-      blocks,
-      turn_outline,
-      outlier_flags,
       quotations: anchoredQuotations,
       codings,
       staging,
       criteria_grades: gradesBySource.get(sourceId) ?? {},
+    };
+  }
+
+  getSourceDetail(projectSlug: string, sourceId: string): SourceDetailDto {
+    const blocks = this.getSourceBlocks(projectSlug, sourceId);
+    const annotations = this.getSourceAnnotations(projectSlug, sourceId, blocks);
+    const { quotations, codings, staging } = annotations;
+    return {
+      ...annotations,
+      blocks,
+      turn_outline: this.buildTurnOutline(blocks, quotations, codings, this.getCodebook(projectSlug), staging),
+      outlier_flags: computeOutlierFlags(computeBlockTotals(blocks), this.index.getProjectMetricPopulation(projectSlug)),
     };
   }
 
