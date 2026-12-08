@@ -13,6 +13,8 @@ Use `tracecraft list --project <slug>` to locate a Source or `tracecraft search 
 
 For a Code change, use `tracecraft drift-context <code-id> --project <slug>`. Use the positive examples and current definition to guide reading of `candidate_rereview_sources`. Stage a `drift_rescan` proposal when missed evidence makes a material difference to how the revised Code applies.
 
+When asked to compare or combine coding versions, use `tracecraft snapshot list --project <slug>` and `tracecraft snapshot diff <from-id> [to-id|current] --project <slug>` to inspect semantic differences. Never overwrite human codings directly—stage merged or conflict proposals through Staging (or run `tracecraft snapshot import --on-conflict stage` only when explicitly asked).
+
 ## Propose Coding
 
 Read `human_coded_sources` from `tracecraft list --project <slug>`. Begin project-wide suggestions when the count reaches five. For a single-Source trial the user explicitly requests before that threshold, pass `--force` on that Source only.

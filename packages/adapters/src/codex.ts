@@ -4,7 +4,7 @@ import type { OpenFields } from "@tracecraft/core";
 import { inheritedRows, rolloutBytes, rolledBackRows } from "./codex-history.js";
 import type { HarnessAdapter } from "./index.js";
 import {
-  Blocks, contentId, emitMessage, meta, metrics, num, readHead, readRows, record,
+  Blocks, compactMeta, contentId, emitMessage, meta, metrics, num, readHead, readRows, record,
   str, text, timestamp, toolCall, toolStatus,
 } from "./shared.js";
 
@@ -118,8 +118,9 @@ export const codex: HarnessAdapter = {
       const seen = ids.get(baseId) ?? 0;
       ids.set(baseId, seen + 1);
       const id = seen ? `${baseId}:${seen}` : baseId;
+      const lightweightMeta = compactMeta(row.value);
       const provenance = {
-        ...metrics(item), raw_ref: row.ref, meta_data: row.value,
+        ...metrics(item), raw_ref: row.ref, ...(lightweightMeta ? { meta_data: lightweightMeta } : {}),
         timestamp: timestamp(item.timestamp ?? row.value.timestamp), model: str(item.model) ?? model ?? null,
         thinking_level: str(item.thinking_level) ?? thinkingLevel ?? null,
       };

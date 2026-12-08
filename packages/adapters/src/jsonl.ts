@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { HarnessAdapter } from "./index.js";
 import {
-  array, Blocks, contentId, emitMessage, meta, metrics, readRows,
+  array, Blocks, compactMeta, contentId, emitMessage, meta, metrics, readRows,
   record, role, str, text, timestamp, toolCall, toolStatus,
 } from "./shared.js";
 
@@ -51,19 +51,22 @@ export const agy: HarnessAdapter = {
         const index = id ? pending.findIndex((call) => call.tool_call_id === id) : 0;
         const call = index >= 0 ? pending.splice(index, 1)[0] : undefined;
         const output = message.output ?? message.result ?? message.content ?? message.text ?? source;
+        const lightweightMeta = compactMeta(source);
         blocks.add({
           ...metrics(message), block_id: position, kind: "tool_result", role: "tool",
           content: text(output), tool_call_id: id ?? call?.tool_call_id ?? null,
           parent_id: call?.block_id, tool_name: str(message.name) ?? call?.tool_name ?? null,
           ok: toolStatus(message, record(message.details), record(output)),
-          timestamp: timestamp(message.timestamp ?? message.created_at ?? message.at), raw_ref: row.ref, meta_data: source,
+          timestamp: timestamp(message.timestamp ?? message.created_at ?? message.at), raw_ref: row.ref,
+          ...(lightweightMeta ? { meta_data: lightweightMeta } : {}),
         });
       } else if (type === "thinking") {
+        const lightweightMeta = compactMeta(source);
         blocks.add({
           ...metrics(message), block_id: position, kind: "thinking", role: "assistant",
           content: text(message.thinking ?? message.content ?? message.text),
           timestamp: timestamp(message.timestamp ?? message.created_at ?? message.at), model: model ?? null,
-          raw_ref: row.ref, meta_data: source,
+          raw_ref: row.ref, ...(lightweightMeta ? { meta_data: lightweightMeta } : {}),
         });
       } else if (type === "system_message" || type === "checkpoint") {
         meta(blocks, row, type, message.content ?? message.text);
@@ -112,16 +115,18 @@ export const genericJsonl: HarnessAdapter = {
       } else if ((message.type === "text" || message.type === "message") && (message.text ?? message.content) != null) {
         emitMessage(blocks, row, { ...message, role: "system" });
       } else if (message.type === "thinking" || message.type === "reasoning") {
+        const lightweightMeta = compactMeta(value);
         blocks.add({
           ...metrics(message), block_id: contentId(row), kind: "thinking", role: "assistant",
           content: text(message.thinking ?? message.text ?? message.content),
-          timestamp: timestamp(message.timestamp), meta_data: value, raw_ref: row.ref,
+          timestamp: timestamp(message.timestamp), ...(lightweightMeta ? { meta_data: lightweightMeta } : {}), raw_ref: row.ref,
         });
       } else if (message.type === "tool_call" || message.type === "function_call") {
         const id = contentId(row);
+        const lightweightMeta = compactMeta(value);
         blocks.add({
           ...metrics(message), ...toolCall(message, id), block_id: id, kind: "tool_call", role: "tool",
-          timestamp: timestamp(message.timestamp), meta_data: value, raw_ref: row.ref,
+          timestamp: timestamp(message.timestamp), ...(lightweightMeta ? { meta_data: lightweightMeta } : {}), raw_ref: row.ref,
         });
       } else {
         meta(blocks, row);

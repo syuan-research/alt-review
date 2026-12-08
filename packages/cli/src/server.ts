@@ -1,10 +1,9 @@
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { importPathIntoStore } from "@tracecraft/adapters";
-import type { Coding, OpenFields, Quotation, WorkspaceStore } from "@tracecraft/core";
+import { StoreError, type Coding, type OpenFields, type Quotation, type WorkspaceStore } from "@tracecraft/core";
 import {
   choice, codeIds, evalMethods, findCriterion, InputError, integer, object, projectSlug, quotation, required,
   reviewStates, sourceBlocks, stagingStates, verdicts,
@@ -74,22 +73,7 @@ function sourceId(id: string | undefined): string {
   return id;
 }
 
-function currentCursor(store: WorkspaceStore, project: string, source?: string) {
-  const cursor = store.getPollCursor(project);
-  if (!source) return cursor;
-  const hash = createHash("sha1").update(cursor.etag);
-  // The parent directory's mtime stays put while a CLI process updates an existing Source.
-  const changed_files = [...cursor.changed_files];
-  for (const name of ["meta.json", "blocks.jsonl"]) {
-    const relative = `sources/${source}/${name}`;
-    const stat = fs.statSync(path.join(store.projectDir(project), relative), { throwIfNoEntry: false });
-    if (stat) {
-      hash.update(`${relative}:${stat.size}:${stat.mtimeMs}\n`);
-      changed_files.push(relative);
-    }
-  }
-  return { ...cursor, etag: hash.digest("hex").slice(0, 16), changed_files };
-}
+const conflictPolicies = ["stage", "skip", "overwrite"] as const;
 
 async function staticAsset(req: IncomingMessage, res: ServerResponse, root: string, pathname: string): Promise<void> {
   if (req.method !== "GET" && req.method !== "HEAD") throw new InputError("Method not allowed.", 405);
@@ -167,7 +151,7 @@ async function api(
         return;
       case "poll": {
         const focused = query.get("source_id");
-        const cursor = currentCursor(store, project, focused === null ? undefined : sourceId(focused));
+        const cursor = store.getPollCursor(project, focused === null ? undefined : sourceId(focused));
         const tag = `"${cursor.etag}"`;
         res.setHeader("ETag", tag);
         if (req.headers["if-none-match"] === tag) {
@@ -177,6 +161,9 @@ async function api(
         }
         return;
       }
+      case "snapshots":
+        json(res, 200, store.listSnapshots(project));
+        return;
       case "codes":
       case "codebook":
         json(res, 200, store.getCodebook(project));
@@ -264,7 +251,14 @@ async function api(
     }
     if (id && method === "PATCH" && !operation) {
       const input = await body(req);
-      json(res, 200, await store.renameCode(project, id, { ...codeOptions(input), name: text(input.name) }));
+      if (input.needs_review !== undefined && typeof input.needs_review !== "boolean") {
+        throw new InputError("needs_review must be a boolean.");
+      }
+      json(res, 200, await store.renameCode(project, id, {
+        ...codeOptions(input),
+        name: text(input.name),
+        needs_review: input.needs_review,
+      }));
       return;
     }
     if (id && method === "POST" && operation === "move") {
@@ -278,14 +272,16 @@ async function api(
     if (!id && (method === "POST" || method === "PUT")) {
       const input = await body(req);
       const source = sourceId(text(input.source_id));
-      const blocks = sourceBlocks(store, project, source);
       const quotationId = text(input.quotation_id);
-      if (quotationId && !store.listQuotations(project, source).some((item) => item.quotation_id === quotationId)) {
-        throw new InputError("Quotation not found on this Source.", 404);
+      if (quotationId) {
+        if (!store.listQuotations(project, source).some((item) => item.quotation_id === quotationId)) {
+          throw new InputError("Quotation not found on this Source.", 404);
+        }
       }
+      const target = quotationId ? undefined : quotation(input.target, sourceBlocks(store, project, source));
       json(res, 200, await store.upsertCoding(project, {
         source_id: source, quotation_id: quotationId,
-        target: quotationId ? undefined : quotation(input.target, blocks),
+        target,
         code_ids: codeIds(store, project, input.code_ids),
         memo: text(input.memo), fields: openFields(input.fields),
       }));
@@ -301,7 +297,6 @@ async function api(
       const input = await body(req);
       const partial = object(input.coding, "Coding");
       const source = sourceId(text(partial.source_id));
-      const blocks = sourceBlocks(store, project, source);
       const coding: Coding = {
         coding_id: required(partial.coding_id, "Coding ID"),
         source_id: source,
@@ -315,6 +310,7 @@ async function api(
       const existingQuote = store.listQuotations(project, source).find((item) => item.quotation_id === coding.quotation_id);
       let restoredQuote: Quotation | undefined;
       if (!existingQuote) {
+        const blocks = sourceBlocks(store, project, source);
         const quote = object(input.quotation, "Quotation");
         if (quote.source_id !== source || quote.quotation_id !== coding.quotation_id) throw new InputError("Quotation does not match the Coding.");
         restoredQuote = {
@@ -406,6 +402,38 @@ async function api(
     json(res, 200, store.getDriftContext(project, id));
     return;
   }
+  if (resource === "snapshots") {
+    if (!id && !operation && method === "POST") {
+      const input = await body(req);
+      json(res, 201, await store.saveSnapshot(project, {
+        name: required(input.name, "Snapshot name"),
+        note: text(input.note),
+      }));
+      return;
+    }
+    if (id && operation === "restore" && method === "POST") {
+      json(res, 200, await store.restoreSnapshot(project, id));
+      return;
+    }
+    if (id && operation === "diff" && method === "GET") {
+      const to = query.get("to") ?? "current";
+      json(res, 200, store.diffSnapshots(project, id, to));
+      return;
+    }
+    if (id && operation === "import" && method === "POST") {
+      const input = await body(req);
+      const policy = input.conflict_policy === undefined
+        ? undefined
+        : choice(input.conflict_policy, conflictPolicies, "Conflict policy");
+      json(res, 200, await store.importFromSnapshot(project, {
+        snapshot_id: id,
+        source_ids: texts(input.source_ids, "Source IDs"),
+        code_ids: texts(input.code_ids, "Code IDs"),
+        conflict_policy: policy,
+      }));
+      return;
+    }
+  }
   throw new InputError("API route not found.", 404);
 }
 
@@ -428,10 +456,16 @@ export function createTracecraftServer(store: WorkspaceStore, webRoot = webDist)
         return;
       }
       const message = error instanceof Error ? error.message : String(error);
-      const status = error instanceof InputError ? error.status :
-        error instanceof URIError || /^(No adapter recognizes|Unknown adapter|Invalid project slug)/.test(message) ? 400 :
-          /not found/i.test(message) ? 404 :
-            /changed non-appendably|Cannot merge|Cycle detected|Cold-start guard/i.test(message) ? 409 : 500;
+      const status =
+        error instanceof InputError
+          ? error.status
+          : error instanceof StoreError
+            ? (error.code === "NOT_FOUND" ? 404 : error.code === "CONFLICT" ? 409 : 400)
+            : error instanceof URIError || /^(No adapter recognizes|Unknown adapter)/.test(message)
+              ? 400
+              : /not found/i.test(message)
+                ? 404
+                : 500;
       json(res, status, { error: message });
     }
   });

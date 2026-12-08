@@ -16,12 +16,15 @@ import type {
   DecideStagingRequest,
   DecideStagingResponse,
   DriftContextDto,
+  ImportSnapshotRequest,
+  ImportSnapshotResult,
   MergeCodeRequest,
   PollCursorDto,
   ProjectProgressSummary,
   ProjectSummaryDto,
   RestoreCodingRequest,
   SearchHitDto,
+  SnapshotDiffDto,
   SourceAnnotationsDto,
   SourceDetailDto,
   SourceListItemDto,
@@ -29,14 +32,18 @@ import type {
   UpdateSourceStateRequest,
   UpsertCodingRequest,
 } from "./dto.js";
+import { StoreError } from "./errors.js";
 import {
   SerializedWriteQueue,
   appendJsonlLineSync,
   atomicWriteTextSync,
   detectOneDriveConflictFiles,
+  mergeOpenFields,
   readJsonlSync,
   writeJsonlAtomicSync,
 } from "./fs-io.js";
+import { buildTurnOutline as projectTurnOutline } from "./outline.js";
+import { computeSnapshotDiff } from "./snapshots.js";
 import { LocalSqliteIndex, computeBlockTotals } from "./sqlite-index.js";
 import type {
   BinaryVerdict,
@@ -55,6 +62,7 @@ import type {
   QuotationTarget,
   ResolvedStagingItem,
   ReviewState,
+  SnapshotMeta,
   SourceIdentityKind,
   SourceMeta,
   StagingItem,
@@ -147,8 +155,42 @@ function slugifyProject(nameOrSlug: string): string {
     .toLowerCase()
     .replace(/[^a-z0-9\u4e00-\u9fff_-]+/g, "-")
     .replace(/^-+|-+$/g, "");
-  if (!cleaned) throw new Error(`Invalid project slug: "${nameOrSlug}"`);
+  if (!cleaned) throw new StoreError("INVALID_INPUT", `Invalid project slug: "${nameOrSlug}"`);
   return cleaned;
+}
+
+function assertSafeSlug(slug: string): void {
+  if (!slug || !/^[a-z0-9\u4e00-\u9fff_-]+$/.test(slug)) {
+    throw new StoreError("INVALID_INPUT", `Invalid project slug: "${slug}"`);
+  }
+}
+
+function assertSafeSourceId(sourceId: string): void {
+  if (!sourceId || !/^[a-zA-Z0-9_-]+$/.test(sourceId)) {
+    throw new StoreError("INVALID_INPUT", `Invalid source ID: "${sourceId}"`);
+  }
+}
+
+function assertSafeSnapshotId(snapshotId: string): void {
+  if (!snapshotId || !/^[a-zA-Z0-9._-]+$/.test(snapshotId) || snapshotId.includes("..")) {
+    throw new StoreError("INVALID_INPUT", `Invalid snapshot ID: "${snapshotId}"`);
+  }
+}
+
+function sameStringSet(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  const setA = new Set(a);
+  if (setA.size !== b.length) return false;
+  for (const x of b) if (!setA.has(x)) return false;
+  return true;
+}
+
+interface BlocksCacheEntry {
+  filePath: string;
+  mtimeMs: number;
+  size: number;
+  blocks: NormalizedBlock[];
+  byId: Map<string, NormalizedBlock>;
 }
 
 function hashBlocks(blocks: readonly NormalizedBlock[]): string {
@@ -183,6 +225,7 @@ export class WorkspaceStore {
   public readonly dataRoot: string;
   public readonly index: LocalSqliteIndex;
   private readonly writeQueue = new SerializedWriteQueue();
+  private blocksCache: BlocksCacheEntry | null = null;
 
   constructor(opts: WorkspaceStoreOptions) {
     this.dataRoot = path.resolve(opts.dataRoot);
@@ -191,12 +234,18 @@ export class WorkspaceStore {
   }
 
   close(): void {
+    this.blocksCache = null;
     this.index.close();
+  }
+
+  private projectLock(slug: string): string {
+    return `project:${slug}`;
   }
 
   /* ==================== PATH HELPERS ==================== */
 
   projectDir(slug: string): string {
+    assertSafeSlug(slug);
     return path.join(this.dataRoot, "projects", slug);
   }
   private projectYamlPath(slug: string): string {
@@ -215,9 +264,11 @@ export class WorkspaceStore {
     return path.join(this.projectDir(slug), "sources");
   }
   private sourceMetaPath(slug: string, sourceId: string): string {
+    assertSafeSourceId(sourceId);
     return path.join(this.sourcesDir(slug), sourceId, "meta.json");
   }
   private sourceBlocksPath(slug: string, sourceId: string): string {
+    assertSafeSourceId(sourceId);
     return path.join(this.sourcesDir(slug), sourceId, "blocks.jsonl");
   }
   private annotationsDir(slug: string): string {
@@ -234,6 +285,13 @@ export class WorkspaceStore {
   }
   private calibrationPath(slug: string): string {
     return path.join(this.annotationsDir(slug), "calibration.jsonl");
+  }
+  private snapshotsDir(slug: string): string {
+    return path.join(this.projectDir(slug), "snapshots");
+  }
+  private snapshotDir(slug: string, snapshotId: string): string {
+    assertSafeSnapshotId(snapshotId);
+    return path.join(this.snapshotsDir(slug), snapshotId);
   }
 
   /* ==================== PROJECTS ==================== */
@@ -289,7 +347,7 @@ export class WorkspaceStore {
   private assertProjectExists(slug: string): ProjectConfig {
     const pPath = this.projectYamlPath(slug);
     if (!fs.existsSync(pPath)) {
-      throw new Error(`Project not found: ${slug}`);
+      throw new StoreError("NOT_FOUND", `Project not found: ${slug}`);
     }
     return YAML.parse(fs.readFileSync(pPath, "utf8")) as ProjectConfig;
   }
@@ -302,7 +360,7 @@ export class WorkspaceStore {
     const metas: SourceMeta[] = [];
     for (const entry of fs.readdirSync(sDir, { withFileTypes: true })) {
       if (!entry.isDirectory()) continue;
-      const mPath = this.sourceMetaPath(projectSlug, entry.name);
+      const mPath = path.join(sDir, entry.name, "meta.json");
       if (!fs.existsSync(mPath)) continue;
       metas.push(JSON.parse(fs.readFileSync(mPath, "utf8")) as SourceMeta);
     }
@@ -312,13 +370,34 @@ export class WorkspaceStore {
   getSourceMeta(projectSlug: string, sourceId: string): SourceMeta {
     const mPath = this.sourceMetaPath(projectSlug, sourceId);
     if (!fs.existsSync(mPath)) {
-      throw new Error(`Source not found: ${projectSlug}/${sourceId}`);
+      throw new StoreError("NOT_FOUND", `Source not found: ${projectSlug}/${sourceId}`);
     }
     return JSON.parse(fs.readFileSync(mPath, "utf8")) as SourceMeta;
   }
 
+  private loadBlocksCached(projectSlug: string, sourceId: string): BlocksCacheEntry {
+    const filePath = this.sourceBlocksPath(projectSlug, sourceId);
+    const stat = fs.statSync(filePath, { throwIfNoEntry: false });
+    if (!stat) {
+      return { filePath, mtimeMs: 0, size: 0, blocks: [], byId: new Map() };
+    }
+    if (
+      this.blocksCache &&
+      this.blocksCache.filePath === filePath &&
+      this.blocksCache.mtimeMs === stat.mtimeMs &&
+      this.blocksCache.size === stat.size
+    ) {
+      return this.blocksCache;
+    }
+    const blocks = readJsonlSync<NormalizedBlock>(filePath).items;
+    const byId = new Map(blocks.map((b) => [b.block_id, b]));
+    const entry: BlocksCacheEntry = { filePath, mtimeMs: stat.mtimeMs, size: stat.size, blocks, byId };
+    this.blocksCache = entry;
+    return entry;
+  }
+
   getSourceBlocks(projectSlug: string, sourceId: string): NormalizedBlock[] {
-    return readJsonlSync<NormalizedBlock>(this.sourceBlocksPath(projectSlug, sourceId)).items;
+    return this.loadBlocksCached(projectSlug, sourceId).blocks.slice();
   }
 
   /**
@@ -329,7 +408,7 @@ export class WorkspaceStore {
    */
   async saveImportedSource(input: SaveImportedSourceInput): Promise<SaveImportedSourceResult> {
     this.assertProjectExists(input.project_slug);
-    return this.writeQueue.enqueue(`sources:${input.project_slug}`, () => {
+    return this.writeQueue.enqueue(this.projectLock(input.project_slug), () => {
       const contentHash = hashBlocks(input.blocks);
       const dedupeKey = input.native_session_id
         ? `${input.harness}:${input.native_session_id}`
@@ -356,7 +435,8 @@ export class WorkspaceStore {
           );
 
         if (!canAppendInPlace) {
-          throw new Error(
+          throw new StoreError(
+            "CONFLICT",
             `Source "${existing.source_id}" (${dedupeKey}) changed non-appendably; re-import with as_new=true to avoid breaking existing anchors.`,
           );
         }
@@ -379,6 +459,7 @@ export class WorkspaceStore {
           this.sourceMetaPath(input.project_slug, existing.source_id),
           JSON.stringify(updatedMeta, null, 2) + "\n",
         );
+        this.blocksCache = null;
         this.index.indexSource(updatedMeta, input.blocks);
         return { meta: updatedMeta, action: "appended", added_blocks: added.length };
       }
@@ -422,7 +503,8 @@ export class WorkspaceStore {
     sourceId: string,
     patch: UpdateSourceStateRequest,
   ): Promise<SourceMeta> {
-    return this.writeQueue.enqueue(`source:${projectSlug}:${sourceId}`, () => {
+    this.assertProjectExists(projectSlug);
+    return this.writeQueue.enqueue(this.projectLock(projectSlug), () => {
       const meta = this.getSourceMeta(projectSlug, sourceId);
       const now = nowIso();
       const nextReviewState: ReviewState = patch.review_state ?? meta.review_state;
@@ -436,14 +518,14 @@ export class WorkspaceStore {
               ? null
               : meta.reviewed_at,
         verdict: patch.verdict !== undefined ? patch.verdict : meta.verdict,
-        fields: patch.fields ? { ...meta.fields, ...patch.fields } : meta.fields,
+        fields: patch.fields ? mergeOpenFields(meta.fields, patch.fields) : meta.fields,
         updated_at: now,
       };
       atomicWriteTextSync(
         this.sourceMetaPath(projectSlug, sourceId),
         JSON.stringify(updated, null, 2) + "\n",
       );
-      this.index.indexSource(updated, this.getSourceBlocks(projectSlug, sourceId));
+      this.index.updateSourceMeta(updated);
       return updated;
     });
   }
@@ -475,19 +557,21 @@ export class WorkspaceStore {
     },
   ): Promise<CodeNode> {
     this.assertProjectExists(projectSlug);
-    return this.writeQueue.enqueue(`codebook:${projectSlug}`, () => {
+    const trimmedName = input.name.trim();
+    if (!trimmedName) throw new StoreError("INVALID_INPUT", "Code name cannot be empty.");
+    return this.writeQueue.enqueue(this.projectLock(projectSlug), () => {
       const cb = this.getCodebook(projectSlug);
       const parent = input.parent_id
         ? cb.codes.find((c) => c.code_id === input.parent_id && !c.merged_into)
         : undefined;
       if (input.parent_id && !parent) {
-        throw new Error(`Parent code not found: ${input.parent_id}`);
+        throw new StoreError("NOT_FOUND", `Parent code not found: ${input.parent_id}`);
       }
       const now = nowIso();
       const activeCount = cb.codes.filter((c) => !c.merged_into).length;
       const node: CodeNode = {
         code_id: makeId("code"),
-        name: input.name.trim(),
+        name: trimmedName,
         parent_id: input.parent_id ?? null,
         color:
           input.color ??
@@ -510,34 +594,61 @@ export class WorkspaceStore {
   async renameCode(
     projectSlug: string,
     codeId: string,
-    patch: { name?: string; definition?: string; templates?: string[]; color?: string; eval_method?: EvalMethod | null },
+    patch: {
+      name?: string;
+      definition?: string;
+      templates?: string[];
+      color?: string;
+      eval_method?: EvalMethod | null;
+      needs_review?: boolean;
+    },
   ): Promise<CodeNode> {
-    return this.writeQueue.enqueue(`codebook:${projectSlug}`, () => {
+    this.assertProjectExists(projectSlug);
+    return this.writeQueue.enqueue(this.projectLock(projectSlug), () => {
       const cb = this.getCodebook(projectSlug);
       const node = cb.codes.find((c) => c.code_id === codeId && !c.merged_into);
-      if (!node) throw new Error(`Code not found: ${codeId}`);
-      if (patch.name !== undefined) node.name = patch.name.trim();
+      if (!node) throw new StoreError("NOT_FOUND", `Code not found: ${codeId}`);
+      if (patch.name !== undefined) {
+        const trimmed = patch.name.trim();
+        if (!trimmed) throw new StoreError("INVALID_INPUT", "Code name cannot be empty.");
+        node.name = trimmed;
+      }
       if (patch.definition !== undefined) node.definition = patch.definition;
       if (patch.templates !== undefined) node.templates = patch.templates;
       if (patch.color !== undefined) node.color = patch.color;
       if (patch.eval_method !== undefined) node.eval_method = patch.eval_method;
-      node.updated_at = nowIso();
+      if (patch.needs_review !== undefined) node.needs_review = patch.needs_review;
+      const onlyClearingReview =
+        patch.needs_review === false &&
+        patch.name === undefined &&
+        patch.definition === undefined &&
+        patch.templates === undefined &&
+        patch.color === undefined &&
+        patch.eval_method === undefined;
+      if (!onlyClearingReview) {
+        node.updated_at = nowIso();
+      }
       this.saveCodebookSync(projectSlug, cb);
       return node;
     });
   }
 
   async moveCode(projectSlug: string, codeId: string, newParentId: string | null): Promise<CodeNode> {
-    return this.writeQueue.enqueue(`codebook:${projectSlug}`, () => {
+    this.assertProjectExists(projectSlug);
+    return this.writeQueue.enqueue(this.projectLock(projectSlug), () => {
       const cb = this.getCodebook(projectSlug);
       const node = cb.codes.find((c) => c.code_id === codeId && !c.merged_into);
-      if (!node) throw new Error(`Code not found: ${codeId}`);
-      if (newParentId === codeId) throw new Error("Cannot set a code as its own parent.");
+      if (!node) throw new StoreError("NOT_FOUND", `Code not found: ${codeId}`);
+      if (newParentId === codeId) {
+        throw new StoreError("INVALID_INPUT", "Cannot set a code as its own parent.");
+      }
       if (newParentId) {
+        const parentNode = cb.codes.find((c) => c.code_id === newParentId && !c.merged_into);
+        if (!parentNode) throw new StoreError("NOT_FOUND", `Parent code not found: ${newParentId}`);
         // Prevent cycles
         let cur: string | null = newParentId;
         while (cur) {
-          if (cur === codeId) throw new Error("Cycle detected when moving code.");
+          if (cur === codeId) throw new StoreError("INVALID_INPUT", "Cycle detected when moving code.");
           cur = cb.codes.find((c) => c.code_id === cur)?.parent_id ?? null;
         }
       }
@@ -555,12 +666,17 @@ export class WorkspaceStore {
    * 3. Migrates all codings referencing `from_code_id` to `to_code_id` (deduplicating `code_ids` and preserving memos).
    */
   async mergeCode(projectSlug: string, req: MergeCodeRequest): Promise<{ migrated_codings: number }> {
-    return this.writeQueue.enqueue(`annotations:${projectSlug}`, () => {
+    this.assertProjectExists(projectSlug);
+    return this.writeQueue.enqueue(this.projectLock(projectSlug), () => {
       const cb = this.getCodebook(projectSlug);
       const from = cb.codes.find((c) => c.code_id === req.from_code_id && !c.merged_into);
       const to = cb.codes.find((c) => c.code_id === req.to_code_id && !c.merged_into);
-      if (!from || !to) throw new Error("Both from_code_id and to_code_id must exist and be active.");
-      if (from.code_id === to.code_id) throw new Error("Cannot merge a code into itself.");
+      if (!from || !to) {
+        throw new StoreError("NOT_FOUND", "Both from_code_id and to_code_id must exist and be active.");
+      }
+      if (from.code_id === to.code_id) {
+        throw new StoreError("INVALID_INPUT", "Cannot merge a code into itself.");
+      }
 
       const now = nowIso();
       from.merged_into = to.code_id;
@@ -596,19 +712,22 @@ export class WorkspaceStore {
    * with `needs_review: true` so `getDriftContext` surfaces prior codings for human re-review.
    */
   async splitCode(projectSlug: string, req: SplitCodeRequest): Promise<CodeNode[]> {
-    return this.writeQueue.enqueue(`codebook:${projectSlug}`, () => {
+    this.assertProjectExists(projectSlug);
+    const cleanedNames = req.new_names.map((n) => n.trim()).filter(Boolean);
+    if (cleanedNames.length === 0) {
+      throw new StoreError("INVALID_INPUT", "At least one non-empty new code name is required to split.");
+    }
+    return this.writeQueue.enqueue(this.projectLock(projectSlug), () => {
       const cb = this.getCodebook(projectSlug);
       const orig = cb.codes.find((c) => c.code_id === req.source_code_id && !c.merged_into);
-      if (!orig) throw new Error(`Code not found: ${req.source_code_id}`);
+      if (!orig) throw new StoreError("NOT_FOUND", `Code not found: ${req.source_code_id}`);
 
       const now = nowIso();
       orig.needs_review = true;
       orig.updated_at = now;
 
       const created: CodeNode[] = [];
-      for (const name of req.new_names) {
-        const trimmed = name.trim();
-        if (!trimmed) continue;
+      for (const trimmed of cleanedNames) {
         const node: CodeNode = {
           code_id: makeId("code"),
           name: trimmed,
@@ -646,86 +765,115 @@ export class WorkspaceStore {
     projectSlug: string,
     req: UpsertCodingRequest,
   ): Promise<{ coding: Coding; quotation: Quotation }> {
-    const { coding, quotation } = await this.writeCoding(projectSlug, req);
-    return { coding, quotation };
-  }
-
-  private writeCoding(projectSlug: string, req: UpsertCodingRequest, appendCodes = false) {
     this.assertProjectExists(projectSlug);
-    return this.writeQueue.enqueue(`annotations:${projectSlug}`, () => {
-      const quotations = readJsonlSync<Quotation>(this.quotationsPath(projectSlug)).items;
-      const codings = readJsonlSync<Coding>(this.codingsPath(projectSlug)).items;
-      const now = nowIso();
-
-      let quotation: Quotation | undefined;
-      if (req.quotation_id) {
-        quotation = quotations.find((q) => q.quotation_id === req.quotation_id);
-        if (!quotation) throw new Error(`Quotation not found: ${req.quotation_id}`);
-      } else if (req.target) {
-        // Dedupe identical whole_source or block_range targets cleanly
-        if (req.target.kind === "whole_source" || req.target.kind === "block_range") {
-          quotation = quotations.find(
-            (q) => q.source_id === req.source_id && targetsEqual(q.target, req.target!),
-          );
-        }
-        if (!quotation) {
-          quotation = {
-            quotation_id: makeId("quot"),
-            source_id: req.source_id,
-            target: req.target,
-            created_at: now,
-            updated_at: now,
-            fields: {},
-          };
-          quotations.push(quotation);
-          writeJsonlAtomicSync(this.quotationsPath(projectSlug), quotations);
-        }
-      } else {
-        throw new Error("Either quotation_id or target must be provided.");
-      }
-
-      let coding = codings.find(
-        (c) => c.source_id === req.source_id && c.quotation_id === quotation!.quotation_id,
-      );
-      const previousCoding = appendCodes && coding ? { ...coding } : null;
-      if (coding) {
-        coding.code_ids = Array.from(new Set(appendCodes ? [...coding.code_ids, ...req.code_ids] : req.code_ids));
-        if (!appendCodes && req.memo !== undefined) coding.memo = req.memo;
-        if (req.fields !== undefined) coding.fields = { ...coding.fields, ...req.fields };
-        coding.updated_at = now;
-      } else {
-        coding = {
-          coding_id: makeId("cod"),
-          source_id: req.source_id,
-          quotation_id: quotation.quotation_id,
-          code_ids: Array.from(new Set(req.code_ids)),
-          memo: req.memo ?? "",
-          created_at: now,
-          updated_at: now,
-          fields: req.fields ?? {},
-        };
-        codings.push(coding);
-      }
-
-      writeJsonlAtomicSync(this.codingsPath(projectSlug), codings);
-      return { coding, quotation, previousCoding };
+    return this.writeQueue.enqueue(this.projectLock(projectSlug), () => {
+      const { coding, quotation } = this.writeCodingSync(projectSlug, req, false);
+      return { coding, quotation };
     });
   }
 
+  private writeCodingSync(projectSlug: string, req: UpsertCodingRequest, appendCodes = false) {
+    const quotations = readJsonlSync<Quotation>(this.quotationsPath(projectSlug)).items;
+    const codings = readJsonlSync<Coding>(this.codingsPath(projectSlug)).items;
+    const now = nowIso();
+
+    let quotation: Quotation | undefined;
+    if (req.quotation_id) {
+      quotation = quotations.find((q) => q.quotation_id === req.quotation_id);
+      if (!quotation) throw new StoreError("NOT_FOUND", `Quotation not found: ${req.quotation_id}`);
+    } else if (req.target) {
+      // Dedupe identical whole_source or block_range targets cleanly
+      if (req.target.kind === "whole_source" || req.target.kind === "block_range") {
+        quotation = quotations.find(
+          (q) => q.source_id === req.source_id && targetsEqual(q.target, req.target!),
+        );
+      }
+      if (!quotation) {
+        quotation = {
+          quotation_id: makeId("quot"),
+          source_id: req.source_id,
+          target: req.target,
+          created_at: now,
+          updated_at: now,
+          fields: {},
+        };
+        quotations.push(quotation);
+        writeJsonlAtomicSync(this.quotationsPath(projectSlug), quotations);
+      }
+    } else {
+      throw new StoreError("INVALID_INPUT", "Either quotation_id or target must be provided.");
+    }
+
+    let coding = codings.find(
+      (c) => c.source_id === req.source_id && c.quotation_id === quotation!.quotation_id,
+    );
+    const previousCoding =
+      appendCodes && coding
+        ? { ...coding, code_ids: [...coding.code_ids], fields: { ...coding.fields } }
+        : null;
+    if (coding) {
+      coding.code_ids = Array.from(
+        new Set(appendCodes ? [...coding.code_ids, ...req.code_ids] : req.code_ids),
+      );
+      if (!appendCodes && req.memo !== undefined) coding.memo = req.memo;
+      if (req.fields !== undefined) coding.fields = mergeOpenFields(coding.fields, req.fields);
+      coding.updated_at = now;
+    } else {
+      coding = {
+        coding_id: makeId("cod"),
+        source_id: req.source_id,
+        quotation_id: quotation.quotation_id,
+        code_ids: Array.from(new Set(req.code_ids)),
+        memo: req.memo ?? "",
+        created_at: now,
+        updated_at: now,
+        fields: req.fields ? mergeOpenFields({}, req.fields) : {},
+      };
+      codings.push(coding);
+    }
+
+    writeJsonlAtomicSync(this.codingsPath(projectSlug), codings);
+    return { coding, quotation, previousCoding };
+  }
+
+  /**
+   * Delete a Coding and opportunistically garbage-collect its Quotation if orphaned
+   * (no `origin_mark_id`, no other Codings, and no pending StagingItems referencing it).
+   */
   async deleteCoding(projectSlug: string, codingId: string): Promise<Coding | null> {
-    return this.writeQueue.enqueue(`annotations:${projectSlug}`, () => {
+    this.assertProjectExists(projectSlug);
+    return this.writeQueue.enqueue(this.projectLock(projectSlug), () => {
       const codings = readJsonlSync<Coding>(this.codingsPath(projectSlug)).items;
       const idx = codings.findIndex((c) => c.coding_id === codingId);
       if (idx === -1) return null;
       const [removed] = codings.splice(idx, 1);
       writeJsonlAtomicSync(this.codingsPath(projectSlug), codings);
+
+      const stillCoded = codings.some((c) => c.quotation_id === removed.quotation_id);
+      if (!stillCoded) {
+        const quotations = readJsonlSync<Quotation>(this.quotationsPath(projectSlug)).items;
+        const qIdx = quotations.findIndex((q) => q.quotation_id === removed.quotation_id);
+        if (qIdx >= 0 && !quotations[qIdx].origin_mark_id) {
+          const pendingRef = this.listStagingItems(projectSlug, {
+            source_id: removed.source_id,
+            status: "pending",
+          }).some(
+            (s) => s.target && "quotation_id" in s.target && s.target.quotation_id === removed.quotation_id,
+          );
+          if (!pendingRef) {
+            quotations.splice(qIdx, 1);
+            writeJsonlAtomicSync(this.quotationsPath(projectSlug), quotations);
+          }
+        }
+      }
       return removed;
     });
   }
 
   /** Restore a previously deleted/overwritten Coding (and optional Quotation) for UI Undo. */
   async restoreCoding(projectSlug: string, req: RestoreCodingRequest): Promise<Coding> {
-    return this.writeQueue.enqueue(`annotations:${projectSlug}`, () => {
+    this.assertProjectExists(projectSlug);
+    return this.writeQueue.enqueue(this.projectLock(projectSlug), () => {
       if (req.quotation) {
         const quotations = readJsonlSync<Quotation>(this.quotationsPath(projectSlug)).items;
         if (!quotations.some((q) => q.quotation_id === req.quotation!.quotation_id)) {
@@ -739,6 +887,80 @@ export class WorkspaceStore {
       else codings.push(req.coding);
       writeJsonlAtomicSync(this.codingsPath(projectSlug), codings);
       return req.coding;
+    });
+  }
+
+  /**
+   * Atomically import external marks (e.g., Alt Theory `marks.json`) in a single write pass,
+   * skipping any `origin_mark_id` already present in `quotations.jsonl` (so deleted marks stay deleted).
+   */
+  async importMarksBatch(
+    projectSlug: string,
+    sourceId: string,
+    marks: ReadonlyArray<{
+      origin_mark_id: string;
+      target: QuotationTarget;
+      tags: string[];
+      memo: string;
+      fields?: OpenFields;
+    }>,
+  ): Promise<number> {
+    this.assertProjectExists(projectSlug);
+    if (!marks.length) return 0;
+    return this.writeQueue.enqueue(this.projectLock(projectSlug), () => {
+      const { byId } = this.loadBlocksCached(projectSlug, sourceId);
+      const quotations = readJsonlSync<Quotation>(this.quotationsPath(projectSlug)).items;
+      const codings = readJsonlSync<Coding>(this.codingsPath(projectSlug)).items;
+      const seen = new Set(
+        quotations
+          .filter((q) => q.source_id === sourceId && q.origin_mark_id)
+          .map((q) => q.origin_mark_id!),
+      );
+      const now = nowIso();
+      let imported = 0;
+
+      for (const mark of marks) {
+        if (seen.has(mark.origin_mark_id)) continue;
+        const target = mark.target;
+        if (target.kind === "text_span" && !byId.has(target.block_id)) continue;
+        if (target.kind === "block_range" && !(byId.has(target.start_block_id) && byId.has(target.end_block_id))) {
+          continue;
+        }
+        const digest = crypto
+          .createHash("sha256")
+          .update(`${sourceId}\0${mark.origin_mark_id}`)
+          .digest("hex")
+          .slice(0, 16);
+        const quotation: Quotation = {
+          quotation_id: `quot_${digest}`,
+          source_id: sourceId,
+          target,
+          origin_mark_id: mark.origin_mark_id,
+          created_at: now,
+          updated_at: now,
+          fields: {},
+        };
+        const coding: Coding = {
+          coding_id: `cod_${digest}`,
+          quotation_id: quotation.quotation_id,
+          source_id: sourceId,
+          code_ids: [],
+          memo: mark.memo,
+          fields: { ...(mark.fields ?? {}), tags: mark.tags },
+          created_at: now,
+          updated_at: now,
+        };
+        quotations.push(quotation);
+        codings.push(coding);
+        seen.add(mark.origin_mark_id);
+        imported++;
+      }
+
+      if (imported > 0) {
+        writeJsonlAtomicSync(this.quotationsPath(projectSlug), quotations);
+        writeJsonlAtomicSync(this.codingsPath(projectSlug), codings);
+      }
+      return imported;
     });
   }
 
@@ -767,7 +989,8 @@ export class WorkspaceStore {
     if (!input.force) {
       const humanCount = this.countHumanCodedSources(input.project_slug);
       if (humanCount < COLD_START_MIN_HUMAN_SOURCES) {
-        throw new Error(
+        throw new StoreError(
+          "CONFLICT",
           `Cold-start guard: project "${input.project_slug}" has only ${humanCount}/${COLD_START_MIN_HUMAN_SOURCES} human-coded trajectories. Annotate at least ${COLD_START_MIN_HUMAN_SOURCES} distinct sources first (or pass force=true for a single-trace trial).`,
         );
       }
@@ -803,74 +1026,109 @@ export class WorkspaceStore {
 
   /**
    * Record human decision (`approve` | `reassign` | `dismiss`) into append-only `calibration.jsonl`.
-   * NEVER mutates `staging.jsonl`! On approve/reassign, applies the confirmed code to the target quotation.
+   * NEVER mutates `staging.jsonl`! Runs inside the project write queue to prevent double-click races.
    */
   async decideStagingItem(
     projectSlug: string,
     stagingId: string,
     req: DecideStagingRequest,
   ): Promise<DecideStagingResponse> {
-    const item = this.listStagingItems(projectSlug).find((s) => s.staging_id === stagingId);
-    if (!item) throw new Error(`Staging item not found: ${stagingId}`);
+    this.assertProjectExists(projectSlug);
+    return this.writeQueue.enqueue(this.projectLock(projectSlug), () => {
+      const item = this.listStagingItems(projectSlug).find((s) => s.staging_id === stagingId);
+      if (!item) throw new StoreError("NOT_FOUND", `Staging item not found: ${stagingId}`);
+      if (item.status !== "pending") {
+        throw new StoreError("CONFLICT", `Staging item "${stagingId}" is already ${item.status}.`);
+      }
 
-    let appliedCoding: Coding | null = null;
-    let appliedQuotation: Quotation | null = null;
-    let previousCoding: Coding | null = null;
-    const confirmedCodeId =
-      req.action === "approve"
-        ? (req.confirmed_code_id ?? item.suggested_code_id ?? null)
-        : req.action === "reassign"
-          ? (req.confirmed_code_id ?? null)
-          : null;
+      const confirmedCodeId =
+        req.action === "approve"
+          ? (req.confirmed_code_id ?? item.suggested_code_id ?? null)
+          : req.action === "reassign"
+            ? (req.confirmed_code_id ?? null)
+            : null;
 
-    if ((req.action === "approve" || req.action === "reassign") && confirmedCodeId && item.target) {
-      const qid = "quotation_id" in item.target ? item.target.quotation_id : undefined;
-      const inlineTarget = "inline_target" in item.target ? item.target.inline_target : undefined;
-      const res = await this.writeCoding(projectSlug, {
+      if (req.action === "reassign" && !confirmedCodeId) {
+        throw new StoreError("INVALID_INPUT", "confirmed_code_id is required when reassigning a Staging item.");
+      }
+      if (req.action === "approve" && item.target && item.suggested_code_name && !confirmedCodeId) {
+        throw new StoreError(
+          "INVALID_INPUT",
+          "Select an existing Code or create one first, then pass confirmed_code_id to adopt this candidate Code.",
+        );
+      }
+      if (confirmedCodeId) {
+        const active = this.getCodebook(projectSlug).codes.some(
+          (c) => c.code_id === confirmedCodeId && !c.merged_into,
+        );
+        if (!active) throw new StoreError("NOT_FOUND", `Active Code not found: ${confirmedCodeId}`);
+      }
+
+      let appliedCoding: Coding | null = null;
+      let appliedQuotation: Quotation | null = null;
+      let previousCoding: Coding | null = null;
+
+      if ((req.action === "approve" || req.action === "reassign") && confirmedCodeId && item.target) {
+        const qid = "quotation_id" in item.target ? item.target.quotation_id : undefined;
+        const inlineTarget = "inline_target" in item.target ? item.target.inline_target : undefined;
+        const res = this.writeCodingSync(
+          projectSlug,
+          {
+            source_id: item.source_id,
+            quotation_id: qid,
+            target: inlineTarget,
+            code_ids: [confirmedCodeId],
+            memo: req.rationale,
+          },
+          true,
+        );
+        appliedCoding = res.coding;
+        appliedQuotation = res.quotation;
+        previousCoding = res.previousCoding;
+      }
+
+      const event: CalibrationEvent = {
+        event_id: makeId("cal"),
+        staging_id: item.staging_id,
         source_id: item.source_id,
-        quotation_id: qid,
-        target: inlineTarget,
-        code_ids: [confirmedCodeId],
-        memo: req.rationale,
-      }, true);
-      appliedCoding = res.coding;
-      appliedQuotation = res.quotation;
-      previousCoding = res.previousCoding;
-    }
-
-    const event: CalibrationEvent = {
-      event_id: makeId("cal"),
-      staging_id: item.staging_id,
-      source_id: item.source_id,
-      action: req.action,
-      original_code_id: item.suggested_code_id ?? null,
-      confirmed_code_id: confirmedCodeId,
-      applied_coding_id: appliedCoding?.coding_id ?? null,
-      rationale: req.rationale ?? null,
-      created_at: nowIso(),
-    };
-    appendJsonlLineSync(this.calibrationPath(projectSlug), event);
-    return { event, applied_coding: appliedCoding, applied_quotation: appliedQuotation, previous_coding: previousCoding };
+        action: req.action,
+        original_code_id: item.suggested_code_id ?? null,
+        confirmed_code_id: confirmedCodeId,
+        applied_coding_id: appliedCoding?.coding_id ?? null,
+        rationale: req.rationale ?? null,
+        created_at: nowIso(),
+      };
+      appendJsonlLineSync(this.calibrationPath(projectSlug), event);
+      return {
+        event,
+        applied_coding: appliedCoding,
+        applied_quotation: appliedQuotation,
+        previous_coding: previousCoding,
+      };
+    });
   }
 
   /** Undo a staging decision cleanly by appending a `retract` event to `calibration.jsonl`. */
   async retractCalibration(projectSlug: string, stagingId: string): Promise<CalibrationEvent> {
-    const item = this.listStagingItems(projectSlug).find((s) => s.staging_id === stagingId);
-    if (!item) throw new Error(`Staging item not found: ${stagingId}`);
+    this.assertProjectExists(projectSlug);
+    return this.writeQueue.enqueue(this.projectLock(projectSlug), () => {
+      const item = this.listStagingItems(projectSlug).find((s) => s.staging_id === stagingId);
+      if (!item) throw new StoreError("NOT_FOUND", `Staging item not found: ${stagingId}`);
 
-    const event: CalibrationEvent = {
-      event_id: makeId("cal"),
-      staging_id: stagingId,
-      source_id: item.source_id,
-      action: "retract",
-      original_code_id: item.suggested_code_id ?? null,
-      confirmed_code_id: null,
-      applied_coding_id: item.latest_calibration?.applied_coding_id ?? null,
-      rationale: "undo",
-      created_at: nowIso(),
-    };
-    appendJsonlLineSync(this.calibrationPath(projectSlug), event);
-    return event;
+      const event: CalibrationEvent = {
+        event_id: makeId("cal"),
+        staging_id: stagingId,
+        source_id: item.source_id,
+        action: "retract",
+        original_code_id: item.suggested_code_id ?? null,
+        confirmed_code_id: null,
+        applied_coding_id: item.latest_calibration?.applied_coding_id ?? null,
+        rationale: "undo",
+        created_at: nowIso(),
+      };
+      appendJsonlLineSync(this.calibrationPath(projectSlug), event);
+      return event;
+    });
   }
 
   /* ==================== EVALGEN CRITERIA & GRADES ==================== */
@@ -894,14 +1152,16 @@ export class WorkspaceStore {
     },
   ): Promise<Criterion> {
     this.assertProjectExists(projectSlug);
-    return this.writeQueue.enqueue(`criteria:${projectSlug}`, () => {
+    const trimmedTitle = input.title.trim();
+    if (!trimmedTitle) throw new StoreError("INVALID_INPUT", "Criterion title cannot be empty.");
+    return this.writeQueue.enqueue(this.projectLock(projectSlug), () => {
       const file = this.getCriteria(projectSlug);
       const now = nowIso();
       let cr = input.criterion_id
         ? file.criteria.find((c) => c.criterion_id === input.criterion_id)
         : undefined;
       if (cr) {
-        cr.title = input.title.trim();
+        cr.title = trimmedTitle;
         cr.description = input.description;
         cr.eval_method = input.eval_method;
         if (input.linked_code_id !== undefined) cr.linked_code_id = input.linked_code_id;
@@ -909,7 +1169,7 @@ export class WorkspaceStore {
       } else {
         cr = {
           criterion_id: input.criterion_id ?? makeId("crit"),
-          title: input.title.trim(),
+          title: trimmedTitle,
           description: input.description,
           eval_method: input.eval_method,
           linked_code_id: input.linked_code_id ?? null,
@@ -925,7 +1185,8 @@ export class WorkspaceStore {
   }
 
   async deleteCriterion(projectSlug: string, criterionId: string): Promise<boolean> {
-    return this.writeQueue.enqueue(`criteria:${projectSlug}`, () => {
+    this.assertProjectExists(projectSlug);
+    return this.writeQueue.enqueue(this.projectLock(projectSlug), () => {
       const file = this.getCriteria(projectSlug);
       const before = file.criteria.length;
       file.criteria = file.criteria.filter((c) => c.criterion_id !== criterionId);
@@ -940,6 +1201,7 @@ export class WorkspaceStore {
     projectSlug: string,
     input: { criterion_id: string; source_id: string; grade: BinaryVerdict | null; note?: string | null },
   ): CriterionGradeEvent {
+    this.assertProjectExists(projectSlug);
     const ev: CriterionGradeEvent = {
       grade_id: makeId("grd"),
       criterion_id: input.criterion_id,
@@ -956,122 +1218,12 @@ export class WorkspaceStore {
 
   buildTurnOutline(
     blocks: readonly NormalizedBlock[],
-    quotations: readonly Quotation[],
-    codings: readonly Coding[],
-    codebook: CodebookFile,
-    resolvedStaging: readonly ResolvedStagingItem[],
+    quotations: readonly Quotation[] = [],
+    codings: readonly Coding[] = [],
+    codebook: CodebookFile = { version: 1, updated_at: "", codes: [] },
+    resolvedStaging: readonly ResolvedStagingItem[] = [],
   ): TurnOutlineEntry[] {
-    const codeColorsById = new Map(codebook.codes.map((c) => [c.code_id, c.color]));
-    const blockToTurn = new Map<string, number>();
-    const turnsMap = new Map<number, NormalizedBlock[]>();
-
-    for (const b of blocks) {
-      blockToTurn.set(b.block_id, b.turn_idx);
-      let list = turnsMap.get(b.turn_idx);
-      if (!list) {
-        list = [];
-        turnsMap.set(b.turn_idx, list);
-      }
-      list.push(b);
-    }
-
-    const turnColors = new Map<number, Set<string>>();
-    const quotById = new Map(quotations.map((q) => [q.quotation_id, q]));
-    for (const cod of codings) {
-      const q = quotById.get(cod.quotation_id);
-      if (!q || q.target.kind === "whole_source") continue;
-      const tIdx =
-        q.target.kind === "text_span"
-          ? blockToTurn.get(q.target.block_id)
-          : q.target.kind === "block_range"
-            ? blockToTurn.get(q.target.start_block_id)
-            : undefined;
-      if (tIdx === undefined) continue;
-      let set = turnColors.get(tIdx);
-      if (!set) {
-        set = new Set();
-        turnColors.set(tIdx, set);
-      }
-      for (const cid of cod.code_ids) {
-        const col = codeColorsById.get(cid);
-        if (col) set.add(col);
-      }
-    }
-
-    const pendingAiByTurn = new Map<number, number>();
-    for (const s of resolvedStaging) {
-      if (s.status !== "pending" || !s.target) continue;
-      const tTarget =
-        "quotation_id" in s.target ? quotById.get(s.target.quotation_id)?.target : s.target.inline_target;
-      if (!tTarget || tTarget.kind === "whole_source") continue;
-      const tIdx =
-        tTarget.kind === "text_span"
-          ? blockToTurn.get(tTarget.block_id)
-          : tTarget.kind === "block_range"
-            ? blockToTurn.get(tTarget.start_block_id)
-            : undefined;
-      if (tIdx !== undefined) {
-        pendingAiByTurn.set(tIdx, (pendingAiByTurn.get(tIdx) ?? 0) + 1);
-      }
-    }
-
-    const sortedTurnIndices = Array.from(turnsMap.keys()).sort((a, b) => a - b);
-    let lastModel: string | null = null;
-
-    return sortedTurnIndices.map((turnIdx) => {
-      const list = turnsMap.get(turnIdx)!;
-      const primary =
-        list.find((b) => b.kind === "message") ??
-        list[0];
-      let durationSum = 0;
-      let hasDuration = false;
-      let thinkSum = 0;
-      let hasThink = false;
-      let outSum = 0;
-      let hasOut = false;
-      let toolCount = 0;
-      let toolErrorCount = 0;
-      let hasCompaction = false;
-      let modelChangedTo: string | null = null;
-
-      for (const b of list) {
-        if (typeof b.duration_ms === "number") {
-          durationSum += b.duration_ms;
-          hasDuration = true;
-        }
-        if (typeof b.think_tokens === "number") {
-          thinkSum += b.think_tokens;
-          hasThink = true;
-        }
-        if (typeof b.output_tokens === "number") {
-          outSum += b.output_tokens;
-          hasOut = true;
-        }
-        if (b.kind === "tool_call") toolCount++;
-        if (b.kind === "tool_result" && b.ok === false) toolErrorCount++;
-        if (b.kind === "meta" && b.meta_kind === "compaction") hasCompaction = true;
-        if (b.model && b.model !== lastModel) {
-          if (lastModel !== null) modelChangedTo = b.model;
-          lastModel = b.model;
-        }
-      }
-
-      return {
-        turn_idx: turnIdx,
-        turn_id: primary.block_id,
-        role: primary.role,
-        preview_60: primary.content.replace(/\s+/g, " ").trim().slice(0, 60),
-        duration_ms: hasDuration ? durationSum : null,
-        think_tokens: hasThink ? thinkSum : null,
-        output_tokens: hasOut ? outSum : null,
-        tool_count: toolCount,
-        tool_error_count: toolErrorCount,
-        has_compaction: hasCompaction,
-        model_changed_to: modelChangedTo,
-        code_colors: Array.from(turnColors.get(turnIdx) ?? []),
-        pending_ai_count: pendingAiByTurn.get(turnIdx) ?? 0,
-      };
-    });
+    return projectTurnOutline(blocks, quotations, codings, codebook, resolvedStaging);
   }
 
   getSourceAnnotations(
@@ -1089,7 +1241,9 @@ export class WorkspaceStore {
     let blockMap: Map<string, NormalizedBlock> | undefined;
     const anchoredQuotations: AnchoredQuotationDto[] = quotations.map((q) => {
       if (q.target.kind === "text_span") {
-        blockMap ??= new Map((blocks ?? this.getSourceBlocks(projectSlug, sourceId)).map((b) => [b.block_id, b]));
+        blockMap ??= blocks
+          ? new Map(blocks.map((b) => [b.block_id, b]))
+          : this.loadBlocksCached(projectSlug, sourceId).byId;
         const blk = blockMap.get(q.target.block_id);
         const anchor = blk
           ? reanchorTextSpan(blk.content, q.target)
@@ -1112,13 +1266,13 @@ export class WorkspaceStore {
   }
 
   getSourceDetail(projectSlug: string, sourceId: string): SourceDetailDto {
-    const blocks = this.getSourceBlocks(projectSlug, sourceId);
+    const { blocks } = this.loadBlocksCached(projectSlug, sourceId);
     const annotations = this.getSourceAnnotations(projectSlug, sourceId, blocks);
     const { quotations, codings, staging } = annotations;
     return {
       ...annotations,
-      blocks,
-      turn_outline: this.buildTurnOutline(blocks, quotations, codings, this.getCodebook(projectSlug), staging),
+      blocks: blocks.slice(),
+      turn_outline: projectTurnOutline(blocks, quotations, codings, this.getCodebook(projectSlug), staging),
       outlier_flags: computeOutlierFlags(computeBlockTotals(blocks), this.index.getProjectMetricPopulation(projectSlug)),
     };
   }
@@ -1130,14 +1284,22 @@ export class WorkspaceStore {
     const resolvedStaging = this.listStagingItems(projectSlug);
     const codebook = this.getCodebook(projectSlug);
 
-    const latestCodeUpdate = codebook.codes.reduce(
-      (max, c) => (c.created_at > max ? c.created_at : max),
+    const activeCodes = codebook.codes.filter((c) => !c.merged_into);
+    const latestCodeUpdate = activeCodes.reduce(
+      (max, c) => (c.updated_at > max ? c.updated_at : max),
       "",
+    );
+    const needsReviewCodeIds = new Set(
+      activeCodes.filter((c) => c.needs_review).map((c) => c.code_id),
     );
 
     const codingCountBySource = new Map<string, number>();
+    const sourcesWithNeedsReviewCode = new Set<string>();
     for (const c of codings) {
       codingCountBySource.set(c.source_id, (codingCountBySource.get(c.source_id) ?? 0) + 1);
+      if (c.code_ids.some((id) => needsReviewCodeIds.has(id))) {
+        sourcesWithNeedsReviewCode.add(c.source_id);
+      }
     }
 
     const pendingAiBySource = new Map<string, number>();
@@ -1166,8 +1328,9 @@ export class WorkspaceStore {
       totalPending += pendingAi;
 
       const needsDriftRereview =
-        Boolean(m.reviewed_at && latestCodeUpdate && latestCodeUpdate > m.reviewed_at) ||
-        codebook.codes.some((c) => c.needs_review);
+        m.review_state === "reviewed" &&
+        (Boolean(m.reviewed_at && latestCodeUpdate && latestCodeUpdate > m.reviewed_at) ||
+          sourcesWithNeedsReviewCode.has(m.source_id));
 
       return {
         source_id: m.source_id,
@@ -1211,7 +1374,7 @@ export class WorkspaceStore {
     this.assertProjectExists(projectSlug);
     const codebook = this.getCodebook(projectSlug);
     const code = codebook.codes.find((c) => c.code_id === codeId);
-    if (!code) throw new Error(`Code not found: ${codeId}`);
+    if (!code) throw new StoreError("NOT_FOUND", `Code not found: ${codeId}`);
 
     const metas = this.listSourceMetas(projectSlug);
     const metaById = new Map(metas.map((m) => [m.source_id, m]));
@@ -1221,6 +1384,7 @@ export class WorkspaceStore {
 
     const positive_examples: DriftContextDto["positive_examples"] = [];
     const codedSourceIds = new Set<string>();
+    const blocksBySource = new Map<string, Map<string, NormalizedBlock>>();
 
     for (const c of codings) {
       if (!c.code_ids.includes(codeId)) continue;
@@ -1231,9 +1395,12 @@ export class WorkspaceStore {
       if (q?.target.kind === "text_span") {
         excerpt = q.target.exact;
       } else if (q?.target.kind === "block_range") {
-        const startId = q.target.start_block_id;
-        const blks = this.getSourceBlocks(projectSlug, c.source_id);
-        const startBlk = blks.find((b) => b.block_id === startId);
+        let map = blocksBySource.get(c.source_id);
+        if (!map) {
+          map = this.loadBlocksCached(projectSlug, c.source_id).byId;
+          blocksBySource.set(c.source_id, map);
+        }
+        const startBlk = map.get(q.target.start_block_id);
         if (startBlk) excerpt = startBlk.content.slice(0, 240);
       }
       positive_examples.push({
@@ -1274,33 +1441,51 @@ export class WorkspaceStore {
     };
   }
 
-  /** Lightweight stat-based etag across ALL watched project files (serves 2s poll cleanly). */
-  getPollCursor(projectSlug: string): PollCursorDto {
+  /**
+   * Lightweight stat-based etag across watched project files and optional focused source (O(1)).
+   * Exposes a separate `blocks_etag` so the UI knows whether to light-refresh `/annotations`
+   * or reload `/sources/:id` when a session grows.
+   */
+  getPollCursor(projectSlug: string, sourceId?: string): PollCursorDto {
     this.assertProjectExists(projectSlug);
-    const watched = [
-      this.codebookYamlPath(projectSlug),
-      this.criteriaYamlPath(projectSlug),
-      this.criteriaGradesPath(projectSlug),
-      this.quotationsPath(projectSlug),
-      this.codingsPath(projectSlug),
-      this.stagingPath(projectSlug),
-      this.calibrationPath(projectSlug),
-      this.sourcesDir(projectSlug),
+    const watched: Array<{ label: string; filePath: string }> = [
+      { label: "codebook.yaml", filePath: this.codebookYamlPath(projectSlug) },
+      { label: "criteria.yaml", filePath: this.criteriaYamlPath(projectSlug) },
+      { label: "criteria-grades.jsonl", filePath: this.criteriaGradesPath(projectSlug) },
+      { label: "quotations.jsonl", filePath: this.quotationsPath(projectSlug) },
+      { label: "codings.jsonl", filePath: this.codingsPath(projectSlug) },
+      { label: "staging.jsonl", filePath: this.stagingPath(projectSlug) },
+      { label: "calibration.jsonl", filePath: this.calibrationPath(projectSlug) },
+      { label: "sources", filePath: this.sourcesDir(projectSlug) },
+      { label: "snapshots", filePath: this.snapshotsDir(projectSlug) },
     ];
+    if (sourceId) {
+      watched.push(
+        { label: `sources/${sourceId}/meta.json`, filePath: this.sourceMetaPath(projectSlug, sourceId) },
+        { label: `sources/${sourceId}/blocks.jsonl`, filePath: this.sourceBlocksPath(projectSlug, sourceId) },
+      );
+    }
+
     const h = crypto.createHash("sha1");
     const present: string[] = [];
-    for (const f of watched) {
-      if (fs.existsSync(f)) {
-        const st = fs.statSync(f);
-        h.update(`${path.basename(f)}:${st.size}:${st.mtimeMs};`);
-        present.push(path.basename(f));
+    let blocksEtag: string | null = null;
+    for (const item of watched) {
+      const st = fs.statSync(item.filePath, { throwIfNoEntry: false });
+      if (st) {
+        const stamp = `${item.label}:${st.size}:${st.mtimeMs};`;
+        h.update(stamp);
+        present.push(item.label);
+        if (sourceId && item.label === `sources/${sourceId}/blocks.jsonl`) {
+          blocksEtag = crypto.createHash("sha1").update(stamp).digest("hex").slice(0, 12);
+        }
       }
     }
     return {
       project_slug: projectSlug,
       etag: h.digest("hex").slice(0, 16),
+      blocks_etag: blocksEtag,
       updated_at: nowIso(),
-      changed_files: present,
+      watched_files: present,
     };
   }
 
@@ -1313,33 +1498,35 @@ export class WorkspaceStore {
 
   /** Rebuild the entire local SQLite FTS5 & P90 index strictly from plain files on disk. */
   reindex(): ReindexReport {
-    this.index.clearAll();
     const warnings: string[] = [];
     const conflict_files = detectOneDriveConflictFiles(this.dataRoot);
     const projects = this.listProjects();
     let totalSources = 0;
 
-    for (const p of projects) {
-      for (const file of [
-        this.quotationsPath(p.slug),
-        this.codingsPath(p.slug),
-        this.stagingPath(p.slug),
-        this.calibrationPath(p.slug),
-        this.criteriaGradesPath(p.slug),
-      ]) {
-        warnings.push(...readJsonlSync(file).warnings);
-      }
+    this.index.runInTransaction(() => {
+      this.index.clearAll();
+      for (const p of projects) {
+        for (const file of [
+          this.quotationsPath(p.slug),
+          this.codingsPath(p.slug),
+          this.stagingPath(p.slug),
+          this.calibrationPath(p.slug),
+          this.criteriaGradesPath(p.slug),
+        ]) {
+          warnings.push(...readJsonlSync(file).warnings);
+        }
 
-      const metas = this.listSourceMetas(p.slug);
-      for (const m of metas) {
-        const { items: blocks, warnings: bw } = readJsonlSync<NormalizedBlock>(
-          this.sourceBlocksPath(p.slug, m.source_id),
-        );
-        warnings.push(...bw);
-        this.index.indexSource(m, blocks);
-        totalSources++;
+        const metas = this.listSourceMetas(p.slug);
+        for (const m of metas) {
+          const { items: blocks, warnings: bw } = readJsonlSync<NormalizedBlock>(
+            this.sourceBlocksPath(p.slug, m.source_id),
+          );
+          warnings.push(...bw);
+          this.index.indexSource(m, blocks, true);
+          totalSources++;
+        }
       }
-    }
+    });
 
     return {
       projects: projects.length,
@@ -1347,5 +1534,354 @@ export class WorkspaceStore {
       warnings,
       conflict_files,
     };
+  }
+
+  /* ==================== LIGHTWEIGHT QDA VERSION SNAPSHOTS ==================== */
+
+  private static readonly SNAPSHOT_FILES = [
+    "codebook.yaml",
+    "criteria.yaml",
+    "criteria-grades.jsonl",
+    path.join("annotations", "quotations.jsonl"),
+    path.join("annotations", "codings.jsonl"),
+    path.join("annotations", "staging.jsonl"),
+    path.join("annotations", "calibration.jsonl"),
+  ] as const;
+
+  private readSnapshotMeta(projectSlug: string, snapshotId: string): SnapshotMeta {
+    const metaPath = path.join(this.snapshotDir(projectSlug, snapshotId), "snapshot.json");
+    if (!fs.existsSync(metaPath)) {
+      throw new StoreError("NOT_FOUND", `Snapshot not found: ${projectSlug}/${snapshotId}`);
+    }
+    return JSON.parse(fs.readFileSync(metaPath, "utf8")) as SnapshotMeta;
+  }
+
+  private saveSnapshotSync(
+    projectSlug: string,
+    input: { name: string; note?: string; auto?: boolean },
+  ): SnapshotMeta {
+    const trimmed = input.name.trim();
+    if (!trimmed) throw new StoreError("INVALID_INPUT", "Snapshot name cannot be empty.");
+    const now = nowIso();
+    const stamp = now.replace(/[-:]/g, "").replace(/\..+$/, "").replace("T", "-");
+    const slugPart = trimmed
+      .toLowerCase()
+      .replace(/[^a-z0-9\u4e00-\u9fff_-]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 32);
+    const suffix = crypto.randomBytes(2).toString("hex");
+    const snapshotId = `${stamp}-${slugPart || "snap"}-${suffix}`;
+    const snapDir = this.snapshotDir(projectSlug, snapshotId);
+    fs.mkdirSync(path.join(snapDir, "annotations"), { recursive: true });
+
+    const pDir = this.projectDir(projectSlug);
+    for (const rel of WorkspaceStore.SNAPSHOT_FILES) {
+      const src = path.join(pDir, rel);
+      const dst = path.join(snapDir, rel);
+      if (fs.existsSync(src)) {
+        atomicWriteTextSync(dst, fs.readFileSync(src, "utf8"));
+      }
+    }
+
+    const meta: SnapshotMeta = {
+      snapshot_id: snapshotId,
+      project_slug: projectSlug,
+      name: trimmed,
+      note: input.note?.trim() ?? "",
+      auto: Boolean(input.auto),
+      created_at: now,
+      source_count: this.listSourceMetas(projectSlug).length,
+      code_count: this.getCodebook(projectSlug).codes.filter((c) => !c.merged_into).length,
+      coding_count: this.listCodings(projectSlug).length,
+      staging_count: this.listStagingItems(projectSlug, { status: "pending" }).length,
+    };
+    atomicWriteTextSync(path.join(snapDir, "snapshot.json"), JSON.stringify(meta, null, 2) + "\n");
+    return meta;
+  }
+
+  listSnapshots(projectSlug: string): SnapshotMeta[] {
+    this.assertProjectExists(projectSlug);
+    const root = this.snapshotsDir(projectSlug);
+    if (!fs.existsSync(root)) return [];
+    const list: SnapshotMeta[] = [];
+    for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const metaPath = path.join(root, entry.name, "snapshot.json");
+      if (!fs.existsSync(metaPath)) continue;
+      list.push(JSON.parse(fs.readFileSync(metaPath, "utf8")) as SnapshotMeta);
+    }
+    return list.sort((a, b) => b.created_at.localeCompare(a.created_at));
+  }
+
+  async saveSnapshot(
+    projectSlug: string,
+    input: { name: string; note?: string; auto?: boolean },
+  ): Promise<SnapshotMeta> {
+    this.assertProjectExists(projectSlug);
+    return this.writeQueue.enqueue(this.projectLock(projectSlug), () =>
+      this.saveSnapshotSync(projectSlug, input),
+    );
+  }
+
+  /**
+   * Restore a project's codebook, criteria, and annotations from a snapshot.
+   * Always creates an automatic backup snapshot of the current workspace first so no work is lost.
+   */
+  async restoreSnapshot(
+    projectSlug: string,
+    snapshotId: string,
+  ): Promise<{ restored: SnapshotMeta; backup: SnapshotMeta }> {
+    this.assertProjectExists(projectSlug);
+    return this.writeQueue.enqueue(this.projectLock(projectSlug), () => {
+      const target = this.readSnapshotMeta(projectSlug, snapshotId);
+      const backup = this.saveSnapshotSync(projectSlug, {
+        name: `before-restore-${target.name}`,
+        note: `Automatic safety backup before restoring snapshot ${snapshotId}`,
+        auto: true,
+      });
+
+      const snapDir = this.snapshotDir(projectSlug, snapshotId);
+      const pDir = this.projectDir(projectSlug);
+      for (const rel of WorkspaceStore.SNAPSHOT_FILES) {
+        const src = path.join(snapDir, rel);
+        const dst = path.join(pDir, rel);
+        if (fs.existsSync(src)) {
+          atomicWriteTextSync(dst, fs.readFileSync(src, "utf8"));
+        } else if (fs.existsSync(dst)) {
+          if (rel.endsWith(".jsonl")) atomicWriteTextSync(dst, "");
+          else fs.unlinkSync(dst);
+        }
+      }
+      return { restored: target, backup };
+    });
+  }
+
+  private loadStateFromSnapshotOrLive(projectSlug: string, id: string) {
+    if (id === "current") {
+      return {
+        codes: this.getCodebook(projectSlug).codes,
+        quotations: this.listQuotations(projectSlug),
+        codings: this.listCodings(projectSlug),
+      };
+    }
+    this.readSnapshotMeta(projectSlug, id);
+    const snapDir = this.snapshotDir(projectSlug, id);
+    const cbPath = path.join(snapDir, "codebook.yaml");
+    const cb: CodebookFile = fs.existsSync(cbPath)
+      ? (YAML.parse(fs.readFileSync(cbPath, "utf8")) as CodebookFile)
+      : { version: 1, updated_at: "", codes: [] };
+    return {
+      codes: cb.codes,
+      quotations: readJsonlSync<Quotation>(path.join(snapDir, "annotations", "quotations.jsonl")).items,
+      codings: readJsonlSync<Coding>(path.join(snapDir, "annotations", "codings.jsonl")).items,
+    };
+  }
+
+  diffSnapshots(projectSlug: string, fromId: string, toId = "current"): SnapshotDiffDto {
+    this.assertProjectExists(projectSlug);
+    const fromState = this.loadStateFromSnapshotOrLive(projectSlug, fromId);
+    const toState = this.loadStateFromSnapshotOrLive(projectSlug, toId);
+    return computeSnapshotDiff({
+      project_slug: projectSlug,
+      from_snapshot_id: fromId,
+      to_snapshot_id: toId,
+      from_codes: fromState.codes,
+      to_codes: toState.codes,
+      from_codings: fromState.codings,
+      to_codings: toState.codings,
+      source_metas: this.listSourceMetas(projectSlug),
+    });
+  }
+
+  /**
+   * Cherry-pick a subset of codes/sources from a snapshot into the live workspace.
+   * Non-conflicting annotations merge losslessly; conflicting edits on the same quotation
+   * default to staging a `merge_conflict` item for human review (bypassing cold-start guard).
+   */
+  async importFromSnapshot(
+    projectSlug: string,
+    req: ImportSnapshotRequest,
+  ): Promise<ImportSnapshotResult> {
+    this.assertProjectExists(projectSlug);
+    const policy = req.conflict_policy ?? "stage";
+    return this.writeQueue.enqueue(this.projectLock(projectSlug), () => {
+      const snapshot = this.readSnapshotMeta(projectSlug, req.snapshot_id);
+      const snapState = this.loadStateFromSnapshotOrLive(projectSlug, req.snapshot_id);
+      const backup = this.saveSnapshotSync(projectSlug, {
+        name: `before-import-${snapshot.name}`,
+        note: `Automatic safety backup before importing from snapshot ${req.snapshot_id}`,
+        auto: true,
+      });
+
+      const snapCodeById = new Map(snapState.codes.map((c) => [c.code_id, c]));
+      const snapQuotById = new Map(snapState.quotations.map((q) => [q.quotation_id, q]));
+
+      // Expand requested code_ids to include descendants so selecting a parent branch works naturally
+      let allowedCodeIds: Set<string> | null = null;
+      if (req.code_ids && req.code_ids.length > 0) {
+        allowedCodeIds = new Set(req.code_ids);
+        let grew = true;
+        while (grew) {
+          grew = false;
+          for (const c of snapState.codes) {
+            if (c.parent_id && allowedCodeIds.has(c.parent_id) && !allowedCodeIds.has(c.code_id)) {
+              allowedCodeIds.add(c.code_id);
+              grew = true;
+            }
+          }
+        }
+      }
+      const allowedSourceIds =
+        req.source_ids && req.source_ids.length > 0 ? new Set(req.source_ids) : null;
+
+      const selectedCodings = snapState.codings.filter((c) => {
+        if (allowedSourceIds && !allowedSourceIds.has(c.source_id)) return false;
+        if (allowedCodeIds && !c.code_ids.some((id) => allowedCodeIds!.has(id))) return false;
+        return true;
+      });
+
+      // Collect all needed code_ids (plus their ancestor chains) and merge missing codes into live codebook
+      const neededCodeIds = new Set<string>();
+      for (const c of selectedCodings) {
+        for (const cid of c.code_ids) {
+          if (allowedCodeIds && !allowedCodeIds.has(cid)) continue;
+          let cur: string | null | undefined = cid;
+          while (cur && !neededCodeIds.has(cur)) {
+            neededCodeIds.add(cur);
+            cur = snapCodeById.get(cur)?.parent_id;
+          }
+        }
+      }
+      if (allowedCodeIds) {
+        for (const cid of allowedCodeIds) {
+          let cur: string | null | undefined = cid;
+          while (cur && !neededCodeIds.has(cur)) {
+            neededCodeIds.add(cur);
+            cur = snapCodeById.get(cur)?.parent_id;
+          }
+        }
+      }
+
+      const liveCb = this.getCodebook(projectSlug);
+      const liveCodeIds = new Set(liveCb.codes.map((c) => c.code_id));
+      let importedCodes = 0;
+      for (const cid of neededCodeIds) {
+        if (liveCodeIds.has(cid)) continue;
+        const snapCode = snapCodeById.get(cid);
+        if (snapCode) {
+          liveCb.codes.push({ ...snapCode });
+          liveCodeIds.add(cid);
+          importedCodes++;
+        }
+      }
+      if (importedCodes > 0) {
+        this.saveCodebookSync(projectSlug, liveCb);
+      }
+
+      const liveQuotations = readJsonlSync<Quotation>(this.quotationsPath(projectSlug)).items;
+      const liveCodings = readJsonlSync<Coding>(this.codingsPath(projectSlug)).items;
+      const now = nowIso();
+
+      let importedCodings = 0;
+      let overwrittenCodings = 0;
+      let skippedIdentical = 0;
+      let skippedConflicts = 0;
+      let stagedConflicts = 0;
+      let quotationsDirty = false;
+      let codingsDirty = false;
+
+      for (const snapCod of selectedCodings) {
+        const snapQuot = snapQuotById.get(snapCod.quotation_id);
+        if (!snapQuot) continue;
+
+        const filteredCodeIds = allowedCodeIds
+          ? snapCod.code_ids.filter((id) => allowedCodeIds!.has(id))
+          : [...snapCod.code_ids];
+
+        let liveQuot = liveQuotations.find(
+          (q) =>
+            q.quotation_id === snapQuot.quotation_id ||
+            (q.source_id === snapQuot.source_id && targetsEqual(q.target, snapQuot.target)),
+        );
+        if (!liveQuot) {
+          liveQuot = { ...snapQuot };
+          liveQuotations.push(liveQuot);
+          quotationsDirty = true;
+        }
+
+        const existingCod = liveCodings.find(
+          (c) => c.source_id === snapCod.source_id && c.quotation_id === liveQuot!.quotation_id,
+        );
+        if (!existingCod) {
+          liveCodings.push({
+            ...snapCod,
+            quotation_id: liveQuot.quotation_id,
+            code_ids: filteredCodeIds,
+            updated_at: now,
+          });
+          codingsDirty = true;
+          importedCodings++;
+          continue;
+        }
+
+        const identical =
+          sameStringSet(existingCod.code_ids, filteredCodeIds) && existingCod.memo === snapCod.memo;
+        if (identical) {
+          skippedIdentical++;
+          continue;
+        }
+
+        if (policy === "skip") {
+          skippedConflicts++;
+          continue;
+        }
+        if (policy === "overwrite") {
+          existingCod.code_ids = Array.from(new Set(filteredCodeIds));
+          existingCod.memo = snapCod.memo;
+          existingCod.fields = mergeOpenFields(existingCod.fields, snapCod.fields);
+          existingCod.updated_at = now;
+          codingsDirty = true;
+          overwrittenCodings++;
+          continue;
+        }
+
+        // Default "stage": surface the conflict in staging.jsonl without overwriting human work
+        const stagingItem: StagingItem = {
+          staging_id: makeId("stg"),
+          source_id: snapCod.source_id,
+          kind: "merge_conflict",
+          agent: "snapshot-import",
+          target: { quotation_id: liveQuot.quotation_id },
+          suggested_code_id: filteredCodeIds[0] ?? null,
+          suggested_code_name: null,
+          rationale: `Snapshot "${snapshot.name}" (${snapshot.snapshot_id}) has different coding/memo for this quotation.`,
+          created_at: now,
+          fields: {
+            from_snapshot_id: snapshot.snapshot_id,
+            from_snapshot_name: snapshot.name,
+            incoming_code_ids: filteredCodeIds,
+            incoming_memo: snapCod.memo,
+            existing_code_ids: existingCod.code_ids,
+            existing_memo: existingCod.memo,
+          },
+        };
+        appendJsonlLineSync(this.stagingPath(projectSlug), stagingItem);
+        stagedConflicts++;
+      }
+
+      if (quotationsDirty) writeJsonlAtomicSync(this.quotationsPath(projectSlug), liveQuotations);
+      if (codingsDirty) writeJsonlAtomicSync(this.codingsPath(projectSlug), liveCodings);
+
+      return {
+        snapshot,
+        backup,
+        imported_codes: importedCodes,
+        imported_codings: importedCodings,
+        overwritten_codings: overwrittenCodings,
+        skipped_identical: skippedIdentical,
+        skipped_conflicts: skippedConflicts,
+        staged_conflicts: stagedConflicts,
+      };
+    });
   }
 }

@@ -150,16 +150,34 @@ export class SerializedWriteQueue {
       () => fn(),
       () => fn(),
     );
-    this.tails.set(
-      key,
-      next.finally(() => {
-        if (this.tails.get(key) === next) {
+    const tail = next.then(
+      () => {
+        if (this.tails.get(key) === tail) {
           this.tails.delete(key);
         }
-      }),
+      },
+      () => {
+        if (this.tails.get(key) === tail) {
+          this.tails.delete(key);
+        }
+      },
     );
+    this.tails.set(key, tail);
     return next;
   }
+}
+
+/** Merge open fields where explicit `null` deletes a key cleanly. */
+export function mergeOpenFields(
+  current: Record<string, unknown>,
+  patch: Record<string, unknown>,
+): Record<string, unknown> {
+  const next = { ...current };
+  for (const [k, v] of Object.entries(patch)) {
+    if (v === null) delete next[k];
+    else next[k] = v;
+  }
+  return next;
 }
 
 /**

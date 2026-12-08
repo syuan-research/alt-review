@@ -12,6 +12,8 @@ For `show`, `--turns` accepts `3` or `3..6` and returns `shown_turns`, `total_tu
 
 `tracecraft annotate --quotation <id>` updates an existing Quotation's Coding. Omitting `--codes` in that mode keeps its current Code IDs. To propose a new Code, use `tracecraft stage add --code-name <name>`. A `--kind criteria_proposal` may be submitted at Source level with no target.
 
+For QDA version checkpoints and partial reuse across versions without duplicating `sources/`, use `tracecraft snapshot list | save <name> | restore <id> | diff <from-id> [to-id|current] | import <id> [--sources ...] [--codes ...] [--on-conflict stage|skip|overwrite]`. Restores and imports automatically save a safety backup snapshot first; conflicting edits on the same Quotation default to staging a `merge_conflict` item for human review.
+
 ## Workbench API
 
 `tracecraft serve` listens at `http://127.0.0.1:4318` by default and serves `packages/web/dist` at the same origin. `--port` selects another port. JSON response and mutation shapes use the types in [core DTOs](../core/src/dto.ts) and [domain types](../core/src/types.ts). Send JSON mutation bodies with `Content-Type: application/json`. Errors have an `{ "error": "…" }` body.
@@ -28,10 +30,10 @@ Project routes below are relative to `/api/projects/<project-slug>`. The global 
 | `GET /sources/<id>/blocks/<block-id>` | Full normalized block text; URL-encode the block ID |
 | `GET /sources/<id>/outline` | `{meta, turn_outline, outlier_flags}` |
 | `PATCH /sources/<id>` | `UpdateSourceStateRequest` → `SourceMeta` |
-| `GET /poll?source_id=…` | `PollCursorDto` and `ETag`; `source_id` adds the open Source to project-level watches |
+| `GET /poll?source_id=…` | `PollCursorDto` (`etag`, `blocks_etag`, `watched_files`) and `ETag` |
 | `GET /codes` | `CodebookFile` |
 | `POST /codes` | `{name, parent_id?, color?, definition?, templates?, eval_method?}` → `CodeNode` |
-| `PATCH /codes/<id>` | `{name?, color?, definition?, templates?, eval_method?}` → `CodeNode` |
+| `PATCH /codes/<id>` | `{name?, color?, definition?, templates?, eval_method?, needs_review?}` → `CodeNode` |
 | `POST /codes/<id>/move` | `{parent_id}` (`null` for root) → `CodeNode` |
 | `POST /codes/merge` | `MergeCodeRequest` → `{migrated_codings}` |
 | `POST /codes/split` | `SplitCodeRequest` → `CodeNode[]` |
@@ -48,7 +50,12 @@ Project routes below are relative to `/api/projects/<project-slug>`. The global 
 | `PATCH /criteria/<id>` | Update selected Criterion fields (`linked_code_id: null` clears the link) |
 | `DELETE /criteria/<id>` | Remove a Criterion from the active list; grade events remain in history |
 | `POST /criteria/<id>/grade` | `{source_id, grade, note?}` (`grade: null` clears) → `CriterionGradeEvent` |
+| `GET /snapshots` | `SnapshotMeta[]` |
+| `POST /snapshots` | `{name, note?}` → `SnapshotMeta` |
+| `POST /snapshots/<id>/restore` | Restores snapshot (saves an automatic backup first) → `{restored, backup}` |
+| `GET /snapshots/<id>/diff?to=…` | Semantic diff against `current` (default) or another snapshot → `SnapshotDiffDto` |
+| `POST /snapshots/<id>/import` | `{source_ids?, code_ids?, conflict_policy?}` → `ImportSnapshotResult` |
 
-Poll `/poll?source_id=<id>` every two seconds with `If-None-Match` set to the previous `ETag`. A `304` leaves the current view in place. After a Coding, review-state, Criterion grade or Staging change, refresh `/sources/<id>/annotations` and the summary as needed. When the Source grows, fetch its updated detail. For a preview marked `content_truncated`, fetch the block route before anchoring quotations in the full tool result.
+Poll `/poll?source_id=<id>` every two seconds with `If-None-Match` set to the previous `ETag`. A `304` leaves the current view in place. On a new `ETag`, compare `blocks_etag`: if unchanged, light-refresh `/sources/<id>/annotations` and the summary; if `blocks_etag` changed (the Source grew), fetch `/sources/<id>`. For a preview marked `content_truncated`, fetch the block route before anchoring quotations in the full tool result.
 
 For a Staging suggestion with a Code ID, `approve` can use that Code. For a suggestion with only a Code name, the reviewer chooses an existing Code or explicitly creates one with `POST /codes`. Send its ID as `confirmed_code_id` to the decision endpoint. Successful Coding decisions append the confirmed Code while preserving prior Codes and the memo. For Undo, restore the returned `previous_coding`, or delete `applied_coding` if the decision created it, then retract the Staging decision.

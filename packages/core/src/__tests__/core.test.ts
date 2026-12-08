@@ -1,9 +1,11 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  StoreError,
   WorkspaceStore,
+  atomicWriteTextSync,
   buildTextSpanAnchor,
   detectOneDriveConflictFiles,
   reanchorTextSpan,
@@ -441,5 +443,163 @@ describe("@tracecraft/core WP1 acceptance suite", () => {
     const outlierMeta = store.listSourceMetas("proj-a").find((m) => m.title === "Sample 4")!;
     const outlierDetail = store.getSourceDetail("proj-a", outlierMeta.source_id);
     expect(outlierDetail.outlier_flags.some((f) => f.metric === "think_tokens")).toBe(true);
+  });
+
+  it("retries atomicWriteTextSync on transient Windows EBUSY/EPERM locks", () => {
+    const target = path.join(tmpRoot, "retry-target.json");
+    const realRename = fs.renameSync.bind(fs);
+    let attempts = 0;
+    const spy = vi.spyOn(fs, "renameSync").mockImplementation((oldPath, newPath) => {
+      attempts++;
+      if (attempts <= 2) {
+        const err = new Error("busy") as NodeJS.ErrnoException;
+        err.code = attempts === 1 ? "EBUSY" : "EPERM";
+        throw err;
+      }
+      return realRename(oldPath, newPath);
+    });
+    try {
+      atomicWriteTextSync(target, '{"ok":true}\n', { baseDelayMs: 1 });
+      expect(attempts).toBe(3);
+      expect(fs.readFileSync(target, "utf8")).toBe('{"ok":true}\n');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("serializes concurrent project writes, prevents double-click staging races, cleans orphan quotations on Undo, and scopes drift flags", async () => {
+    await store.initProject("SafeProj", { slug: "safe-proj" });
+    const c1 = await store.addCode("safe-proj", { name: "Code A" });
+    const c2 = await store.addCode("safe-proj", { name: "Code B" });
+
+    // Concurrent mergeCode + addCode must not clobber codebook.yaml
+    const [, c3] = await Promise.all([
+      store.mergeCode("safe-proj", { from_code_id: c1.code_id, to_code_id: c2.code_id }),
+      store.addCode("safe-proj", { name: "Code C" }),
+    ]);
+    const cbAfter = store.getCodebook("safe-proj").codes;
+    expect(cbAfter.find((c) => c.code_id === c1.code_id)?.merged_into).toBe(c2.code_id);
+    expect(cbAfter.find((c) => c.code_id === c3.code_id)?.name).toBe("Code C");
+
+    const sRev = await store.saveImportedSource({
+      project_slug: "safe-proj", title: "Reviewed Source", harness: "markdown",
+      source_identity_kind: "content", blocks: makeBlocks("rev"),
+    });
+    const sUnrev = await store.saveImportedSource({
+      project_slug: "safe-proj", title: "Unreviewed Source", harness: "markdown",
+      source_identity_kind: "content", blocks: makeBlocks("unrev", [{ content: "未审轨迹的独立内容。" }]),
+    });
+    await store.updateSourceState("safe-proj", sRev.meta.source_id, {
+      review_state: "reviewed", fields: { tag: "initial", temp: "drop-me" },
+    });
+    // Deleting custom field key via null
+    const afterFieldDelete = await store.updateSourceState("safe-proj", sRev.meta.source_id, {
+      fields: { temp: null },
+    });
+    expect(afterFieldDelete.fields).toEqual({ tag: "initial" });
+
+    // Inline-target staging approve + concurrent double-click conflict + Undo orphan quotation cleanup
+    const stg = store.addStagingItem({
+      project_slug: "safe-proj", source_id: sRev.meta.source_id, kind: "code_suggestion",
+      agent: "agent", target: { inline_target: { kind: "text_span", block_id: "rev_b1", exact: "结构约束", prefix: "", suffix: "" } },
+      suggested_code_id: c2.code_id, rationale: "evidence", force: true,
+    });
+    const results = await Promise.allSettled([
+      store.decideStagingItem("safe-proj", stg.staging_id, { action: "approve" }),
+      store.decideStagingItem("safe-proj", stg.staging_id, { action: "approve" }),
+    ]);
+    const fulfilled = results.filter((r) => r.status === "fulfilled");
+    const rejected = results.filter((r) => r.status === "rejected");
+    expect(fulfilled).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+    expect((rejected[0] as PromiseRejectedResult).reason).toBeInstanceOf(StoreError);
+    expect(((rejected[0] as PromiseRejectedResult).reason as StoreError).code).toBe("CONFLICT");
+
+    const appliedCoding = (fulfilled[0] as PromiseFulfilledResult<Awaited<ReturnType<WorkspaceStore["decideStagingItem"]>>>).value.applied_coding!;
+    await store.deleteCoding("safe-proj", appliedCoding.coding_id);
+    await store.retractCalibration("safe-proj", stg.staging_id);
+    // Orphan quotation without origin_mark_id is cleaned up
+    expect(store.listQuotations("safe-proj", sRev.meta.source_id)).toHaveLength(0);
+
+    // Split c2 -> reviewed source with coding on c2 is flagged, unreviewed source is NOT flagged
+    await store.upsertCoding("safe-proj", {
+      source_id: sRev.meta.source_id, target: { kind: "whole_source" }, code_ids: [c2.code_id], memo: "keep",
+    });
+    await store.splitCode("safe-proj", { source_code_id: c2.code_id, new_names: ["B1", "B2"], as_children: true });
+    const sumBeforeClear = store.getProjectSummary("safe-proj").sources;
+    expect(sumBeforeClear.find((s) => s.source_id === sRev.meta.source_id)?.needs_drift_rereview).toBe(true);
+    expect(sumBeforeClear.find((s) => s.source_id === sUnrev.meta.source_id)?.needs_drift_rereview).toBe(false);
+
+    // Clearing needs_review + re-marking reviewed clears the drift flag
+    await store.renameCode("safe-proj", c2.code_id, { needs_review: false });
+    await store.updateSourceState("safe-proj", sRev.meta.source_id, { review_state: "reviewed" });
+    const sumAfterClear = store.getProjectSummary("safe-proj").sources;
+    expect(sumAfterClear.find((s) => s.source_id === sRev.meta.source_id)?.needs_drift_rereview).toBe(false);
+  });
+
+  it("supports lightweight QDA snapshots (save, semantic diff, safe auto-backup restore, and cherry-pick import with merge_conflict staging)", async () => {
+    await store.initProject("QdaSnap", { slug: "qda-snap" });
+    const s1 = await store.saveImportedSource({
+      project_slug: "qda-snap", title: "Session 1", harness: "markdown",
+      source_identity_kind: "content", blocks: makeBlocks("sn1"),
+    });
+    const s2 = await store.saveImportedSource({
+      project_slug: "qda-snap", title: "Session 2", harness: "markdown",
+      source_identity_kind: "content", blocks: makeBlocks("sn2", [{ content: "第二条快照测试轨迹的独立内容。" }]),
+    });
+
+    const cTheory = await store.addCode("qda-snap", { name: "理论张力" });
+    const cTool = await store.addCode("qda-snap", { name: "工具误用" });
+    const q1 = await store.upsertCoding("qda-snap", {
+      source_id: s1.meta.source_id, target: { kind: "whole_source" },
+      code_ids: [cTheory.code_id], memo: "V1 理论分析",
+    });
+    await store.upsertCoding("qda-snap", {
+      source_id: s2.meta.source_id, target: { kind: "whole_source" },
+      code_ids: [cTool.code_id], memo: "V1 工具问题",
+    });
+
+    // Save snapshot v1
+    const snapV1 = await store.saveSnapshot("qda-snap", { name: "v1-initial", note: "First coding pass" });
+    expect(snapV1.coding_count).toBe(2);
+    expect(store.listSnapshots("qda-snap")).toHaveLength(1);
+
+    // Diverge live workspace (v2): modify s1 coding, delete s2 coding, add new code
+    const cCollab = await store.addCode("qda-snap", { name: "协作节奏" });
+    await store.upsertCoding("qda-snap", {
+      source_id: s1.meta.source_id, quotation_id: q1.quotation.quotation_id,
+      code_ids: [cCollab.code_id], memo: "V2 改按协作视角标",
+    });
+    const s2Cod = store.listCodings("qda-snap", s2.meta.source_id)[0];
+    await store.deleteCoding("qda-snap", s2Cod.coding_id);
+
+    // Semantic diff from v1 -> current
+    const diff = store.diffSnapshots("qda-snap", snapV1.snapshot_id, "current");
+    expect(diff.codes.added.map((c) => c.name)).toEqual(["协作节奏"]);
+    expect(diff.codings.modified).toBe(1);
+    expect(diff.codings.removed).toBe(1);
+
+    // Cherry-pick from v1 into live v2:
+    // - s2 coding (no conflict) imports directly
+    // - s1 coding (different code & memo on same quotation) stages as merge_conflict without overwriting v2!
+    const imported = await store.importFromSnapshot("qda-snap", {
+      snapshot_id: snapV1.snapshot_id,
+      conflict_policy: "stage",
+    });
+    expect(imported.backup.auto).toBe(true);
+    expect(imported.imported_codings).toBe(1);
+    expect(imported.staged_conflicts).toBe(1);
+    expect(store.listCodings("qda-snap", s2.meta.source_id)).toHaveLength(1);
+    expect(store.listCodings("qda-snap", s1.meta.source_id)[0].memo).toBe("V2 改按协作视角标");
+    const conflicts = store.listStagingItems("qda-snap", { source_id: s1.meta.source_id, status: "pending" });
+    expect(conflicts).toHaveLength(1);
+    expect(conflicts[0].kind).toBe("merge_conflict");
+    expect(conflicts[0].fields).toMatchObject({ incoming_memo: "V1 理论分析", existing_memo: "V2 改按协作视角标" });
+
+    // Restore v1 -> automatically backs up current state and restores v1 cleanly
+    const restored = await store.restoreSnapshot("qda-snap", snapV1.snapshot_id);
+    expect(restored.backup.auto).toBe(true);
+    expect(store.listCodings("qda-snap", s1.meta.source_id)[0].memo).toBe("V1 理论分析");
+    expect(store.listStagingItems("qda-snap")).toHaveLength(0);
   });
 });

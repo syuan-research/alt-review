@@ -19,6 +19,7 @@ import type {
   ReanchorResult,
   ResolvedStagingItem,
   ReviewState,
+  SnapshotMeta,
   SourceMeta,
   TurnOutlineEntry,
 } from "./types.js";
@@ -150,8 +151,10 @@ export interface DriftContextDto {
 export interface PollCursorDto {
   project_slug: string;
   etag: string;
+  /** Lightweight ETag for the focused source's `blocks.jsonl` so UI knows whether blocks grew. */
+  blocks_etag: string | null;
   updated_at: string;
-  changed_files: string[];
+  watched_files: string[];
 }
 
 /* ==================== REST MUTATION PAYLOADS ==================== */
@@ -183,10 +186,6 @@ export interface DecideStagingResponse {
   previous_coding?: Coding | null;
 }
 
-export interface RetractCalibrationRequest {
-  staging_id: string;
-}
-
 export interface UpdateSourceStateRequest {
   review_state?: ReviewState;
   verdict?: BinaryVerdict | null;
@@ -202,4 +201,52 @@ export interface SplitCodeRequest {
   source_code_id: string;
   new_names: string[];
   as_children?: boolean;
+}
+
+/* ==================== SNAPSHOT DIFF & CHERRY-PICK DTOs ==================== */
+
+export interface SnapshotDiffDto {
+  project_slug: string;
+  from_snapshot_id: string;
+  to_snapshot_id: string;
+  codes: {
+    added: Array<{ code_id: string; name: string }>;
+    removed: Array<{ code_id: string; name: string }>;
+    modified: Array<{ code_id: string; from_name: string; to_name: string; changes: string[] }>;
+  };
+  codings: {
+    added: number;
+    removed: number;
+    modified: number;
+    by_source: Array<{
+      source_id: string;
+      source_title: string;
+      added: number;
+      removed: number;
+      modified: number;
+    }>;
+  };
+}
+
+export type SnapshotConflictPolicy = "stage" | "skip" | "overwrite";
+
+export interface ImportSnapshotRequest {
+  snapshot_id: string;
+  /** Optional filter: only import annotations belonging to these sources. */
+  source_ids?: string[];
+  /** Optional filter: only import codings using these codes (includes descendants & ancestors). */
+  code_ids?: string[];
+  /** Default "stage": conflicts on the same quotation are emitted to staging.jsonl as merge_conflict. */
+  conflict_policy?: SnapshotConflictPolicy;
+}
+
+export interface ImportSnapshotResult {
+  snapshot: SnapshotMeta;
+  backup: SnapshotMeta;
+  imported_codes: number;
+  imported_codings: number;
+  overwritten_codings: number;
+  skipped_identical: number;
+  skipped_conflicts: number;
+  staged_conflicts: number;
 }

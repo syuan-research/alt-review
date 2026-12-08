@@ -164,6 +164,31 @@ export function toolCall(
   };
 }
 
+const MAPPED_BULK_KEYS = new Set([
+  "content", "text", "parts", "thinking", "reasoning", "reasoning_content",
+  "summary", "output", "result", "arguments", "args", "input", "parameters",
+  "tool_calls", "toolCalls", "messages", "tools",
+]);
+
+/**
+ * Strip already-projected bulk text/argument fields from a raw record so ordinary blocks
+ * keep lightweight unmapped metadata (e.g. `stopReason`, `extra`, `step_index`) without
+ * duplicating multi-kilobyte message/tool payloads inside `blocks.jsonl`.
+ */
+export function compactMeta(value: OpenFields): OpenFields | undefined {
+  const out: OpenFields = {};
+  for (const [key, raw] of Object.entries(value)) {
+    if (MAPPED_BULK_KEYS.has(key)) continue;
+    if ((key === "message" || key === "payload") && raw && typeof raw === "object" && !Array.isArray(raw)) {
+      const nested = compactMeta(raw as OpenFields);
+      if (nested) out[key] = nested;
+      continue;
+    }
+    out[key] = raw;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
 export function emitMessage(blocks: Blocks, row: JsonlRow, value: OpenFields, id = contentId(row)): void {
   const speaker = role(value.role ?? value.type);
   if (!speaker) {
@@ -177,6 +202,7 @@ export function emitMessage(blocks: Blocks, row: JsonlRow, value: OpenFields, id
     thinking_level: str(value.thinking_level ?? value.thinkingLevel) ?? null,
   };
   const body = value.content ?? value.text ?? value.parts ?? str(value.message);
+  const lightweightMeta = compactMeta(row.value);
   if (speaker === "tool") {
     blocks.add({
       ...common, ...metrics(value), block_id: id, kind: "tool_result", role: "tool",
@@ -184,7 +210,7 @@ export function emitMessage(blocks: Blocks, row: JsonlRow, value: OpenFields, id
       tool_call_id: str(value.tool_call_id ?? value.call_id ?? value.toolCallId) ?? null,
       tool_name: str(value.tool_name ?? value.name ?? value.toolName) ?? null,
       ok: toolStatus(value, record(value.details), record(value.output ?? value.result ?? body)),
-      meta_data: row.value,
+      ...(lightweightMeta ? { meta_data: lightweightMeta } : {}),
     });
     return;
   }
@@ -207,5 +233,6 @@ export function emitMessage(blocks: Blocks, row: JsonlRow, value: OpenFields, id
       block_id: callId, kind: "tool_call", role: "tool",
     });
   }
-  Object.assign(blocks.items[start], metrics(value), { meta_data: row.value });
+  const primary = blocks.items.slice(start).find((b) => b.kind === "message") ?? blocks.items[start];
+  Object.assign(primary, metrics(value), lightweightMeta ? { meta_data: lightweightMeta } : {});
 }

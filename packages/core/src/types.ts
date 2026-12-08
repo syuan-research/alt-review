@@ -276,3 +276,22 @@ export interface ReanchorResult {
   end_offset: number;
   strategy: "exact" | "occurrence" | "context" | "normalized_fuzzy" | "fallback_block";
 }
+
+/* ==================== LIGHTWEIGHT QDA VERSION SNAPSHOTS ==================== */
+
+/**
+ * Lightweight project-level snapshot stored under `projects/<slug>/snapshots/<snapshot_id>/`.
+ * Copies only codebook, criteria, and annotations (never duplicating read-only `sources/`).
+ */
+export interface SnapshotMeta {
+  snapshot_id: string;
+  project_slug: string;
+  name: string;
+  note: string;
+  auto: boolean;
+  created_at: string;
+  source_count: number;
+  code_count: number;
+  coding_count: number;
+  staging_count: number;
+}

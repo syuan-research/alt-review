@@ -8,6 +8,7 @@ import type { NormalizedBlock, SourceMeta } from "./types.js";
 const FTS_MAX_CHARS_PER_BLOCK = 32_768;
 const BASE64_DATA_URI_RE = /data:[a-z0-9/+.-]+;base64,[a-z0-9+/=\s]{128,}/gi;
 const LONG_BASE64_RE = /[A-Za-z0-9+/]{512,}={0,2}/g;
+const SEARCHABLE_META_KINDS = new Set(["compaction", "context_edit", "frontmatter"]);
 
 /**
  * Strip huge base64 blobs and cap indexed text at 32KB per block so FTS5 stays fast and compact.
@@ -107,50 +108,89 @@ export class LocalSqliteIndex {
       .run(projectSlug, sourceId);
   }
 
-  indexSource(meta: SourceMeta, blocks: readonly NormalizedBlock[]): void {
-    const totals = computeBlockTotals(blocks);
-    this.deleteSource(meta.project_slug, meta.source_id);
+  runInTransaction<T>(fn: () => T): T {
+    this.db.exec("BEGIN IMMEDIATE;");
+    try {
+      const result = fn();
+      this.db.exec("COMMIT;");
+      return result;
+    } catch (err) {
+      try {
+        this.db.exec("ROLLBACK;");
+      } catch {
+        // already rolled back
+      }
+      throw err;
+    }
+  }
 
+  updateSourceMeta(meta: SourceMeta): void {
     this.db
       .prepare(
-        `INSERT INTO sources_idx (
-          project_slug, source_id, title, harness, review_state, verdict,
-          duration_ms, think_tokens, tool_count, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `UPDATE sources_idx
+         SET title = ?, review_state = ?, verdict = ?, updated_at = ?
+         WHERE project_slug = ? AND source_id = ?`,
       )
       .run(
-        meta.project_slug,
-        meta.source_id,
         meta.title,
-        meta.harness,
         meta.review_state,
         meta.verdict ?? null,
-        totals.duration_ms,
-        totals.think_tokens,
-        totals.tool_count,
         meta.updated_at,
-      );
-
-    const insertBlock = this.db.prepare(
-      `INSERT INTO blocks_fts (
-        project_slug, source_id, source_title, harness, block_id, turn_idx, role, content
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    );
-
-    for (const b of blocks) {
-      const text = sanitizeForFts(b.content);
-      if (!text) continue;
-      insertBlock.run(
         meta.project_slug,
         meta.source_id,
-        meta.title,
-        meta.harness,
-        b.block_id,
-        String(b.turn_idx),
-        b.role,
-        text,
       );
-    }
+  }
+
+  indexSource(meta: SourceMeta, blocks: readonly NormalizedBlock[], inTransaction = false): void {
+    const write = () => {
+      const totals = computeBlockTotals(blocks);
+      this.deleteSource(meta.project_slug, meta.source_id);
+
+      this.db
+        .prepare(
+          `INSERT INTO sources_idx (
+            project_slug, source_id, title, harness, review_state, verdict,
+            duration_ms, think_tokens, tool_count, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          meta.project_slug,
+          meta.source_id,
+          meta.title,
+          meta.harness,
+          meta.review_state,
+          meta.verdict ?? null,
+          totals.duration_ms,
+          totals.think_tokens,
+          totals.tool_count,
+          meta.updated_at,
+        );
+
+      const insertBlock = this.db.prepare(
+        `INSERT INTO blocks_fts (
+          project_slug, source_id, source_title, harness, block_id, turn_idx, role, content
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      );
+
+      for (const b of blocks) {
+        if (b.kind === "meta" && !SEARCHABLE_META_KINDS.has(b.meta_kind ?? "")) continue;
+        const text = sanitizeForFts(b.content);
+        if (!text) continue;
+        insertBlock.run(
+          meta.project_slug,
+          meta.source_id,
+          meta.title,
+          meta.harness,
+          b.block_id,
+          String(b.turn_idx),
+          b.role,
+          text,
+        );
+      }
+    };
+
+    if (inTransaction) write();
+    else this.runInTransaction(write);
   }
 
   getProjectMetricPopulation(projectSlug: string): SourceMetricTotals[] {

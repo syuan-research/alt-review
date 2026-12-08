@@ -4,7 +4,7 @@ import path from "node:path";
 import type { NormalizedBlock, OpenFields } from "@tracecraft/core";
 import type { AdapterDecodeResult, HarnessAdapter } from "./index.js";
 import {
-  array, Blocks, contentId, metrics, readJson, readRows, record, role, str, text, timestamp,
+  array, Blocks, compactMeta, contentId, metrics, readJson, readRows, record, role, str, text, timestamp,
   toolCall, toolStatus, type JsonlRow,
 } from "./shared.js";
 
@@ -245,7 +245,8 @@ function project(entries: Entry[], config: Map<string, Settings>): NormalizedBlo
     }
     const primary = blocks.items.slice(start).find((block) => block.kind === "message") ?? blocks.items[start];
     primaryByEntry.set(entry.id, primary.block_id);
-    Object.assign(primary, metrics({ ...value, ...message }), { meta_data: value });
+    const metaData = primary.kind === "meta" ? value : compactMeta(value);
+    Object.assign(primary, metrics({ ...value, ...message }), metaData ? { meta_data: metaData } : {});
     const stop = str(message.stopReason ?? value.stopReason);
     if (stop && stop !== "stop" && stop !== "toolUse") {
       blocks.add({
@@ -290,10 +291,14 @@ function decodeMarks(doc: OpenFields, blocks: NormalizedBlock[]): AdapterDecodeR
     const occurrence = counts.get(signature) ?? 0;
     counts.set(signature, occurrence + 1);
     const digest = createHash("sha256").update(`${signature}\0${occurrence}`).digest("hex").slice(0, 12);
+    const markFields: OpenFields = {};
+    if (str(mark.kind)) markFields.mark_kind = mark.kind;
+    if (mark.flagged === true) markFields.flagged = true;
     marks.push({
       origin_mark_id: str(mark.id) ?? `mk_${digest}`,
       target: { kind: "text_span", block_id: block.block_id, exact, prefix, suffix },
       tags: array(mark.tags).flatMap((tag) => str(tag) ?? []), memo: str(mark.note) ?? "",
+      ...(Object.keys(markFields).length ? { fields: markFields } : {}),
     });
   }
   for (const raw of array(doc.bookmarks)) {
@@ -301,10 +306,13 @@ function decodeMarks(doc: OpenFields, blocks: NormalizedBlock[]): AdapterDecodeR
     const row = str(mark.row);
     const target = row ? byId.get(row) : undefined;
     if (!target) continue;
+    const bmFields: OpenFields = {};
+    if (mark.flagged === true) bmFields.flagged = true;
     marks.push({
       origin_mark_id: `bookmark:${row}`,
       target: { kind: "block_range", start_block_id: target.block_id, end_block_id: target.block_id },
       tags: array(mark.tags).flatMap((tag) => str(tag) ?? []), memo: str(mark.note) ?? "",
+      ...(Object.keys(bmFields).length ? { fields: bmFields } : {}),
     });
   }
   return marks;

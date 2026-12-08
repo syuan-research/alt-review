@@ -54,6 +54,9 @@ const options = {
   force: { type: "boolean" },
   note: { type: "string" },
   title: { type: "string" },
+  sources: { type: "string", multiple: true },
+  "on-conflict": { type: "string" },
+  "clear-review": { type: "boolean" },
   port: { type: "string" },
 } as const;
 
@@ -72,11 +75,12 @@ const usage = {
     "search <query> [--project <slug>] [--role all|user|assistant|tool|system] [--limit <n>]",
     "show <source-id> [--turns 3..6] [--before <turns>] [--after <turns>] [--include-tools] [--include-thinking] [--include-meta]",
     "outline <source-id>",
-    "code list | add <name> | rename <id> <name> | move <id> <parent-id|root> | merge <from-id> <to-id> | split <id> <name>... [--as-children]",
+    "code list | add <name> | rename <id> [name] [--clear-review] | move <id> <parent-id|root> | merge <from-id> <to-id> | split <id> <name>... [--as-children]",
     "criteria list | add <title> | edit <criterion-id> [--title <text>] [--description <text>] [--eval-method code|llm_judge] [--code <id|none>] | delete <criterion-id> | grade <criterion-id> <source-id> <pass|fail|clear> [--note <text>]",
     "annotate <source-id> [--target source|turns:3..6|blocks:4..6|span:<block-id>:<quote> | --quotation <id>] [--codes <id,...>] [--memo <text>] [--field k=v]",
     "stage add --source <id> [--target <target> | --quotation <id>] [--code <id> | --code-name <name>] --rationale <text> [--agent <name>] [--kind <kind>] [--field k=v] [--force]",
     "stage list [--source <id>] [--status pending|approved|reassigned|dismissed]",
+    "snapshot list | save <name> [--note <text>] | restore <snapshot-id> | diff <from-id> [to-id|current] | import <snapshot-id> [--sources id1,id2] [--codes c1,c2] [--on-conflict stage|skip|overwrite]",
     "calibrate stats",
     "drift-context <code-id>",
     "reindex",
@@ -191,7 +195,11 @@ async function command(store: WorkspaceStore, args: Args): Promise<unknown> {
         case "add":
           return store.addCode(slug, { ...codeOptions(), name: required(first, "Code name"), parent_id: v.parent });
         case "rename":
-          return store.renameCode(slug, required(first, "Code ID"), { ...codeOptions(), name: required(second, "Code name") });
+          return store.renameCode(slug, required(first, "Code ID"), {
+            ...codeOptions(),
+            ...(second !== undefined ? { name: required(second, "Code name") } : {}),
+            ...(v["clear-review"] ? { needs_review: false } : {}),
+          });
         case "move": {
           const parent = required(second, "Parent Code ID or root");
           return store.moveCode(slug, required(first, "Code ID"), parent === "root" ? null : parent);
@@ -259,7 +267,8 @@ async function command(store: WorkspaceStore, args: Args): Promise<unknown> {
         source_id: source,
         quotation_id: quote,
         target: quote ? undefined : cliTarget(required(v.target, "--target"), sourceBlocks(store, slug, source)),
-        code_ids: v.codes ? codeIds(store, slug, v.codes.flatMap((item) => item.split(",").map((id) => id.trim())))
+        code_ids: v.codes
+          ? codeIds(store, slug, v.codes.flatMap((item) => item.split(",").map((id) => id.trim())).filter(Boolean))
           : previous?.code_ids ?? [],
         memo: v.memo, fields: v.field ? fields(v.field) : undefined,
       });
@@ -292,6 +301,33 @@ async function command(store: WorkspaceStore, args: Args): Promise<unknown> {
           suggested_code_name: codeName,
           rationale: required(v.rationale, "--rationale"), fields: fields(v.field), force: v.force,
         });
+      }
+      break;
+    }
+    case "snapshot": {
+      const slug = project();
+      switch (action) {
+        case "list":
+          return store.listSnapshots(slug);
+        case "save":
+          return store.saveSnapshot(slug, { name: required(first, "Snapshot name"), note: v.note });
+        case "restore":
+          return store.restoreSnapshot(slug, required(first, "Snapshot ID"));
+        case "diff":
+          return store.diffSnapshots(slug, required(first, "Snapshot ID"), second ?? "current");
+        case "import": {
+          const policy = v["on-conflict"] === undefined
+            ? undefined
+            : choice(v["on-conflict"], ["stage", "skip", "overwrite"] as const, "Conflict policy");
+          const splitCsv = (vals?: string[]) =>
+            vals ? vals.flatMap((item) => item.split(",").map((s) => s.trim())).filter(Boolean) : undefined;
+          return store.importFromSnapshot(slug, {
+            snapshot_id: required(first, "Snapshot ID"),
+            source_ids: splitCsv(v.sources),
+            code_ids: splitCsv(v.codes),
+            conflict_policy: policy,
+          });
+        }
       }
       break;
     }

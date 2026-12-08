@@ -38,8 +38,13 @@ it("uses the personal OneDrive checkout with both personal and school accounts p
   const research = path.join(personal, "<private-workspace>", "<research-workspace>");
   fs.mkdirSync(research, { recursive: true });
   fs.mkdirSync(school);
-  const env: NodeJS.ProcessEnv = { ...process.env, OneDriveConsumer: personal, OneDrive: school };
-  delete env.TRACECRAFT_DATA_DIR;
+  const env: NodeJS.ProcessEnv = {};
+  for (const [k, v] of Object.entries(process.env)) {
+    if (/^(onedrive|tracecraft_)/i.test(k)) continue;
+    env[k] = v;
+  }
+  env.OneDriveConsumer = personal;
+  env.OneDrive = school;
   await run(process.execPath, [
     "--disable-warning=ExperimentalWarning", executable, "--index-path", indexPath, "init", "Example",
   ], { env });
@@ -191,6 +196,22 @@ it("lets the local workbench see CLI Staging appends and perform human decisions
     expect(preview).not.toHaveProperty("meta_data");
     expect(await (await api(longSource + "/blocks/" + encodeURIComponent(preview.block_id))).json())
       .toMatchObject({ content: full });
+
+    // Poll exposes separate blocks_etag so UI distinguishes annotation updates from block growth
+    const pollBody = await (await api(pollRoute)).json();
+    expect(typeof pollBody.blocks_etag).toBe("string");
+    expect(Array.isArray(pollBody.watched_files)).toBe(true);
+
+    // Lightweight QDA snapshots via REST (save, diff, restore with auto-backup, and import)
+    const snap = await (await api(project + "/snapshots", request({ name: "v1-workbench", note: "Before changes" }))).json();
+    expect(snap.name).toBe("v1-workbench");
+    expect((await (await api(project + "/snapshots")).json()).length).toBe(1);
+    const snapDiff = await (await api(project + "/snapshots/" + snap.snapshot_id + "/diff?to=current")).json();
+    expect(snapDiff.codings).toMatchObject({ added: 0, removed: 0, modified: 0 });
+    const restored = await (await api(project + "/snapshots/" + snap.snapshot_id + "/restore", { method: "POST" })).json();
+    expect(restored.backup.auto).toBe(true);
+    const importedSnap = await (await api(project + "/snapshots/" + snap.snapshot_id + "/import", request({ conflict_policy: "stage" }))).json();
+    expect(importedSnap.backup.auto).toBe(true);
   } finally {
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
     store.close();

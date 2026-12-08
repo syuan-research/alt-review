@@ -98,6 +98,7 @@ it("reads the manifest history and preserves the active retry, full tail, displa
     .toEqual(["retry:0#thinking", "retry:0", "retry:1", "retry:stop-reason"]);
   expect(byId.get("retry:0")).toMatchObject({ duration_ms: 35, meta_data: { message: { stopReason: "aborted" } } });
   expect(byId.get("return:0")).toMatchObject({ kind: "tool_result", parent_id: "retry:0", tool_call_id: "read-id", tool_name: "read", ok: true, content: longOutput });
+  expect(JSON.stringify(byId.get("return:0")?.meta_data ?? {}).length).toBeLessThan(1024);
   expect(byId.get("mail:0")).toMatchObject({ content: "Last idle notification" });
   expect(["a0:0", "a1:0", "a2:0", "retry:0"].map((id) => [byId.get(id)?.model, byId.get(id)?.thinking_level]))
     .toEqual([["base-model", "minimal"], ["fork-model", "low"], ["tree-model", "high"], ["entry-model", "medium"]]);
