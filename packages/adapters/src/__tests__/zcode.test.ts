@@ -70,12 +70,12 @@ it("auto detects the native store and accepts a session ID through each local in
 it("preserves the native order, body anchor, metrics, and tool relationships without discarding image results", () => {
   const { file, db } = fixture();
   try {
-    message(db, "msg-user", 1, { role: "user", modelSelection: { modelId: "toy-model" } });
+    message(db, "msg-user", 1, { role: "user", modelSelection: { modelId: "toy-model" }, tools: { read_image: true } });
     part(db, "msg-user", "prt-user", 1, { type: "text", text: "Read the toy image." });
     message(db, "msg-reply", 2, {
       role: "assistant", parentID: "msg-user", modelId: "toy-model", reasoningLevel: "high",
       time: { created: start + 1000, completed: start + 4000 },
-      tokens: { input: 20, output: 8, reasoning: 3, cache: { read: 4 } },
+      tokens: { input: 20, output: 8, reasoning: 3, cache: { read: 4 } }, tools: { read_image: true },
     });
     const image = { type: "file", mime: "image/png", url: "data:image/png;base64,dG95" };
     part(db, "msg-reply", "prt-answer", 5, { type: "text", text: "The toy result is ready." });
@@ -106,12 +106,14 @@ it("preserves the native order, body anchor, metrics, and tool relationships wit
     const [user, thinking, body, call, result, errorCall, errorResult, pending, child] = decoded.blocks;
     expect(decoded.blocks).toHaveLength(9);
     expect(user).toMatchObject({ content: "Read the toy image.", model: "toy-model", timestamp: new Date(start).toISOString() });
+    expect(user.meta_data).not.toHaveProperty("tools");
     expect(thinking).toMatchObject({ kind: "thinking", parent_id: body.block_id, think_tokens: null });
     expect(body).toMatchObject({
       kind: "message", parent_id: user.block_id, duration_ms: 3000, think_tokens: 3, output_tokens: 8,
       thinking_level: "high", raw_ref: { path: file, entry_id: "prt-answer" },
     });
     expect(child.parent_id).toBe(body.block_id);
+    expect(body.meta_data).not.toHaveProperty("message.tools");
     expect(call).toMatchObject({ kind: "tool_call", tool_call_id: "call-image", tool_args: { path: "toy.png" } });
     expect(result).toMatchObject({
       kind: "tool_result", tool_call_id: call.tool_call_id, parent_id: call.block_id, ok: true,
@@ -128,6 +130,31 @@ it("preserves the native order, body anchor, metrics, and tool relationships wit
   }
 });
 
+it("moves reasoning ahead of text within each segment while preserving tool boundaries", () => {
+  const { file, db } = fixture();
+  try {
+    message(db, "msg-agent", 1, { role: "assistant" });
+    part(db, "msg-agent", "prt-start", 1, { type: "step-start" });
+    part(db, "msg-agent", "prt-before-text", 2, { type: "text", text: "I will look up the value." });
+    part(db, "msg-agent", "prt-before-thinking", 3, { type: "reasoning", text: "Check the reference." });
+    part(db, "msg-agent", "prt-tool", 4, {
+      type: "tool", tool: "lookup", callID: "call-lookup",
+      state: { status: "completed", input: {}, output: "42" },
+    });
+    part(db, "msg-agent", "prt-after-thinking", 5, { type: "reasoning", text: "The reference gave a number." });
+    part(db, "msg-agent", "prt-after-text", 6, { type: "text", text: "The value is 42." });
+    part(db, "msg-agent", "prt-finish", 7, { type: "step-finish", reason: "stop", cost: 0 });
+
+    const { blocks } = decodeSource(file);
+    expect(blocks.map(({ block_id }) => block_id)).toEqual([
+      "prt-before-thinking", "prt-before-text", "prt-tool:call", "prt-tool:result",
+      "prt-after-thinking", "prt-after-text",
+    ]);
+  } finally {
+    db.close();
+  }
+});
+
 it("follows the active rewind branch, and keeps runtime context separate from repeated user text", () => {
   const { root, db } = fixture();
   try {
@@ -137,6 +164,12 @@ it("follows the active rewind branch, and keeps runtime context separate from re
     part(db, "msg-rewound", "prt-rewound", 1, { type: "text", text: "Yesterday's toy answer." });
     message(db, "msg-reminder", 3, { role: "user", semantics: { origin: "agent_runtime", kind: "system_reminder" } });
     part(db, "msg-reminder", "prt-reminder", 1, { type: "text", text: "A runtime-only reminder." });
+    message(db, "msg-summary", 4, {
+      role: "user", semantics: { kind: "compact_summary" },
+      summary: { title: "Toy summary", body: "The toy lookup finished." },
+    });
+    part(db, "msg-summary", "prt-summary", 1, { type: "text", text: "Provider wrapper: The toy lookup finished.", synthetic: true });
+    part(db, "msg-summary", "prt-compact", 2, { type: "compaction", auto: true });
     db.prepare("UPDATE session SET revert = ?").run(JSON.stringify({
       targetMessageID: "msg-rewound", keptMessageIDs: ["msg-original"], branchCutAfterMessageID: "msg-rewound",
     }));
@@ -144,8 +177,13 @@ it("follows the active rewind branch, and keeps runtime context separate from re
     expect(before.blocks).toMatchObject([
       { kind: "message", role: "user", content: "Continue." },
       { kind: "meta", role: "system", meta_kind: "system_reminder" },
+      {
+        kind: "meta", role: "system", meta_kind: "compaction", content: "The toy lookup finished.",
+        meta_data: { parts: [{ synthetic: true }, { type: "compaction", auto: true }] },
+      },
     ]);
-    message(db, "msg-new", 4, { role: "user" });
+    expect(JSON.stringify(before.blocks[2].meta_data)).not.toContain("The toy lookup finished.");
+    message(db, "msg-new", 5, { role: "user" });
     part(db, "msg-new", "prt-new", 1, { type: "text", text: "Continue." });
     const after = decodeSource(root);
     expect(after.blocks.slice(0, before.blocks.length)).toEqual(before.blocks);
