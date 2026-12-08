@@ -5,6 +5,7 @@ export interface JsonlRow {
   value: OpenFields;
   ref: RawFileRef;
   unparsed?: string;
+  block_id_prefix?: string;
 }
 
 export function record(value: unknown): OpenFields {
@@ -139,12 +140,12 @@ export function meta(blocks: Blocks, row: JsonlRow, kind = "unknown_record", con
     meta_kind: kind,
     meta_data: row.value,
     raw_ref: row.ref,
-    timestamp: timestamp(row.value.timestamp ?? row.value.at),
+    timestamp: timestamp(row.value.timestamp ?? row.value.created_at ?? row.value.at),
   });
 }
 
 export function contentId(row: JsonlRow): string {
-  return `${row.ref.line ?? 1}`;
+  return `${row.block_id_prefix ?? ""}${row.ref.line ?? 1}`;
 }
 
 export function toolCall(
@@ -171,7 +172,7 @@ export function emitMessage(blocks: Blocks, row: JsonlRow, value: OpenFields, id
   }
   const common = {
     raw_ref: row.ref,
-    timestamp: timestamp(value.timestamp ?? row.value.timestamp ?? row.value.at),
+    timestamp: timestamp(value.timestamp ?? value.created_at ?? row.value.timestamp ?? row.value.created_at ?? row.value.at),
     model: str(value.model ?? value.model_id) ?? null,
     thinking_level: str(value.thinking_level ?? value.thinkingLevel) ?? null,
   };
@@ -187,16 +188,17 @@ export function emitMessage(blocks: Blocks, row: JsonlRow, value: OpenFields, id
     });
     return;
   }
-  const thinking = value.thinking ?? value.reasoning ?? value.reasoning_content;
+  const thinking = text(value.thinking ?? value.reasoning ?? value.reasoning_content);
+  const message = text(body);
   const calls = array(value.tool_calls ?? value.toolCalls);
   const start = blocks.items.length;
-  if (thinking != null) {
+  if (thinking.trim()) {
     blocks.add({
-      ...common, block_id: `${id}#thinking`, kind: "thinking", role: "assistant", content: text(thinking),
+      ...common, block_id: `${id}#thinking`, kind: "thinking", role: "assistant", content: thinking,
     });
   }
-  if (body != null || (thinking == null && !calls.length)) {
-    blocks.add({ ...common, block_id: id, kind: "message", role: speaker, content: text(body) });
+  if (message.trim() || (!thinking.trim() && !calls.length)) {
+    blocks.add({ ...common, block_id: id, kind: "message", role: speaker, content: message });
   }
   for (const [index, call] of calls.entries()) {
     const callId = `${id}:call:${index}`;

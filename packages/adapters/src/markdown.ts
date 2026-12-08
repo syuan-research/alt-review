@@ -56,7 +56,7 @@ export const markdown: HarnessAdapter = {
       const heading = /^ {0,3}(#{1,2})[ \t]+(.+)$/.exec(line);
       if (heading) {
         if (heading[1] === "#") title ??= str(heading[2].replace(/[ \t]+#+$/, "").trim());
-        flush(i);
+        if (lines.slice(start, i).some((prefix) => prefix.trim())) flush(i);
       }
     }
     flush(lines.length);

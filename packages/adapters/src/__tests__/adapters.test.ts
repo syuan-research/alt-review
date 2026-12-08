@@ -38,6 +38,9 @@ describe("trajectory and note adapters", () => {
     expect(plain.blocks.filter((block) => block.kind === "thinking")).toMatchObject([
       { content: "Check the long result.", model: "example-model", thinking_level: "low" },
     ]);
+    expect(plain.blocks.find((block) => block.meta_kind === "encrypted_reasoning")).toMatchObject({
+      kind: "meta", meta_data: { payload: { encrypted_content: "opaque-only-example" } },
+    });
     expect(plain.blocks.filter((block) => block.kind === "tool_result")).toMatchObject([
       { tool_call_id: "c1", tool_name: "read", ok: null, content: "The word failed appears in this file." },
       { tool_call_id: "c2", tool_name: "custom", ok: false },
@@ -48,23 +51,32 @@ describe("trajectory and note adapters", () => {
     ]);
     expect(buildTurnOutline(plain.blocks)).toMatchObject([
       { role: "user", preview_60: "Read the toy file.", duration_ms: null, think_tokens: null },
-      { role: "assistant", preview_60: "Done.", tool_count: 2, tool_error_count: 1, think_tokens: 8, output_tokens: 21 },
+      { role: "assistant", preview_60: "Done.", tool_count: 2, tool_error_count: 1, think_tokens: 8, output_tokens: 21, has_compaction: true },
     ]);
   });
 
   it("prefers the full Antigravity transcript and pairs same-turn results in order", () => {
-    const directory = path.join(fixtures, "agy");
-    const partial = path.join(directory, "transcript.jsonl");
+    const uuid = "a061f99f-730e-485b-b252-1c5251f69a20";
+    const directory = path.join(fixtures, "agy", uuid);
+    const partial = path.join(directory, ".system_generated", "logs", "transcript.jsonl");
     for (const input of [directory, partial]) {
       const result = decodeSource(input);
-      expect(result).toMatchObject({ harness: "agy", source_truncated: false });
+      expect(result).toMatchObject({
+        harness: "agy", source_truncated: false, source_identity_kind: "native", native_session_id: uuid,
+        title: "Read both toy files.",
+      });
       expect(result.blocks).toEqual(expect.arrayContaining([
-        expect.objectContaining({ kind: "thinking", content: "Compare both." }),
-        expect.objectContaining({ kind: "message", content: "Full character sequence." }),
+        expect.objectContaining({ kind: "message", role: "user", timestamp: "2026-01-01T09:00:00.000Z" }),
+        expect.objectContaining({ kind: "thinking", content: "Compare both.", timestamp: "2026-01-01T09:00:01.000Z" }),
+        expect.objectContaining({ kind: "message", role: "assistant", content: "Full character sequence." }),
+        expect.objectContaining({ kind: "meta", meta_kind: "system_message" }),
+        expect.objectContaining({ kind: "meta", meta_kind: "checkpoint" }),
       ]));
+      const calls = result.blocks.filter((block) => block.kind === "tool_call");
+      expect(calls.map((call) => call.tool_args)).toEqual([{ path: "first.txt" }, { path: "second.txt" }]);
       expect(result.blocks.filter((block) => block.kind === "tool_result")).toMatchObject([
-        { tool_call_id: "first", ok: null, content: "The file says failed." },
-        { tool_call_id: "second", ok: false },
+        { tool_call_id: calls[0].tool_call_id, ok: null, content: "The file says failed.", timestamp: "2026-01-01T09:00:02.000Z" },
+        { tool_call_id: calls[1].tool_call_id, ok: false },
         { tool_call_id: null, ok: null, content: "Unmatched output." },
       ]);
     }
@@ -86,6 +98,7 @@ describe("trajectory and note adapters", () => {
     });
     expect(result.blocks).toHaveLength(3);
     expect(result.blocks.map((block) => block.content).join("")).toBe(fs.readFileSync(file, "utf8"));
+    expect(buildTurnOutline(result.blocks)[0].preview_60).toBe("# Standalone note");
     expect(result.blocks[2].content).toContain("# This is inside a code fence");
     expect(result.blocks.every((block) => block.duration_ms === null && block.think_tokens === null)).toBe(true);
     expect(decodeSource(file).blocks.map((block) => block.block_id)).toEqual(result.blocks.map((block) => block.block_id));
@@ -130,14 +143,82 @@ describe("trajectory and note adapters", () => {
         target: { kind: "text_span", block_id: block.block_id, exact: "Done", prefix: "", suffix: "." },
       });
       expect((await importPathIntoStore(store, file, options)).action).toBe("unchanged");
-      fs.appendFileSync(file, '\n{"type":"response_item","payload":{"type":"message","role":"user","content":"Continue."}}\n');
+      fs.appendFileSync(file, '\n' + [
+        { type: "response_item", payload: { type: "message", role: "user", content: "Read the toy file." } },
+        { type: "event_msg", payload: { type: "user_message", message: "Read the toy file." } },
+      ].map((row) => JSON.stringify(row)).join("\n") + "\n");
       const appended = await importPathIntoStore(store, file, options);
-      expect(appended).toMatchObject({ action: "appended", added_blocks: 1, meta: { source_id: created.meta.source_id } });
+      expect(appended).toMatchObject({ action: "appended", added_blocks: 2, meta: { source_id: created.meta.source_id } });
       const detail = store.getSourceDetail("example", created.meta.source_id);
-      expect(detail.blocks.slice(0, -1).map((item) => item.block_id)).toEqual(original.map((item) => item.block_id));
+      expect(detail.blocks.slice(0, -2)).toEqual(original);
+      expect(detail.blocks.slice(-2).map((item) => item.kind)).toEqual(["message", "meta"]);
       expect(detail.quotations[0]).toMatchObject({ quotation_id: quotation.quotation_id, anchor: { matched: true } });
     } finally {
       store.close();
     }
+  });
+
+  it("joins the recorded byte prefix of inherited Codex rollouts and reports a missing earlier segment", () => {
+    const root = tempDir();
+    const sessions = path.join(root, "sessions");
+    const archives = path.join(root, "archived_sessions");
+    fs.mkdirSync(sessions);
+    fs.mkdirSync(archives);
+    const rootId = "ba7c67dd-c594-4192-97ad-8f8ba2da66d4";
+    const segmentId = "20f0a98c-741f-44e0-b731-0cad607a529a";
+    const currentId = "7afe6a44-5efc-4a90-9187-8d28dccbf1c3";
+    const rollout = (dir: string, id: string) => path.join(dir, `rollout-2026-01-01T09-00-00-${id}.jsonl`);
+    const jsonl = (rows: object[]) => rows.map((row) => JSON.stringify(row)).join("\n") + "\n";
+    const header = (id: string, history_base?: object) => ({ type: "session_meta", payload: { id, history_base } });
+    const message = (role: string, content: string) => ({
+      type: "response_item", ordinal: 1, payload: { type: "message", id: "msg-1", role, content },
+    });
+    const earlier = jsonl([header(rootId), message("user", "Earlier question.")]);
+    const parent = jsonl([
+      header(rootId, { thread_id: rootId, end_byte_offset: Buffer.byteLength(earlier) }),
+      message("assistant", "前史回答。"),
+    ]);
+    const oldestFile = rollout(archives, rootId);
+    fs.writeFileSync(oldestFile, earlier);
+    const parentFile = rollout(archives, rootId + "_" + segmentId) + ".zst";
+    fs.writeFileSync(parentFile, zstdCompressSync(Buffer.from(parent + jsonl([message("user", "Later parent edit.")]))));
+    const current = rollout(sessions, currentId);
+    fs.writeFileSync(current, jsonl([
+      header(currentId, { thread_id: segmentId, end_byte_offset: Buffer.byteLength(parent), end_ordinal_exclusive: 2 }),
+      message("user", "Current question."),
+    ]));
+    const complete = decodeSource(current);
+    expect(complete).toMatchObject({ native_session_id: currentId, source_truncated: false });
+    const messages = complete.blocks.filter((block) => block.kind === "message");
+    expect(messages.map((block) => block.content)).toEqual(["Earlier question.", "前史回答。", "Current question."]);
+    expect(new Set(messages.map((block) => block.block_id)).size).toBe(3);
+    fs.unlinkSync(oldestFile);
+    const incomplete = decodeSource(current);
+    expect(incomplete).toMatchObject({
+      native_session_id: currentId, source_truncated: true, fields: { codex_history_gap: expect.any(String) },
+    });
+    expect(incomplete.blocks[0].meta_kind).toBe("history_gap");
+    expect(incomplete.blocks.filter((block) => block.kind === "message")).toEqual(messages.slice(1).map(
+      ({ turn_idx, ...block }, index) => ({ ...block, turn_idx: index + 1 }),
+    ));
+  });
+
+  it("keeps a bounded Codex rollback out of the transcript and retains its raw rows", () => {
+    const pathToRollout = path.join(tempDir(), "codex.jsonl");
+    const task = (turn_id: string) => ({ type: "event_msg", payload: { type: "task_started", turn_id } });
+    const user = (content: string) => ({ type: "response_item", payload: { type: "message", role: "user", content } });
+    fs.writeFileSync(pathToRollout, [
+      { type: "session_meta", payload: { id: "rollback-example" } },
+      task("kept"), user("Read this."),
+      task("rolled-back"), user("Accidental request."),
+      { type: "event_msg", payload: { type: "thread_rolled_back", num_turns: 1 } },
+      task("next"), user("Continue reading."),
+    ].map((row) => JSON.stringify(row)).join("\n"));
+    const { blocks } = decodeSource(pathToRollout);
+    expect(blocks.filter((block) => block.kind === "message").map((block) => block.content))
+      .toEqual(["Read this.", "Continue reading."]);
+    expect(blocks).toContainEqual(expect.objectContaining({
+      kind: "meta", meta_kind: "rolled_back", meta_data: { type: "response_item", payload: { type: "message", role: "user", content: "Accidental request." } },
+    }));
   });
 });

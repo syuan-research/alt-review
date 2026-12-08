@@ -1,0 +1,2 @@
+{"step_index":1,"type":"USER_INPUT","source":"USER_EXPLICIT","status":"DONE","created_at":"2026-01-01T09:00:00Z","content":"Read both toy files."}
+{"step_index":2,"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","created_at":"2026-01-01T09:00:01Z","thinking":"Compare both.","content":"Partial <truncated 50 bytes>","truncated_fields":["content"]}
