@@ -1,0 +1,391 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Tracecraft v0.1 使用入门指南</title>
+  <style>
+    :root {
+      --ink: #1f1e1a;
+      --text-2: #595752;
+      --text-3: #8a877f;
+      --canvas: #f8f8f9;
+      --surface: #ffffff;
+      --panel: #f1f1f3;
+      --hairline: #d9d9dc;
+      --hairline-soft: #e6e6e8;
+      --steel: #466a94;
+      --ai-ground: #eff4fa;
+      --ai-border: #d7e3f0;
+      --ai-ink: #35567b;
+      --green: #3f7d52;
+      --ochre: #a87a28;
+      --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Consolas, Menlo, monospace;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--canvas);
+      color: var(--ink);
+      font-family: var(--font-ui);
+      font-size: 14.5px;
+      line-height: 1.7;
+      -webkit-font-smoothing: antialiased;
+    }
+    .wrap {
+      max-width: 860px;
+      margin: 0 auto;
+      padding: 40px 24px 80px;
+    }
+    header {
+      border-bottom: 1px solid var(--hairline);
+      padding-bottom: 20px;
+      margin-bottom: 28px;
+    }
+    .kicker {
+      font-size: 12px;
+      font-family: var(--font-mono);
+      color: var(--text-3);
+      letter-spacing: 0.04em;
+      margin-bottom: 6px;
+    }
+    h1 {
+      margin: 0 0 8px;
+      font-size: 26px;
+      font-weight: 650;
+      letter-spacing: -0.01em;
+    }
+    .lead {
+      margin: 0;
+      color: var(--text-2);
+      font-size: 15px;
+    }
+    nav.toc {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 16px;
+    }
+    nav.toc a {
+      text-decoration: none;
+      color: var(--steel);
+      background: var(--surface);
+      border: 1px solid var(--hairline);
+      border-radius: 6px;
+      padding: 4px 10px;
+      font-size: 12.5px;
+    }
+    nav.toc a:hover {
+      background: var(--ai-ground);
+      border-color: var(--ai-border);
+    }
+    section {
+      margin-top: 34px;
+    }
+    h2 {
+      font-size: 18px;
+      font-weight: 650;
+      margin: 0 0 12px;
+      padding-bottom: 6px;
+      border-bottom: 1px solid var(--hairline-soft);
+    }
+    h3 {
+      font-size: 15px;
+      font-weight: 600;
+      margin: 18px 0 8px;
+      color: var(--ink);
+    }
+    p { margin: 0 0 10px; }
+    ul, ol { margin: 0 0 12px; padding-left: 22px; }
+    li { margin-bottom: 6px; }
+    code {
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      background: var(--panel);
+      padding: 1px 5px;
+      border-radius: 4px;
+    }
+    pre {
+      margin: 10px 0 14px;
+      background: var(--surface);
+      border: 1px solid var(--hairline);
+      border-radius: 8px;
+      padding: 12px 14px;
+      overflow-x: auto;
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      line-height: 1.55;
+    }
+    pre code {
+      background: none;
+      padding: 0;
+      font-size: inherit;
+    }
+    .callout {
+      background: var(--ai-ground);
+      border: 1px solid var(--ai-border);
+      color: var(--ai-ink);
+      border-radius: 8px;
+      padding: 12px 14px;
+      margin: 12px 0 16px;
+      font-size: 13.5px;
+    }
+    .callout strong { color: var(--ink); }
+    .tip {
+      background: var(--surface);
+      border: 1px solid var(--hairline);
+      border-left: 3px solid var(--green);
+      border-radius: 6px;
+      padding: 10px 14px;
+      margin: 12px 0 16px;
+      font-size: 13.5px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 10px 0 16px;
+      background: var(--surface);
+      border: 1px solid var(--hairline);
+      border-radius: 8px;
+      overflow: hidden;
+      font-size: 13.5px;
+    }
+    th, td {
+      text-align: left;
+      padding: 9px 12px;
+      border-bottom: 1px solid var(--hairline-soft);
+      vertical-align: top;
+    }
+    th {
+      background: var(--panel);
+      font-weight: 600;
+      font-size: 12.5px;
+      color: var(--text-2);
+    }
+    tr:last-child td { border-bottom: none; }
+    .kbd {
+      display: inline-block;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      padding: 1px 6px;
+      border: 1px solid var(--hairline);
+      border-bottom-width: 2px;
+      border-radius: 4px;
+      background: var(--surface);
+      color: var(--ink);
+    }
+    .prompt-box {
+      background: var(--surface);
+      border: 1px solid var(--hairline);
+      border-radius: 8px;
+      padding: 12px 14px;
+      margin: 10px 0;
+    }
+    .prompt-label {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--steel);
+      margin-bottom: 4px;
+    }
+    footer {
+      margin-top: 48px;
+      padding-top: 16px;
+      border-top: 1px solid var(--hairline);
+      font-size: 12.5px;
+      color: var(--text-3);
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="kicker">TRACECRAFT v0.1 · QUICKSTART</div>
+      <h1>Tracecraft 使用入门指南</h1>
+      <p class="lead">面向多来源 AI 轨迹与 Markdown 笔记的本地质性编码（QDA）工作台：纯文件存 OneDrive、本机 SQLite 可重建索引、支持外部 Coding Agent 协同。</p>
+      <nav class="toc">
+        <a href="#start">1. 一键启动</a>
+        <a href="#import">2. 导入材料</a>
+        <a href="#coding">3. 日常阅读与标注</a>
+        <a href="#snapshot">4. 轻量版本快照</a>
+        <a href="#agent">5. 呼叫外部代理协作</a>
+        <a href="#keys">6. 快捷键与 CLI 速查</a>
+      </nav>
+    </header>
+
+    <section id="start">
+      <h2>1. 一键启动（30 秒打开工作台）</h2>
+      <p><strong>方式 A（最省事，推荐）：</strong>直接双击仓库根目录的 <code><workspace-root>\tracecraft\Start-Tracecraft.cmd</code>。</p>
+      <ul>
+        <li>如果后台服务还没起，它会自动静默拉起本地服务；如果已经起了，会直接复用；</li>
+        <li>自动用 Edge / Chrome 的<strong>独立应用窗口模式（无地址栏、无标签页，像桌面 App）</strong>打开 <code>http://127.0.0.1:4318</code>。你可以右键把它固定到桌面或任务栏。</li>
+      </ul>
+      <p><strong>方式 B（终端启动）：</strong></p>
+      <pre><code>node <workspace-root>\tracecraft\packages\cli\dist\main.js serve</code></pre>
+      <div class="tip">
+        <strong>数据存在哪？</strong> 默认自动探测个人 OneDrive 下的 <code><private-workspace>\<research-workspace>\tracecraft-data-collection\</code>（全是可读的 YAML / JSON / JSONL 纯文件，Windows ↔ Mac 自动同步）。本机 <code>index.sqlite</code> 单独存在系统缓存目录，绝不进 OneDrive；换机或删掉索引后跑一次 <code>tracecraft reindex</code> 即可 100% 还原。
+      </div>
+    </section>
+
+    <section id="import">
+      <h2>2. 导入你的第一批材料</h2>
+      <p>打开网页后，在最左栏点 <strong>+项目</strong> 建一个研究项目（例如 <code><sample-project></code>），然后点 <strong>导入</strong> 粘贴本机路径即可（也可用命令行 <code>tracecraft import</code>）。</p>
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 120px;">来源工具</th>
+            <th>常见本机路径与导入方式</th>
+            <th style="width: 210px;">小提示</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Alt Theory</strong></td>
+            <td>直接填会话目录或 <code>.jsonl</code> 文件路径</td>
+            <td>勾选「同步导入 Alt Theory 书签」可一次性带入原有标星</td>
+          </tr>
+          <tr>
+            <td><strong>Codex</strong></td>
+            <td><code>%USERPROFILE%\.codex\sessions\YYYY\MM\DD\rollout-*.jsonl</code>（或 <code>.jsonl.zst</code>）</td>
+            <td>自动拼接 <code>history_base</code> 前史，保留生成图片数据</td>
+          </tr>
+          <tr>
+            <td><strong>Antigravity (agy)</strong></td>
+            <td><code>%USERPROFILE%\.gemini\antigravity-cli\brain\&lt;uuid&gt;\.system_generated\logs\transcript_full.jsonl</code></td>
+            <td>优先导入 <code>transcript_full.jsonl</code>（避免截断版）</td>
+          </tr>
+          <tr>
+            <td><strong>ZCode</strong></td>
+            <td>先填 <code>%USERPROFILE%\.zcode</code> 查看近期会话 ID，再填 <code>%USERPROFILE%\.zcode::&lt;session-id&gt;</code></td>
+            <td>自动按官方回撤分支还原，只读打开 <code>db.sqlite</code></td>
+          </tr>
+          <tr>
+            <td><strong>Markdown</strong></td>
+            <td>任意 <code>.md</code> 笔记路径（如 Obsidian 里的田野笔记/方案草稿）</td>
+            <td>可和对话轨迹放同一个项目里统一编码、统一检索</td>
+          </tr>
+        </tbody>
+      </table>
+      <div class="callout">
+        <strong>跨 Windows / Mac 保留原文件副本（Zotero 式原件库）：</strong>
+        导入时勾选「<strong>保留原文件副本到 raw-library（跨设备）</strong>」（或在右上角「<strong>工作文档</strong> → 配置路径」里开启项目默认归档、甚至自定义原件库目录），单文件日志会自动按 SHA-256 去重拷进 OneDrive 的 <code>raw-library/</code> 并记相对路径；多会话 SQLite（如 ZCode 的 <code>db.sqlite</code>）会自动跳过整库复制。
+      </div>
+    </section>
+
+    <section id="coding">
+      <h2>3. 日常阅读、3 级粒度标注与界面操控</h2>
+      <h3>三种编码粒度（按需随手选）</h3>
+      <ol>
+        <li><strong>整条轨迹级</strong>：点标题下方的 <code>+ 整条贴码</code>，适合很短的对话或整体归类（右上角还有 <code>Pass / Fail</code> 整条判定）。</li>
+        <li><strong>单轮 / 跨多轮区间级（最推荐、最稳）</strong>：悬停任意一轮点右上角 <code>+ 贴码</code>（或按 <span class="kbd">c</span>）；想标连续多轮时，勾左侧圆角复选框（支持 <span class="kbd">Shift</span> 连续勾选），再点顶部轻条里的「给区间贴码」。</li>
+        <li><strong>精准划词级</strong>：直接用鼠标拖选正文里的一句话，松手后在浮条点「贴码」。</li>
+      </ol>
+
+      <h3>界面自由调节（默认极简，不抢阅读视线）</h3>
+      <ul>
+        <li><strong>两套批注看法一键切</strong>：默认是「右栏集中看当前轮批注」；想边滚动边扫视全篇批注时，点右上角 <strong>随文边注</strong>（或按 <span class="kbd">m</span>），立刻切成 Word 批注式全文扫视。</li>
+        <li><strong>折栏释放大视野</strong>：拖动任意侧栏边缘往窄里拉，或直接<strong>双击侧栏空白区</strong>，立刻折成 28px 极细竖条，再点一下展开。</li>
+        <li><strong>导航条 + DSH 轨迹带</strong>：正文边缘的刻度导航条可一键切换吸附在正文左侧或右侧，旁边的 <strong>DSH 轨迹带</strong>支持切换「等宽 / 耗时」并在长轨迹上直接拖拽框选区间过滤。</li>
+        <li><strong>挂接你的研究工作文档</strong>：点右上角 <strong>工作文档</strong>，把你在 Obsidian / VSCode 写的编码笔记、方案表路径填进去（存到 <code>project.yaml</code> 的 <code>fields.working_doc</code>），随时在工作台里只读查看、刷新，外部代理读项目时也能自动看到它。</li>
+        <li><strong>超长工具结果不卡顿</strong>：思考块和工具结果默认折叠；超过 32 KB 的工具输出默认只展开头尾预览，需要核查中间内容时点「查看完整」按需拉取。</li>
+      </ul>
+    </section>
+
+    <section id="snapshot">
+      <h2>4. 版本不怕改坏：轻量 QDA 快照（Snapshot）</h2>
+      <p>想“存一半换个编码角度试试”，或者“把 v1 里做得好的某几个 Code 拼回 v2”时，不需要手动复制文件夹，也不用碰裸 Git：</p>
+      <ul>
+        <li>点右上角 <strong>快照</strong>：输入名字（支持中文，如 <code>初步编码</code>、<code>拆分概念前</code>）点保存。快照<strong>只备份编码树、标准和标注文件，不复制原始轨迹</strong>，体积只有几十 KB。</li>
+        <li>点任意快照的 <strong>对比</strong>，查看相比当前新增/修改/删除了多少 Code 和标注；点 <strong>恢复</strong> 前系统会自动先给当前状态拍一份安全备份，绝对不怕误操作。</li>
+        <li>如果想把旧快照里某几个 Code 或某几条轨迹<strong>局部拼回当前版本</strong>，可以在终端运行（或叫外部代理跑）：
+          <pre><code>tracecraft snapshot import &lt;snapshot-id&gt; --project &lt;slug&gt; --codes &lt;code-id&gt; --on-conflict stage</code></pre>
+          无冲突的直接合并，同一片段有分歧的会安全投进 <strong>Staging</strong>，让你在网页里亲手裁决（采纳旧版或保留当前）。
+        </li>
+      </ul>
+    </section>
+
+    <section id="agent">
+      <h2>5. 呼叫外部代理协作（无需背命令）</h2>
+      <p>Tracecraft 默认<strong>关闭 AI 建议层</strong>（零视觉打扰）。当你想让本机任意代理（Antigravity、Codex、ZCode、Claude Code）帮忙看轨迹或挑刺时：</p>
+      <ol>
+        <li>在网页的轨迹标题下点 <strong>复制给代理</strong>，或者在任意轮次/批注卡上点 <strong>复制引用</strong>；</li>
+        <li>切到你的代理窗口 <code>Ctrl+V</code>，加上一句大白话提问；</li>
+        <li>网页右上角打开 <strong>AI 建议</strong>（或按 <span class="kbd">a</span>）。代理通过 <code>tracecraft stage add</code> 提交的建议会在 <strong>2 秒内自动弹进网页</strong>（浅蓝卡片），你可以就地点「采纳 / 改判 / 拒为低价值噪音（可写一句拒因供后续避雷）」，随时按 <span class="kbd">u</span> 撤销。</li>
+      </ol>
+
+      <div class="prompt-box">
+        <div class="prompt-label">常用提问示例 1 · 叫代理帮找并导入刚聊过的对话</div>
+        <div>「用 tracecraft skill 帮我在本机 Codex / ZCode / agy 最近会话里找一下刚才讨论 XXX 的那条，确认标题后帮我导进 <code><sample-project></code> 项目并保留原件副本。」</div>
+      </div>
+      <div class="prompt-box">
+        <div class="prompt-label">常用提问示例 2 · 粘贴刚复制的引用，叫代理评审编码</div>
+        <div>「（粘贴刚复制的定位锚点）帮我读一下这段上下文和项目 Codebook，评价我这样贴码是否合理，有没有更贴切或边界模糊的地方？」</div>
+      </div>
+      <div class="prompt-box">
+        <div class="prompt-label">常用提问示例 3 · 找同类证据丢进 Staging（绝不覆盖人工标注）</div>
+        <div>「读一下 <code><sample-project></code> 项目的 Codebook、我已标好的几条轨迹和 working_doc，去未审的轨迹里找 3 个类似「XXX」的片段，提建议放进 Staging，别直接改我的标注。」</div>
+      </div>
+    </section>
+
+    <section id="keys">
+      <h2>6. 快捷键与高频 CLI 速查</h2>
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 140px;">快捷键</th>
+            <th>作用</th>
+            <th style="width: 140px;">快捷键</th>
+            <th>作用</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><span class="kbd">j</span> / <span class="kbd">k</span></td>
+            <td>下一轮 / 上一轮</td>
+            <td><span class="kbd">J</span> / <span class="kbd">K</span></td>
+            <td>下一条轨迹 / 上一条轨迹</td>
+          </tr>
+          <tr>
+            <td><span class="kbd">c</span></td>
+            <td>给当前聚焦轮次贴码</td>
+            <td><span class="kbd">o</span></td>
+            <td>展开/折叠当前轮思考与工具块</td>
+          </tr>
+          <tr>
+            <td><span class="kbd">Space</span></td>
+            <td>标为已看并跳下一条</td>
+            <td><span class="kbd">f</span></td>
+            <td>暂缓当前轨迹（Defer）</td>
+          </tr>
+          <tr>
+            <td><span class="kbd">m</span></td>
+            <td>切换「随文边注」模式</td>
+            <td><span class="kbd">a</span></td>
+            <td>开关 AI 建议层</td>
+          </tr>
+          <tr>
+            <td><span class="kbd">u</span></td>
+            <td>撤销最近一次标注/审校</td>
+            <td><span class="kbd">Ctrl</span>+<span class="kbd">K</span> / <span class="kbd">?</span></td>
+            <td>跨项目全文搜索 / 快捷键帮助</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h3>终端常用命令（记不住随时 <code>--help</code>）</h3>
+      <pre><code># 启动工作台服务
+node <workspace-root>\tracecraft\packages\cli\dist\main.js serve
+
+# 导入单条轨迹（可选 --archive-raw 存跨设备原件副本）
+node <workspace-root>\tracecraft\packages\cli\dist\main.js import "C:\path\to\session.jsonl" --project <sample-project> --archive-raw
+
+# 换机器或手动改了纯文件后，一键重建本机搜索索引
+node <workspace-root>\tracecraft\packages\cli\dist\main.js reindex</code></pre>
+    </section>
+
+    <footer>
+      Tracecraft v0.1 · 仓库路径 <code><workspace-root>\tracecraft</code> · 技术契约见 <code>packages/cli/README.md</code> 与 <code>development/architecture/README.md</code>
+    </footer>
+  </div>
+</body>
+</html>
