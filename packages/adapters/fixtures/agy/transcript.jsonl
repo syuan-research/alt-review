@@ -1,0 +1,2 @@
+{"type":"USER","content":"Read both toy files.","session_id":"example-agy-id"}
+{"type":"MODEL","thinking":"Compare both.","content":"Partial <truncated 50 bytes>","truncated_fields":["content"]}

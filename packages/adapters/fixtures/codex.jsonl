@@ -1,0 +1,14 @@
+{"type":"session_meta","timestamp":"2026-01-01T09:00:00Z","payload":{"id":"example-codex-id","title":"Toy rollout"}}
+{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Read the toy file."}]}}
+{"type":"event_msg","payload":{"type":"user_message","message":"Read the toy file."}}
+{"type":"turn_context","payload":{"model":"example-model","effort":"low"}}
+{"type":"event_msg","payload":{"type":"agent_reasoning","text":"Check the long result."}}
+{"type":"response_item","payload":{"type":"reasoning","summary":[{"type":"summary_text","text":"Check the long result."}],"encrypted_content":"opaque-example"}}
+{"type":"response_item","payload":{"type":"function_call","name":"read","arguments":"{\"path\":\"toy.txt\"}","call_id":"c1"}}
+{"type":"response_item","payload":{"type":"function_call_output","call_id":"c1","output":"The word failed appears in this file."}}
+{"type":"response_item","payload":{"type":"custom_tool_call","name":"custom","input":"example input","call_id":"c2"}}
+{"type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"c2","output":"Exit details","exit_code":2}}
+{"type":"response_item","payload":{"type":"future_item","data":{"value":42}}}
+{"type":"future_rollout_record","payload":{"new_key":"keep this"}}
+{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"reasoning_output_tokens":8,"output_tokens":21}}}}
+{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Done."}]}}
