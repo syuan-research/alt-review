@@ -223,4 +223,39 @@ describe("trajectory and note adapters", () => {
       kind: "meta", meta_kind: "rolled_back", content: "", meta_data: { type: "response_item", payload: { type: "message", role: "user", content: "Accidental request." } },
     }));
   });
+
+  it("preserves unprojected image_generation_call.result in Codex tool_call meta_data while stripping tool_result duplicates", () => {
+    const pathToRollout = path.join(tempDir(), "codex-img.jsonl");
+    const fakePng = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    fs.writeFileSync(pathToRollout, [
+      { type: "session_meta", payload: { id: "codex-img-example" } },
+      {
+        type: "response_item",
+        payload: {
+          type: "image_generation_call",
+          id: "img_1",
+          status: "completed",
+          revised_prompt: "a simple chart",
+          result: fakePng,
+        },
+      },
+      {
+        type: "response_item",
+        payload: {
+          type: "function_call_output",
+          call_id: "call_1",
+          output: "huge projected output body",
+        },
+      },
+    ].map((row) => JSON.stringify(row)).join("\n"));
+
+    const { blocks } = decodeSource(pathToRollout);
+    const imgBlock = blocks.find((b) => b.kind === "tool_call" && b.tool_name === "image_generation_call");
+    expect(imgBlock).toBeDefined();
+    expect((imgBlock?.meta_data as { payload?: { result?: string } })?.payload?.result).toBe(fakePng);
+
+    const outBlock = blocks.find((b) => b.kind === "tool_result" && b.tool_call_id === "call_1");
+    expect(outBlock?.content).toBe("huge projected output body");
+    expect((outBlock?.meta_data as { payload?: { output?: string } })?.payload?.output).toBeUndefined();
+  });
 });

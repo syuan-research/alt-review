@@ -118,7 +118,8 @@ export const codex: HarnessAdapter = {
       const seen = ids.get(baseId) ?? 0;
       ids.set(baseId, seen + 1);
       const id = seen ? `${baseId}:${seen}` : baseId;
-      const lightweightMeta = compactMeta(row.value);
+      const isResult = resultTypes.has(type);
+      const lightweightMeta = compactMeta(row.value, isResult);
       const provenance = {
         ...metrics(item), raw_ref: row.ref, ...(lightweightMeta ? { meta_data: lightweightMeta } : {}),
         timestamp: timestamp(item.timestamp ?? row.value.timestamp), model: str(item.model) ?? model ?? null,

@@ -51,7 +51,7 @@ export const agy: HarnessAdapter = {
         const index = id ? pending.findIndex((call) => call.tool_call_id === id) : 0;
         const call = index >= 0 ? pending.splice(index, 1)[0] : undefined;
         const output = message.output ?? message.result ?? message.content ?? message.text ?? source;
-        const lightweightMeta = compactMeta(source);
+        const lightweightMeta = compactMeta(source, true);
         blocks.add({
           ...metrics(message), block_id: position, kind: "tool_result", role: "tool",
           content: text(output), tool_call_id: id ?? call?.tool_call_id ?? null,
@@ -61,7 +61,7 @@ export const agy: HarnessAdapter = {
           ...(lightweightMeta ? { meta_data: lightweightMeta } : {}),
         });
       } else if (type === "thinking") {
-        const lightweightMeta = compactMeta(source);
+        const lightweightMeta = compactMeta(source, false);
         blocks.add({
           ...metrics(message), block_id: position, kind: "thinking", role: "assistant",
           content: text(message.thinking ?? message.content ?? message.text),

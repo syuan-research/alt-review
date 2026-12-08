@@ -211,6 +211,8 @@ function targetsEqual(a: QuotationTarget, b: QuotationTarget): boolean {
     return (
       a.block_id === b.block_id &&
       a.exact === b.exact &&
+      a.prefix === b.prefix &&
+      a.suffix === b.suffix &&
       (a.occurrence ?? 0) === (b.occurrence ?? 0)
     );
   }
@@ -807,10 +809,9 @@ export class WorkspaceStore {
     let coding = codings.find(
       (c) => c.source_id === req.source_id && c.quotation_id === quotation!.quotation_id,
     );
-    const previousCoding =
-      appendCodes && coding
-        ? { ...coding, code_ids: [...coding.code_ids], fields: { ...coding.fields } }
-        : null;
+    const previousCoding = coding
+      ? { ...coding, code_ids: [...coding.code_ids], fields: { ...coding.fields } }
+      : null;
     if (coding) {
       coding.code_ids = Array.from(
         new Set(appendCodes ? [...coding.code_ids, ...req.code_ids] : req.code_ids),
@@ -1068,7 +1069,46 @@ export class WorkspaceStore {
       let appliedQuotation: Quotation | null = null;
       let previousCoding: Coding | null = null;
 
-      if ((req.action === "approve" || req.action === "reassign") && confirmedCodeId && item.target) {
+      if (item.kind === "merge_conflict" && req.action === "approve" && item.target) {
+        const incomingCodesRaw = Array.isArray(item.fields.incoming_code_ids)
+          ? item.fields.incoming_code_ids.filter((id): id is string => typeof id === "string" && id.length > 0)
+          : confirmedCodeId
+            ? [confirmedCodeId]
+            : [];
+        const activeCodeIds = new Set(
+          this.getCodebook(projectSlug).codes.filter((c) => !c.merged_into).map((c) => c.code_id),
+        );
+        for (const cid of incomingCodesRaw) {
+          if (!activeCodeIds.has(cid)) {
+            throw new StoreError("NOT_FOUND", `Active Code not found: ${cid}`);
+          }
+        }
+        const incomingMemo =
+          typeof item.fields.incoming_memo === "string" ? item.fields.incoming_memo : req.rationale;
+        const incomingFields =
+          item.fields.incoming_fields &&
+          typeof item.fields.incoming_fields === "object" &&
+          !Array.isArray(item.fields.incoming_fields)
+            ? (item.fields.incoming_fields as OpenFields)
+            : undefined;
+        const qid = "quotation_id" in item.target ? item.target.quotation_id : undefined;
+        const inlineTarget = "inline_target" in item.target ? item.target.inline_target : undefined;
+        const res = this.writeCodingSync(
+          projectSlug,
+          {
+            source_id: item.source_id,
+            quotation_id: qid,
+            target: inlineTarget,
+            code_ids: incomingCodesRaw,
+            memo: incomingMemo,
+            fields: incomingFields,
+          },
+          false,
+        );
+        appliedCoding = res.coding;
+        appliedQuotation = res.quotation;
+        previousCoding = res.previousCoding;
+      } else if ((req.action === "approve" || req.action === "reassign") && confirmedCodeId && item.target) {
         const qid = "quotation_id" in item.target ? item.target.quotation_id : undefined;
         const inlineTarget = "inline_target" in item.target ? item.target.inline_target : undefined;
         const res = this.writeCodingSync(
@@ -1566,7 +1606,7 @@ export class WorkspaceStore {
     const stamp = now.replace(/[-:]/g, "").replace(/\..+$/, "").replace("T", "-");
     const slugPart = trimmed
       .toLowerCase()
-      .replace(/[^a-z0-9\u4e00-\u9fff_-]+/g, "-")
+      .replace(/[^a-z0-9_-]+/g, "-")
       .replace(/^-+|-+$/g, "")
       .slice(0, 32);
     const suffix = crypto.randomBytes(2).toString("hex");
@@ -1798,11 +1838,11 @@ export class WorkspaceStore {
           ? snapCod.code_ids.filter((id) => allowedCodeIds!.has(id))
           : [...snapCod.code_ids];
 
-        let liveQuot = liveQuotations.find(
-          (q) =>
-            q.quotation_id === snapQuot.quotation_id ||
-            (q.source_id === snapQuot.source_id && targetsEqual(q.target, snapQuot.target)),
-        );
+        let liveQuot =
+          liveQuotations.find((q) => q.quotation_id === snapQuot.quotation_id) ??
+          liveQuotations.find(
+            (q) => q.source_id === snapQuot.source_id && targetsEqual(q.target, snapQuot.target),
+          );
         if (!liveQuot) {
           liveQuot = { ...snapQuot };
           liveQuotations.push(liveQuot);
@@ -1824,8 +1864,18 @@ export class WorkspaceStore {
           continue;
         }
 
+        // When importing a scoped `--codes` subset, compare and merge only within that scope
+        // so existing codes outside the selected subset are never treated as conflicts or dropped.
+        const existingInScope = allowedCodeIds
+          ? existingCod.code_ids.filter((id) => allowedCodeIds!.has(id))
+          : existingCod.code_ids;
+        const existingOutOfScope = allowedCodeIds
+          ? existingCod.code_ids.filter((id) => !allowedCodeIds!.has(id))
+          : [];
+        const mergedCodeIds = Array.from(new Set([...existingOutOfScope, ...filteredCodeIds]));
+        const targetMemo = allowedCodeIds && existingCod.memo ? existingCod.memo : snapCod.memo;
         const identical =
-          sameStringSet(existingCod.code_ids, filteredCodeIds) && existingCod.memo === snapCod.memo;
+          sameStringSet(existingInScope, filteredCodeIds) && existingCod.memo === targetMemo;
         if (identical) {
           skippedIdentical++;
           continue;
@@ -1836,8 +1886,8 @@ export class WorkspaceStore {
           continue;
         }
         if (policy === "overwrite") {
-          existingCod.code_ids = Array.from(new Set(filteredCodeIds));
-          existingCod.memo = snapCod.memo;
+          existingCod.code_ids = mergedCodeIds;
+          existingCod.memo = targetMemo;
           existingCod.fields = mergeOpenFields(existingCod.fields, snapCod.fields);
           existingCod.updated_at = now;
           codingsDirty = true;
@@ -1852,15 +1902,16 @@ export class WorkspaceStore {
           kind: "merge_conflict",
           agent: "snapshot-import",
           target: { quotation_id: liveQuot.quotation_id },
-          suggested_code_id: filteredCodeIds[0] ?? null,
+          suggested_code_id: mergedCodeIds[0] ?? null,
           suggested_code_name: null,
           rationale: `Snapshot "${snapshot.name}" (${snapshot.snapshot_id}) has different coding/memo for this quotation.`,
           created_at: now,
           fields: {
             from_snapshot_id: snapshot.snapshot_id,
             from_snapshot_name: snapshot.name,
-            incoming_code_ids: filteredCodeIds,
-            incoming_memo: snapCod.memo,
+            incoming_code_ids: mergedCodeIds,
+            incoming_memo: targetMemo,
+            incoming_fields: snapCod.fields,
             existing_code_ids: existingCod.code_ids,
             existing_memo: existingCod.memo,
           },

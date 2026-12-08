@@ -202,16 +202,40 @@ it("lets the local workbench see CLI Staging appends and perform human decisions
     expect(typeof pollBody.blocks_etag).toBe("string");
     expect(Array.isArray(pollBody.watched_files)).toBe(true);
 
-    // Lightweight QDA snapshots via REST (save, diff, restore with auto-backup, and import)
-    const snap = await (await api(project + "/snapshots", request({ name: "v1-workbench", note: "Before changes" }))).json();
-    expect(snap.name).toBe("v1-workbench");
+    // Lightweight QDA snapshots via REST (Chinese name, diff, restore, and full merge_conflict approval)
+    const snap = await (await api(project + "/snapshots", request({ name: "初步编码", note: "Before changes" }))).json();
+    expect(snap.name).toBe("初步编码");
+    expect(snap.snapshot_id).toMatch(/^[a-zA-Z0-9_-]+$/);
     expect((await (await api(project + "/snapshots")).json()).length).toBe(1);
     const snapDiff = await (await api(project + "/snapshots/" + snap.snapshot_id + "/diff?to=current")).json();
     expect(snapDiff.codings).toMatchObject({ added: 0, removed: 0, modified: 0 });
-    const restored = await (await api(project + "/snapshots/" + snap.snapshot_id + "/restore", { method: "POST" })).json();
-    expect(restored.backup.auto).toBe(true);
+
+    // Mutate coding to diverge from snapshot, stage conflict, and approve via REST without losing memo
+    const altCode = await (await api(project + "/codes", request({ name: "Alternative Lens" }))).json();
+    await api(project + "/codings", request({
+      source_id: source,
+      quotation_id: manual.quotation.quotation_id,
+      code_ids: [altCode.code_id],
+      memo: "New memo after snapshot",
+    }));
     const importedSnap = await (await api(project + "/snapshots/" + snap.snapshot_id + "/import", request({ conflict_policy: "stage" }))).json();
     expect(importedSnap.backup.auto).toBe(true);
+    expect(importedSnap.staged_conflicts).toBe(1);
+    const stagedList = await (await api(project + "/staging?status=pending")).json();
+    const conflict = stagedList.find((s: { kind: string }) => s.kind === "merge_conflict");
+    expect(conflict).toBeDefined();
+    const approvedConflict = await (await api(project + "/staging/" + conflict.staging_id + "/decide", request({ action: "approve" }))).json();
+    expect(approvedConflict.applied_coding).toMatchObject({
+      code_ids: manual.coding.code_ids,
+      memo: manual.coding.memo,
+    });
+    expect(approvedConflict.previous_coding).toMatchObject({
+      code_ids: [altCode.code_id],
+      memo: "New memo after snapshot",
+    });
+
+    const restored = await (await api(project + "/snapshots/" + snap.snapshot_id + "/restore", { method: "POST" })).json();
+    expect(restored.backup.auto).toBe(true);
   } finally {
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
     store.close();

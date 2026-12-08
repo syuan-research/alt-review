@@ -602,4 +602,125 @@ describe("@tracecraft/core WP1 acceptance suite", () => {
     expect(store.listCodings("qda-snap", s1.meta.source_id)[0].memo).toBe("V1 理论分析");
     expect(store.listStagingItems("qda-snap")).toHaveLength(0);
   });
+
+  it("handles Chinese snapshot names, full merge_conflict adoption, scoped --codes import, and duplicate text spans", async () => {
+    await store.initProject("QdaSnapEdge", { slug: "qda-snap-edge" });
+    const src = await store.saveImportedSource({
+      project_slug: "qda-snap-edge",
+      title: "Dup Span Session",
+      harness: "markdown",
+      source_identity_kind: "content",
+      blocks: makeBlocks("edge1", [
+        {
+          block_id: "edge1-b2",
+          content: "第一处强调结构约束带来的限制，第二处反思结构约束在协作中的作用。",
+        },
+      ]),
+    });
+
+    const cA = await store.addCode("qda-snap-edge", { name: "Code A" });
+    const cB = await store.addCode("qda-snap-edge", { name: "Code B" });
+    const cC = await store.addCode("qda-snap-edge", { name: "Code C" });
+
+    // Two duplicate phrases in the same block with different prefix/suffix
+    const first = await store.upsertCoding("qda-snap-edge", {
+      source_id: src.meta.source_id,
+      target: {
+        kind: "text_span",
+        block_id: "edge1-b2",
+        exact: "结构约束",
+        prefix: "第一处强调",
+        suffix: "带来的限制",
+        occurrence: 0,
+      },
+      code_ids: [cA.code_id, cB.code_id],
+      memo: "旧备忘",
+    });
+    const second = await store.upsertCoding("qda-snap-edge", {
+      source_id: src.meta.source_id,
+      target: {
+        kind: "text_span",
+        block_id: "edge1-b2",
+        exact: "结构约束",
+        prefix: "第二处反思",
+        suffix: "在协作中的作用",
+        occurrence: 1,
+      },
+      code_ids: [cA.code_id, cB.code_id],
+      memo: "第二处原备忘",
+    });
+
+    // 1. Chinese snapshot name produces ASCII-safe snapshot_id while keeping Chinese display name
+    const zhSnap = await store.saveSnapshot("qda-snap-edge", { name: "初步编码" });
+    expect(zhSnap.name).toBe("初步编码");
+    expect(zhSnap.snapshot_id).toMatch(/^[a-zA-Z0-9_-]+$/);
+    expect(store.listSnapshots("qda-snap-edge").some((s) => s.snapshot_id === zhSnap.snapshot_id)).toBe(true);
+
+    // 2. Scoped --codes import when both snapshot and live have [A, B] -> no false conflict & out-of-scope B preserved
+    const scopedSame = await store.importFromSnapshot("qda-snap-edge", {
+      snapshot_id: zhSnap.snapshot_id,
+      code_ids: [cA.code_id],
+      conflict_policy: "stage",
+    });
+    expect(scopedSame.skipped_identical).toBe(2);
+    expect(scopedSame.staged_conflicts).toBe(0);
+
+    // Modify second quotation to drop A (keep only B), then scoped overwrite for A -> B must stay intact!
+    await store.upsertCoding("qda-snap-edge", {
+      source_id: src.meta.source_id,
+      quotation_id: second.quotation.quotation_id,
+      code_ids: [cB.code_id],
+      memo: "第二处新备忘",
+    });
+    const scopedOverwrite = await store.importFromSnapshot("qda-snap-edge", {
+      snapshot_id: zhSnap.snapshot_id,
+      code_ids: [cA.code_id],
+      conflict_policy: "overwrite",
+    });
+    expect(scopedOverwrite.overwritten_codings).toBe(1);
+    const secondAfterScoped = store
+      .listCodings("qda-snap-edge", src.meta.source_id)
+      .find((c) => c.quotation_id === second.quotation.quotation_id)!;
+    expect(new Set(secondAfterScoped.code_ids)).toEqual(new Set([cA.code_id, cB.code_id]));
+    expect(secondAfterScoped.memo).toBe("第二处新备忘");
+
+    // 3. Duplicate text spans with different prefix/suffix: delete first quotation, import snapshot -> restores first without touching second
+    await store.deleteCoding("qda-snap-edge", first.coding.coding_id);
+    expect(store.listQuotations("qda-snap-edge", src.meta.source_id)).toHaveLength(1);
+    const restoredDup = await store.importFromSnapshot("qda-snap-edge", {
+      snapshot_id: zhSnap.snapshot_id,
+      conflict_policy: "skip",
+    });
+    expect(restoredDup.imported_codings).toBe(1);
+    expect(store.listQuotations("qda-snap-edge", src.meta.source_id)).toHaveLength(2);
+    const secondAfterDupImport = store
+      .listCodings("qda-snap-edge", src.meta.source_id)
+      .find((c) => c.quotation_id === second.quotation.quotation_id)!;
+    expect(secondAfterDupImport.memo).toBe("第二处新备忘");
+
+    // 4. Full merge_conflict adoption: snapshot has [A, B] + "旧备忘", live has [C] + "新备忘"
+    await store.upsertCoding("qda-snap-edge", {
+      source_id: src.meta.source_id,
+      quotation_id: first.quotation.quotation_id,
+      code_ids: [cC.code_id],
+      memo: "新备忘",
+    });
+    const staged = await store.importFromSnapshot("qda-snap-edge", {
+      snapshot_id: zhSnap.snapshot_id,
+      conflict_policy: "stage",
+    });
+    expect(staged.staged_conflicts).toBeGreaterThanOrEqual(1);
+    const conflictForFirst = store
+      .listStagingItems("qda-snap-edge", { source_id: src.meta.source_id, status: "pending" })
+      .find((item) => item.kind === "merge_conflict" && item.target && "quotation_id" in item.target && item.target.quotation_id === first.quotation.quotation_id)!;
+    expect(conflictForFirst).toBeDefined();
+
+    const approved = await store.decideStagingItem("qda-snap-edge", conflictForFirst.staging_id, {
+      action: "approve",
+    });
+    expect(new Set(approved.applied_coding?.code_ids)).toEqual(new Set([cA.code_id, cB.code_id]));
+    expect(approved.applied_coding?.memo).toBe("旧备忘");
+    expect(approved.previous_coding?.code_ids).toEqual([cC.code_id]);
+    expect(approved.previous_coding?.memo).toBe("新备忘");
+  });
 });

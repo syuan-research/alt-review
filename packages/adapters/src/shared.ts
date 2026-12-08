@@ -164,23 +164,25 @@ export function toolCall(
   };
 }
 
-const MAPPED_BULK_KEYS = new Set([
+const MAPPED_MESSAGE_KEYS = new Set([
   "content", "text", "parts", "thinking", "reasoning", "reasoning_content",
-  "summary", "output", "result", "arguments", "args", "input", "parameters",
+  "summary", "arguments", "args", "input", "parameters",
   "tool_calls", "toolCalls", "messages", "tools",
 ]);
+const MAPPED_RESULT_KEYS = new Set([...MAPPED_MESSAGE_KEYS, "output", "result"]);
 
 /**
  * Strip already-projected bulk text/argument fields from a raw record so ordinary blocks
- * keep lightweight unmapped metadata (e.g. `stopReason`, `extra`, `step_index`) without
- * duplicating multi-kilobyte message/tool payloads inside `blocks.jsonl`.
+ * keep lightweight unmapped metadata (e.g. `stopReason`, `extra`, `step_index`, or an
+ * unprojected `image_generation_call.result`) without duplicating multi-kilobyte payloads.
  */
-export function compactMeta(value: OpenFields): OpenFields | undefined {
+export function compactMeta(value: OpenFields, stripResult = false): OpenFields | undefined {
+  const drop = stripResult ? MAPPED_RESULT_KEYS : MAPPED_MESSAGE_KEYS;
   const out: OpenFields = {};
   for (const [key, raw] of Object.entries(value)) {
-    if (MAPPED_BULK_KEYS.has(key)) continue;
+    if (drop.has(key)) continue;
     if ((key === "message" || key === "payload") && raw && typeof raw === "object" && !Array.isArray(raw)) {
-      const nested = compactMeta(raw as OpenFields);
+      const nested = compactMeta(raw as OpenFields, stripResult);
       if (nested) out[key] = nested;
       continue;
     }
@@ -202,8 +204,8 @@ export function emitMessage(blocks: Blocks, row: JsonlRow, value: OpenFields, id
     thinking_level: str(value.thinking_level ?? value.thinkingLevel) ?? null,
   };
   const body = value.content ?? value.text ?? value.parts ?? str(value.message);
-  const lightweightMeta = compactMeta(row.value);
   if (speaker === "tool") {
+    const lightweightMeta = compactMeta(row.value, true);
     blocks.add({
       ...common, ...metrics(value), block_id: id, kind: "tool_result", role: "tool",
       content: text(value.output ?? value.result ?? body ?? value),
@@ -214,6 +216,7 @@ export function emitMessage(blocks: Blocks, row: JsonlRow, value: OpenFields, id
     });
     return;
   }
+  const lightweightMeta = compactMeta(row.value, false);
   const thinking = text(value.thinking ?? value.reasoning ?? value.reasoning_content);
   const message = text(body);
   const calls = array(value.tool_calls ?? value.toolCalls);

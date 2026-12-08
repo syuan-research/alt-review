@@ -334,7 +334,8 @@ async function api(
       const selected = text(input.confirmed_code_id ?? undefined);
       const confirmed = action === "approve" ? selected ?? item.suggested_code_id ?? undefined
         : action === "reassign" ? selected : undefined;
-      const appliesCoding = action !== "dismiss" &&
+      const isMergeConflictApprove = item.kind === "merge_conflict" && action === "approve";
+      const appliesCoding = action !== "dismiss" && !isMergeConflictApprove &&
         (action === "reassign" || item.kind === "code_suggestion" || confirmed || (item.target && item.suggested_code_name));
       if (appliesCoding) {
         if (!confirmed) throw new InputError("Select or create a Code and supply its confirmed_code_id.", 409);
