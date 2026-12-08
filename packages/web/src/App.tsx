@@ -36,6 +36,7 @@ import {
   ShortcutsHelpPopover,
   SnapshotPopover,
   StagingCodeResolvePopover,
+  WorkingDocPopover,
 } from "./components/InlinePopovers.js";
 import { LeftCodeTree } from "./components/LeftCodeTree.js";
 import { LeftSourceNav } from "./components/LeftSourceNav.js";
@@ -44,13 +45,18 @@ import { DocHeader, TurnRow, type TurnAnnotationItem } from "./components/TurnSt
 import {
   buildCodingByQuotation,
   buildQuotationLookup,
+  describeQuotationTarget,
   extractSelectionTarget,
   groupBlocksByTurn,
   MUTED_CODE_COLORS,
   resolveStagingTarget,
   targetTouchesTurn,
+  type TurnGroup,
   type UndoEntry,
 } from "./utils.js";
+
+const EMPTY_ANNOTATIONS: TurnAnnotationItem[] = [];
+const EMPTY_STAGING: ResolvedStagingItem[] = [];
 
 interface PendingSelectionState {
   target: TextSpanTarget;
@@ -135,6 +141,15 @@ export const App: React.FC = () => {
   const [snapshots, setSnapshots] = useState<SnapshotMeta[]>([]);
   const [searchOpen, setSearchOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [workingDocOpen, setWorkingDocOpen] = useState(false);
+  const [workingDocState, setWorkingDocState] = useState<{
+    path: string | null;
+    exists: boolean;
+    content: string;
+    truncated: boolean;
+    size_bytes: number;
+  } | null>(null);
+  const [workingDocLoading, setWorkingDocLoading] = useState(false);
 
   // ---- Undo & Toast ----
   const [undoStack, setUndoStack] = useState<UndoEntry[]>([]);
@@ -187,6 +202,57 @@ export const App: React.FC = () => {
   const wholeSourceAnnotations = useMemo(
     () => allAnnotations.filter((a) => a.quotation.target.kind === "whole_source"),
     [allAnnotations],
+  );
+
+  // Precompute per-turn annotation & staging maps so TurnRow's React.memo stays intact on unrelated state changes!
+  const annotationsByTurn = useMemo(() => {
+    const map = new Map<number, TurnAnnotationItem[]>();
+    if (turns.length === 0 || allAnnotations.length === 0) return map;
+    for (const ann of allAnnotations) {
+      if (ann.quotation.target.kind === "whole_source") continue;
+      for (const t of turns) {
+        if (targetTouchesTurn(ann.quotation.target, t.turn_idx, blockToTurn)) {
+          const list = map.get(t.turn_idx);
+          if (list) list.push(ann);
+          else map.set(t.turn_idx, [ann]);
+        }
+      }
+    }
+    return map;
+  }, [turns, allAnnotations, blockToTurn]);
+
+  const pendingStagingByTurn = useMemo(() => {
+    const map = new Map<number, ResolvedStagingItem[]>();
+    if (turns.length === 0 || staging.length === 0) return map;
+    const firstTurnIdx = turns[0].turn_idx;
+    for (const st of staging) {
+      if (st.status !== "pending") continue;
+      const target = resolveStagingTarget(st, quotationMap);
+      if (!target || target.kind === "whole_source") {
+        const list = map.get(firstTurnIdx);
+        if (list) list.push(st);
+        else map.set(firstTurnIdx, [st]);
+        continue;
+      }
+      for (const t of turns) {
+        if (targetTouchesTurn(target, t.turn_idx, blockToTurn)) {
+          const list = map.get(t.turn_idx);
+          if (list) list.push(st);
+          else map.set(t.turn_idx, [st]);
+        }
+      }
+    }
+    return map;
+  }, [turns, staging, quotationMap, blockToTurn]);
+
+  const pendingSpanTurn = useMemo(
+    () => (pendingSelection ? (blockToTurn.get(pendingSelection.target.block_id) ?? null) : null),
+    [pendingSelection, blockToTurn],
+  );
+
+  const activeProjectConfig = useMemo(
+    () => projects.find((p) => p.slug === activeSlug) ?? null,
+    [projects, activeSlug],
   );
 
   // Live-sync turnOutline code_colors & pending_ai_count from current annotations without rebuilding `blocks`
@@ -451,21 +517,121 @@ export const App: React.FC = () => {
   );
 
   const handleImportPath = useCallback(
-    async (filePath: string, importMarks: boolean) => {
+    async (filePath: string, importMarks: boolean, archiveRaw: boolean) => {
       if (!activeSlug) return;
       try {
         const res = await api.importPath(activeSlug, {
           path: filePath,
           import_marks: importMarks,
+          ...(archiveRaw ? { archive_raw: true } : {}),
         });
         await loadProjectMeta(activeSlug);
         await loadFullSource(activeSlug, res.meta.source_id);
-        showToast(`已导入：${res.meta.title}`);
+        const rawNote = res.raw_archive?.archived_path
+          ? "（已归档原件到 raw-library）"
+          : res.raw_archive?.skipped_reason === "multi_session_sqlite_skipped"
+            ? "（多会话 SQLite 库未整库复制）"
+            : "";
+        showToast(`已导入：${res.meta.title}${rawNote}`);
       } catch (err) {
         showToast(err instanceof Error ? err.message : "导入失败", true);
       }
     },
     [activeSlug, loadProjectMeta, loadFullSource, showToast],
+  );
+
+  const copyTextToClipboard = useCallback(
+    async (payload: string, label: string) => {
+      try {
+        if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(payload);
+        } else {
+          const ta = document.createElement("textarea");
+          ta.value = payload;
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand("copy");
+          document.body.removeChild(ta);
+        }
+        showToast(`已复制${label}给外部代理`);
+      } catch {
+        showToast("复制失败，请检查浏览器剪贴板权限", true);
+      }
+    },
+    [showToast],
+  );
+
+  const handleCopySourceRef = useCallback(() => {
+    if (!activeSlug || !sourceMeta) return;
+    const text = `Tracecraft context: project=${activeSlug}, source=${sourceMeta.source_id} ("${sourceMeta.title}"), turns=1..${sourceMeta.turn_count}\nUse the tracecraft CLI/skill to inspect this Source and its current Codings.`;
+    void copyTextToClipboard(text, "轨迹定位");
+  }, [activeSlug, sourceMeta, copyTextToClipboard]);
+
+  const handleCopyTurnRef = useCallback(
+    (turn: TurnGroup) => {
+      if (!activeSlug || !sourceMeta || turn.blocks.length === 0) return;
+      const firstId = turn.blocks[0].block_id;
+      const lastId = turn.blocks[turn.blocks.length - 1].block_id;
+      const text = `Tracecraft context: project=${activeSlug}, source=${sourceMeta.source_id} ("${sourceMeta.title}"), turns=${turn.turn_idx} (blocks ${firstId}..${lastId})\nUse \`tracecraft show ${sourceMeta.source_id} --turns ${turn.turn_idx} --project ${activeSlug}\` to read this turn.`;
+      void copyTextToClipboard(text, `轮次 #${turn.turn_idx} 定位`);
+    },
+    [activeSlug, sourceMeta, copyTextToClipboard],
+  );
+
+  const handleCopyQuotationRef = useCallback(
+    (item: TurnAnnotationItem) => {
+      if (!activeSlug || !sourceMeta) return;
+      const codeNames = item.coding.code_ids.map((id) => codeMap.get(id)?.name ?? id);
+      const targetDesc = describeQuotationTarget(item.quotation.target, blockToTurn);
+      const memoPart = item.coding.memo ? `, memo=${JSON.stringify(item.coding.memo)}` : "";
+      const text = `Tracecraft context: project=${activeSlug}, source=${sourceMeta.source_id} ("${sourceMeta.title}"), quotation=${item.quotation.quotation_id} (${targetDesc}), codes=[${codeNames.join(", ")}]${memoPart}`;
+      void copyTextToClipboard(text, "片段与编码定位");
+    },
+    [activeSlug, sourceMeta, codeMap, blockToTurn, copyTextToClipboard],
+  );
+
+  const loadWorkingDoc = useCallback(
+    async (slug: string) => {
+      setWorkingDocLoading(true);
+      try {
+        const res = await api.getWorkingDoc(slug);
+        setWorkingDocState(res);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "读取工作文档失败", true);
+      } finally {
+        setWorkingDocLoading(false);
+      }
+    },
+    [showToast],
+  );
+
+  const handleOpenWorkingDoc = useCallback(() => {
+    if (!activeSlug) return;
+    setWorkingDocOpen(true);
+    void loadWorkingDoc(activeSlug);
+  }, [activeSlug, loadWorkingDoc]);
+
+  const handleSaveProjectConfig = useCallback(
+    async (patch: { working_doc: string | null; archive_raw: boolean; raw_library_dir: string | null }) => {
+      if (!activeSlug) return;
+      try {
+        const updated = await api.updateProject(activeSlug, {
+          fields: {
+            working_doc: patch.working_doc,
+            archive_raw: patch.archive_raw,
+            raw_library_dir: patch.raw_library_dir,
+          },
+        });
+        setProjects((prev) => prev.map((p) => (p.slug === updated.slug ? updated : p)));
+        await loadWorkingDoc(activeSlug);
+        showToast("已保存项目工作文档与原件库配置");
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "保存项目配置失败", true);
+      }
+    },
+    [activeSlug, loadWorkingDoc, showToast],
   );
 
   const handleUpdateSourceState = useCallback(
@@ -1265,15 +1431,26 @@ export const App: React.FC = () => {
             </span>
           </button>
           {activeSlug && (
-            <button
-              type="button"
-              className="w-pill"
-              data-testid="snapshot-btn"
-              onClick={(e) => void openSnapshotsPopover(e.currentTarget.getBoundingClientRect())}
-              title="保存或恢复轻量 QDA 快照"
-            >
-              快照
-            </button>
+            <>
+              <button
+                type="button"
+                className="w-pill"
+                data-testid="snapshot-btn"
+                onClick={(e) => void openSnapshotsPopover(e.currentTarget.getBoundingClientRect())}
+                title="保存或恢复轻量 QDA 快照"
+              >
+                快照
+              </button>
+              <button
+                type="button"
+                className="w-pill"
+                data-testid="working-doc-btn"
+                onClick={handleOpenWorkingDoc}
+                title="查看或配置项目工作文档（fields.working_doc）与跨设备原件库"
+              >
+                工作文档
+              </button>
+            </>
           )}
           {sourceMeta && (
             <>
@@ -1381,7 +1558,7 @@ export const App: React.FC = () => {
               <div className="empty-state">
                 <h2>Tracecraft 标注工作台</h2>
                 <p>
-                  在左侧新建或选择项目，然后点击「导入」填入本机 Alt Theory / Codex / agy / Markdown
+                  在左侧新建或选择项目，然后点击「导入」填入本机 Alt Theory / Codex / agy / ZCode / Markdown
                   轨迹路径，或使用终端运行 <code>tracecraft import &lt;path&gt;</code>。
                 </p>
               </div>
@@ -1397,20 +1574,13 @@ export const App: React.FC = () => {
                   onOpenWholeCodePicker={handleOpenWholeCodePicker}
                   onClickQuotation={handleClickQuotation}
                   onUpdateCoding={handleUpdateCodingInline}
+                  onCopySourceRef={handleCopySourceRef}
                 />
 
                 {turns.map((turn, idx) => {
                   const prevModel = idx > 0 ? turns[idx - 1].model : null;
-                  const turnAnns = allAnnotations.filter((a) =>
-                    targetTouchesTurn(a.quotation.target, turn.turn_idx, blockToTurn),
-                  );
-                  const turnStaging = staging.filter((s) => {
-                    if (s.status !== "pending") return false;
-                    const t = resolveStagingTarget(s, quotationMap);
-                    if (!t) return idx === 0;
-                    if (t.kind === "whole_source") return idx === 0;
-                    return targetTouchesTurn(t, turn.turn_idx, blockToTurn);
-                  });
+                  const turnAnns = annotationsByTurn.get(turn.turn_idx) ?? EMPTY_ANNOTATIONS;
+                  const turnStaging = pendingStagingByTurn.get(turn.turn_idx) ?? EMPTY_STAGING;
 
                   const outsideRange =
                     rangeFilter !== null &&
@@ -1434,12 +1604,12 @@ export const App: React.FC = () => {
                       codeMap={codeMap}
                       blockToTurn={blockToTurn}
                       activeQuotationId={activeQuotationId}
-                      pendingSpan={pendingSelection?.target ?? null}
+                      pendingSpan={pendingSpanTurn === turn.turn_idx ? (pendingSelection?.target ?? null) : null}
                       fullBlockCache={fullBlockCache}
                       loadingBlockIds={loadingBlockIds}
                       expandedFoldIds={expandedFoldIds}
                       onToggleFold={handleToggleFold}
-                      onLoadFullBlock={(bid) => void handleLoadFullBlock(bid)}
+                      onLoadFullBlock={handleLoadFullBlock}
                       onFocusTurn={setFocusedTurn}
                       onToggleMultiSelect={handleToggleMultiSelect}
                       onClickQuotation={handleClickQuotation}
@@ -1449,6 +1619,8 @@ export const App: React.FC = () => {
                       onApproveStaging={handleApproveStaging}
                       onReassignStaging={handleReassignStaging}
                       onDismissStaging={handleDismissStaging}
+                      onCopyTurnRef={handleCopyTurnRef}
+                      onCopyQuotationRef={handleCopyQuotationRef}
                     />
                   );
                 })}
@@ -1497,6 +1669,7 @@ export const App: React.FC = () => {
         calibration={calibration}
         onUpdateCoding={handleUpdateCodingInline}
         onDeleteCoding={handleDeleteCoding}
+        onCopyQuotationRef={handleCopyQuotationRef}
         onOpenCodePicker={openCodePicker}
         onApproveStaging={handleApproveStaging}
         onReassignStaging={handleReassignStaging}
@@ -1658,6 +1831,29 @@ export const App: React.FC = () => {
 
       {/* Shortcuts Help Popover */}
       {helpOpen && <ShortcutsHelpPopover onClose={() => setHelpOpen(false)} />}
+
+      {/* Project Working Doc & Raw Library Popover */}
+      {workingDocOpen && activeSlug && activeProjectConfig && (
+        <WorkingDocPopover
+          projectName={activeProjectConfig.name}
+          initialWorkingDoc={
+            typeof activeProjectConfig.fields?.working_doc === "string"
+              ? activeProjectConfig.fields.working_doc
+              : ""
+          }
+          initialArchiveRaw={activeProjectConfig.fields?.archive_raw === true}
+          initialRawLibraryDir={
+            typeof activeProjectConfig.fields?.raw_library_dir === "string"
+              ? activeProjectConfig.fields.raw_library_dir
+              : ""
+          }
+          docState={workingDocState}
+          loading={workingDocLoading}
+          onClose={() => setWorkingDocOpen(false)}
+          onRefresh={() => loadWorkingDoc(activeSlug)}
+          onSaveConfig={handleSaveProjectConfig}
+        />
+      )}
 
       {/* Quiet Toast */}
       {toast && (

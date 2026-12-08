@@ -236,6 +236,21 @@ it("lets the local workbench see CLI Staging appends and perform human decisions
 
     const restored = await (await api(project + "/snapshots/" + snap.snapshot_id + "/restore", { method: "POST" })).json();
     expect(restored.backup.auto).toBe(true);
+
+    // Project working_doc + raw-library archiving via REST
+    const workingDocFile = path.join(root, "coding-journal.md");
+    fs.writeFileSync(workingDocFile, "# Coding Journal\n\nTracking key themes.\n", "utf8");
+    const patchedProj = await (await api(project, request({
+      fields: { working_doc: workingDocFile, archive_raw: true },
+    }, "PATCH"))).json();
+    expect(patchedProj.fields).toMatchObject({ working_doc: workingDocFile, archive_raw: true });
+    const docResp = await (await api(project + "/working-doc")).json();
+    expect(docResp).toMatchObject({ exists: true, path: workingDocFile, truncated: false });
+    expect(docResp.content).toContain("Tracking key themes.");
+
+    const archivedImport = await (await api(project + "/import", request({ path: rollout }))).json();
+    expect(archivedImport.raw_archive?.archived_path).toMatch(/^raw-library\/codex\//);
+    expect(fs.existsSync(path.join(store.dataRoot, archivedImport.raw_archive.archived_path))).toBe(true);
   } finally {
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
     store.close();

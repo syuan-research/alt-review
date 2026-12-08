@@ -140,12 +140,46 @@ async function api(
   }
   const project = projectSlug(store, required(slug, "Project slug"));
 
+  if (!id && !resource && method === "PATCH") {
+    const input = await body(req);
+    json(res, 200, await store.updateProject(project, {
+      name: text(input.name),
+      description: input.description === null ? null : text(input.description),
+      fields: openFields(input.fields),
+    }));
+    return;
+  }
+
   if (!id && method === "GET") {
     switch (resource) {
       case undefined:
       case "summary":
         json(res, 200, store.getProjectSummary(project));
         return;
+      case "working-doc": {
+        const cfg = store.getProject(project);
+        const docPath = typeof cfg.fields?.working_doc === "string" ? cfg.fields.working_doc.trim() : "";
+        if (!docPath) {
+          json(res, 200, { path: null, exists: false, content: "", truncated: false, size_bytes: 0 });
+          return;
+        }
+        const resolved = path.isAbsolute(docPath) ? docPath : path.resolve(store.dataRoot, docPath);
+        const allowedExts = new Set([".md", ".markdown", ".txt", ".csv", ".tsv", ".json", ".yaml", ".yml"]);
+        if (!allowedExts.has(path.extname(resolved).toLowerCase())) {
+          throw new InputError("working_doc must point to a plain text/Markdown/CSV/JSON/YAML file.", 400);
+        }
+        const stat = fs.statSync(resolved, { throwIfNoEntry: false });
+        if (!stat || !stat.isFile()) {
+          json(res, 200, { path: docPath, exists: false, content: "", truncated: false, size_bytes: 0 });
+          return;
+        }
+        const MAX_DOC_BYTES = 512 * 1024;
+        const rawBuf = fs.readFileSync(resolved);
+        const truncated = rawBuf.byteLength > MAX_DOC_BYTES;
+        const content = (truncated ? rawBuf.subarray(0, MAX_DOC_BYTES) : rawBuf).toString("utf8");
+        json(res, 200, { path: docPath, exists: true, content, truncated, size_bytes: rawBuf.byteLength });
+        return;
+      }
       case "sources":
         json(res, 200, store.getProjectSummary(project).sources);
         return;
@@ -190,6 +224,8 @@ async function api(
     json(res, 200, await importPathIntoStore(store, required(input.path, "Source path"), {
       project_slug: project, adapter: text(input.adapter),
       as_new: input.as_new === true, import_marks: input.import_marks === true,
+      archive_raw: input.archive_raw === undefined ? undefined : input.archive_raw === true,
+      raw_library_dir: text(input.raw_library_dir),
     }));
     return;
   }

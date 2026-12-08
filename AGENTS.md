@@ -1,19 +1,47 @@
 # AGENTS.md — Tracecraft
 
-Tracecraft is a private local workbench for reading multi-source agent trajectories and notes, performing QDA-reliable human–AI hybrid qualitative coding, authoring evaluation questions/goldens/criteria, and calibrating human–AI reviews. **<sample-project>** is the first flagship benchmark built *with* Tracecraft, not the tool itself.
+Repository-facing instructions for coding agents working in `<workspace-root>\tracecraft` (private GitHub repo `syuan-research/tracecraft`). Do not repeat workspace-root rules from `<workspace-root>\AGENTS.md` here.
 
-## Process and Records
+## Start Here
 
-- **Engineering tradition:** Follow Alt Theory's process skills under `<private-workspace>\llm-theo-development\local-skills\` (`shuai-swe-plan`, `codebase-design`, `domain-modeling`, `architecture`, and explicit-only `wayfinder` / `grilling` / `prototype` / `implement`).
-- **Active Wayfinder map & process records (temporary home):**
-  `<research-workspace>\workstream-b-sim-user-and-eval\notes-and-status\20261208-wayfinder-tracecraft.md`
-- **Public/private code boundary:** This repository is **private** (`syuan-research/tracecraft`), yet raw personal conversation exports, participant transcripts, API keys, local SQLite indexes, and scratch runtime data must still stay **out of Git** (`.gitignore`).
+1. Read `README.md` and `packages/cli/README.md` (implemented CLI commands and REST API reference).
+2. Read `development/architecture/README.md` for implemented module boundaries and behavior contracts.
+3. For frontend UI changes, read `DESIGN.md` (v0.1 neutral consistency baseline — typography, spacing, color tokens, and UI/perf guardrails).
+4. Check the matching process records under `<research-workspace>\workstream-b-sim-user-and-eval\notes-and-status\` (`20261208-wayfinder-tracecraft.md`, active `swe-plan`) and `compound/` when provided.
+5. Check `git status` before editing and keep unrelated changes intact.
 
-## Architectural Invariants (Established)
+## Source Boundaries
 
-1. **Tool vs. benchmark separation:** Keep Tracecraft general across benchmarks and coding projects; do not hardcode <sample-project> taxonomies or personal dataset paths into core logic.
-2. **Source-of-truth storage:** Human- and agent-readable plain files (Markdown / JSONL) are the durable source of truth (syncable across machines via OneDrive); SQLite is a local, rebuildable query/index layer and must never be synced live across machines.
-3. **First-class trajectory span:** Support spans (turn ranges / episodes) embedded inside long multi-turn trajectories with full preceding context and per-message model identity, alongside plain Markdown notes.
-4. **CLI-first local agent bridge:** Do not build a hosted/subscription-backed LLM backend into the app. Expose a stable-ID `tracecraft` CLI + companion Agent Skill so any local subscribed coding agent can inspect context and write AI suggestions into a reviewable staging layer.
-5. **Calibration signal discipline:** Record clean confirmation deltas (AI original suggestion vs. user-confirmed state + optional note) upon explicit user approval/save; do not log noisy intermediate drag/edit events.
-6. **Impeccable isolation:** The machine-level `IMPECCABLE_CONTEXT_DIR` env var may point to Alt Theory's working set (`llm-theo-development/impeccable`). When running Impeccable for Tracecraft, explicitly override `IMPECCABLE_CONTEXT_DIR` (or clear it so Impeccable reads Tracecraft's own project directory) and never modify Alt Theory's Impeccable files.
+- `packages/core/` (`@tracecraft/core`): durable plain-file `WorkspaceStore` (YAML / JSON / JSONL under `<dataRoot>/projects/<slug>/`), 3-level Quotation anchoring, QDA `snapshots/`, `buildTurnOutline`, and local rebuildable `node:sqlite` FTS5 + P90 index.
+- `packages/adapters/` (`@tracecraft/adapters`): lossless two-stage multi-harness adapters (`alt-theory`, `codex`, `agy`, `zcode`, `markdown`, `generic-jsonl`), `compactMeta` stripping, and optional SHA-256 `raw-library/` archiving.
+- `packages/cli/` (`@tracecraft/cli`): compact-JSON `tracecraft` CLI and local HTTP server (`serve`) hosting `packages/web/dist`.
+- `packages/web/` (`@tracecraft/web`): React + Vite local annotation workbench (`styles.css` tokens + `TurnStream` / `RightRail` / `CoupledNavPair` / `InlinePopovers` + Playwright E2E in `packages/web/e2e/run-e2e.mjs`).
+- `skills/tracecraft/SKILL.md`: companion Agent Skill for external Coding Agents.
+- `development/architecture/`: implemented system map and module behavior contracts (facts verifiable in code only; proposed plans stay outside this repo).
+
+## Checks
+
+Always use `pnpm` (Node >= 22.15, built-in `node:sqlite`); never run `npm install` at the root.
+
+```bash
+pnpm install --frozen-lockfile
+pnpm typecheck
+pnpm build
+pnpm test
+```
+
+For frontend changes, also run the Playwright E2E suite after `pnpm build`:
+
+```bash
+node packages/web/e2e/run-e2e.mjs
+```
+
+## Safety, Privacy, and Anti-Drift Discipline
+
+1. **Zero real personal data in Git:** Although this repository is private, never commit real personal transcripts, participant material, `.sqlite` indexes, API keys, or machine-specific runtime data. All test fixtures must be synthetic.
+2. **Windows OneDrive test isolation:** On Windows, `OneDrive` and `OneDriveConsumer` may coexist with case-insensitive keys; tests that override workspace resolution must strip existing `/^(onedrive|tracecraft_)/i` env keys and never write into real OneDrive `tracecraft-data-collection/`.
+3. **Tool vs. benchmark separation:** Keep Tracecraft general across benchmarks and QDA projects; never hardcode <sample-project> taxonomies or personal dataset paths into core logic.
+4. **Plain-file source of truth:** Human- and agent-readable plain files in `<dataRoot>` are the durable source of truth; `index.sqlite` is local and rebuildable, never synced via OneDrive.
+5. **CLI-first local agent bridge:** Do not build a hosted LLM backend into Tracecraft. External agents read via `tracecraft` CLI and propose into append-only `staging.jsonl` without overwriting human `codings.jsonl`.
+6. **Impeccable isolation:** Machine-level `IMPECCABLE_CONTEXT_DIR` may point to Alt Theory (`llm-theo-development/impeccable`). When running Impeccable for Tracecraft, explicitly override/clear `IMPECCABLE_CONTEXT_DIR` and never touch Alt Theory's Impeccable files.
+7. **Truth hierarchy:** Implemented behavior is governed by live code, `packages/cli/README.md`, and `development/architecture/`. Earlier pre-implementation contracts (such as `t3-backend-and-cli-contract-v3.md`) are historical inputs and must never override live code or the Owner's current intent.

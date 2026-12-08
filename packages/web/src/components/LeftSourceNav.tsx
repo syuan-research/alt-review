@@ -15,7 +15,7 @@ interface LeftSourceNavProps {
   activeSlug: string | null;
   onSelectProject: (slug: string) => void;
   onCreateProject: (name: string) => Promise<void>;
-  onImportPath: (filePath: string, importMarks: boolean) => Promise<void>;
+  onImportPath: (filePath: string, importMarks: boolean, archiveRaw: boolean) => Promise<void>;
   sources: SourceListItemDto[];
   activeSourceId: string | null;
   onSelectSource: (sourceId: string) => void;
@@ -55,6 +55,7 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
     const [showImport, setShowImport] = useState(false);
     const [importPathVal, setImportPathVal] = useState("");
     const [importMarks, setImportMarks] = useState(true);
+    const [archiveRaw, setArchiveRaw] = useState(false);
     const [busy, setBusy] = useState(false);
 
     const filteredSources = sources.filter((s) => {
@@ -91,7 +92,7 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
       if (!importPathVal.trim() || busy) return;
       setBusy(true);
       try {
-        await onImportPath(importPathVal.trim(), importMarks);
+        await onImportPath(importPathVal.trim(), importMarks, archiveRaw);
         setImportPathVal("");
         setShowImport(false);
       } finally {
@@ -186,7 +187,7 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
               <form className="inline-panel-box" onSubmit={handleImport}>
                 <input
                   className="flat-input"
-                  placeholder="本机会话目录或文件路径"
+                  placeholder="本机轨迹路径（或 ZCode 路径::会话ID）"
                   value={importPathVal}
                   onChange={(e) => setImportPathVal(e.target.value)}
                   autoFocus
@@ -198,6 +199,17 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
                     onChange={(e) => setImportMarks(e.target.checked)}
                   />
                   同步导入 Alt Theory 书签
+                </label>
+                <label
+                  style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 11, color: "var(--text-2)" }}
+                  title="将原始文件去重拷入 raw-library/ 并记相对路径，方便跨 Win/Mac 使用"
+                >
+                  <input
+                    type="checkbox"
+                    checked={archiveRaw}
+                    onChange={(e) => setArchiveRaw(e.target.checked)}
+                  />
+                  保留原文件副本到 raw-library（跨设备）
                 </label>
                 <div style={{ display: "flex", gap: 4, justifyContent: "flex-end" }}>
                   <button type="button" className="flat-btn" onClick={() => setShowImport(false)}>

@@ -1,11 +1,29 @@
 ---
 name: tracecraft
-description: Read Tracecraft Sources and propose qualitative Coding in Staging. Use when asked to find evidence in a Tracecraft project, apply its Codebook, or review earlier Sources after a Code changes.
+description: Import local agent sessions/notes into Tracecraft, read Sources and project working docs, compare QDA snapshots, and propose qualitative Coding in Staging. Use when asked to import a conversation into Tracecraft, find evidence in a project, apply or critique its Codebook, or review earlier Sources after a Code changes.
 ---
 
 # Tracecraft
 
-Use the project's Codebook to connect a consequential observation to a Quotation the reviewer can inspect. Read enough of the Source to judge the observation in context.
+Use the project's Codebook to connect a consequential observation to a Quotation the reviewer can inspect. Read enough of the Source to judge the observation in context. If `project.yaml` defines `fields.working_doc`, read that file too when resuming work or evaluating Codes.
+
+## Import Local Sessions
+
+Create a project with `tracecraft init "<Name>"` when needed. Import a file or directory with:
+
+```sh
+tracecraft import "<path>" --project "<slug>" --archive-raw
+```
+
+`--archive-raw` saves a deduplicated raw copy under `<data-dir>/raw-library/` (or `fields.raw_library_dir`) for cross-machine Windows/macOS use, while automatically skipping shared multi-session SQLite files.
+
+Common local session locations when the user asks to import a recent conversation without giving a path:
+- **Codex**: `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` (`.jsonl.zst` archives under `~/.codex/archived_sessions/`)
+- **Antigravity (`agy`)**: `~/.gemini/antigravity-cli/brain/<uuid>/.system_generated/logs/transcript_full.jsonl` (prefer `transcript_full.jsonl` over `transcript.jsonl`)
+- **ZCode**: `~/.zcode` or `~/.zcode/cli/db/db.sqlite` — run without `::<session-id>` first to list recent IDs, then import `"<store-path>::<session-id>" --adapter zcode`
+- **Alt Theory / Markdown**: pass the session folder, `.jsonl`, or `.md` file directly (add `--import-marks` for Alt Theory bookmarks)
+
+When locating a session on behalf of the user, confirm the matched title/timestamp before importing if multiple candidates look plausible.
 
 ## Read the Source
 

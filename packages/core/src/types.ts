@@ -22,6 +22,12 @@ export interface RawFileRef {
   line?: number;
   end_line?: number;
   entry_id?: string;
+  /** Original machine-local path before optional raw-library archiving. */
+  original_path?: string;
+  /** Portable relative (or configured raw-library) path to the archived raw copy. */
+  archived_path?: string;
+  /** SHA-256 hex digest of the archived raw file. */
+  sha256?: string;
 }
 
 /**

@@ -20,11 +20,18 @@
   --surface: #ffffff;
   --hairline: #d9d9dc;
   --hairline-soft: #e6e6e8;
+  --hairline-strong: #d4d4d8;
   --hover: #e4e4e7;
+  --hover-soft: #e7e7ea;
   --active-row: #dfdfe2;
+  --pill-bar: #c2c1c5;
+  --muted-tick: #c5c5c9;
+  --muted-tick-hover: #9b9a9f;
 
   /* Muted semantic accents */
   --steel: #466a94;
+  --steel-hover: #3a5a7f;
+  --steel-active: #31537a;
   --steel-soft: rgba(70, 106, 148, 0.10);
   --ai-ground: #eff4fa;
   --ai-border: #d7e3f0;
@@ -40,6 +47,22 @@
   --hl-bg: rgba(184, 134, 42, 0.17);
   --hl-line: #b8862a;
   --pending-hl: rgba(70, 106, 148, 0.24);
+
+  /* 6-step typography scale (v0.1 neutral baseline) */
+  --fs-xs: 11px;
+  --fs-sm: 12px;
+  --fs-base: 13.5px;
+  --fs-md: 15px;
+  --fs-lg: 17px;
+  --fs-xl: 19px;
+
+  /* Spacing rhythm */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
 
   --shadow-pop: 0 6px 22px rgba(31, 30, 26, 0.10), 0 1px 3px rgba(31, 30, 26, 0.06);
   --shadow-card: 0 1px 2px rgba(31, 30, 26, 0.05);
@@ -60,7 +83,7 @@ body,
   background: var(--canvas);
   color: var(--ink);
   font-family: var(--font-ui);
-  font-size: 13.5px;
+  font-size: var(--fs-base);
   line-height: 1.62;
   -webkit-font-smoothing: antialiased;
 }
@@ -152,7 +175,7 @@ button:disabled {
   width: 3px;
   height: 36px;
   border-radius: 2px;
-  background: #c2c1c5;
+  background: var(--pill-bar);
   margin: auto 0;
 }
 
@@ -162,7 +185,7 @@ button:disabled {
 
 .fold-vert-label {
   writing-mode: vertical-rl;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   letter-spacing: 0.08em;
   color: var(--text-3);
 }
@@ -236,7 +259,7 @@ button:disabled {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   font-weight: 600;
   color: var(--text-2);
   flex-shrink: 0;
@@ -257,7 +280,7 @@ button:disabled {
 
 .mod-cnt {
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: var(--fs-xs);
   font-weight: 400;
   color: var(--text-3);
 }
@@ -271,7 +294,7 @@ button:disabled {
   height: 20px;
   padding: 0 5px;
   border-radius: 3px;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--text-2);
   display: inline-flex;
   align-items: center;
@@ -279,7 +302,7 @@ button:disabled {
 }
 
 .micro-btn:hover {
-  background: #dadadd;
+  background: var(--hairline);
   color: var(--ink);
 }
 
@@ -311,7 +334,7 @@ button:disabled {
   border: 1px solid var(--hairline);
   border-radius: 4px;
   background: var(--canvas);
-  font-size: 12px;
+  font-size: var(--fs-sm);
   outline: none;
   min-width: 0;
 }
@@ -328,7 +351,7 @@ button:disabled {
   border: 1px solid var(--hairline);
   border-radius: 4px;
   background: var(--canvas);
-  font-size: 12px;
+  font-size: var(--fs-sm);
   outline: none;
   min-width: 0;
 }
@@ -339,7 +362,7 @@ button:disabled {
   border-radius: 4px;
   border: 1px solid var(--hairline);
   background: var(--canvas);
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   color: var(--text-2);
   white-space: nowrap;
   display: inline-flex;
@@ -356,12 +379,12 @@ button:disabled {
 .flat-btn.primary {
   background: var(--steel);
   border-color: var(--steel);
-  color: #fff;
+  color: var(--surface);
 }
 
 .flat-btn.primary:hover {
-  background: #3a5a7f;
-  color: #fff;
+  background: var(--steel-hover);
+  color: var(--surface);
 }
 
 .flat-btn.danger:hover {
@@ -377,7 +400,7 @@ button:disabled {
 }
 
 .filter-chip {
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--text-2);
   padding: 1px 6px;
   border-radius: 3px;
@@ -401,7 +424,7 @@ button:disabled {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   color: var(--text-2);
   cursor: pointer;
   white-space: nowrap;
@@ -431,7 +454,7 @@ button:disabled {
 
 .f-row .meta {
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: var(--fs-xs);
   color: var(--text-3);
   flex-shrink: 0;
 }
@@ -462,7 +485,7 @@ button:disabled {
   top: 0;
   bottom: 0;
   width: 1px;
-  background: #d4d4d8;
+  background: var(--hairline-strong);
 }
 
 .inline-panel-box {
@@ -474,7 +497,7 @@ button:disabled {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
 }
 
 .color-swatches {
@@ -521,7 +544,7 @@ button:disabled {
   padding: 3px 5px;
   border-radius: 6px;
   border: 1px solid var(--hairline-soft);
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   color: var(--text-2);
   user-select: none;
 }
@@ -529,7 +552,7 @@ button:disabled {
 .w-progress {
   padding: 0 6px;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--text-3);
   white-space: nowrap;
 }
@@ -538,7 +561,7 @@ button:disabled {
   height: 22px;
   padding: 0 7px;
   border-radius: 4px;
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   color: var(--text-2);
   display: inline-flex;
   align-items: center;
@@ -594,7 +617,7 @@ button:disabled {
   border: 1px solid var(--hairline);
   border-radius: 8px;
   box-shadow: var(--shadow-pop);
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--ink-soft);
 }
 
@@ -642,7 +665,7 @@ button:disabled {
 }
 
 .doc-kicker {
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   color: var(--text-3);
   display: flex;
   align-items: center;
@@ -653,7 +676,7 @@ button:disabled {
 
 .outlier-pill {
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: var(--fs-xs);
   color: var(--c-plum);
   background: rgba(110, 86, 136, 0.09);
   padding: 0 6px;
@@ -661,7 +684,7 @@ button:disabled {
 }
 
 .drift-pill {
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--c-ochre);
   background: rgba(168, 122, 40, 0.11);
   padding: 0 6px;
@@ -669,7 +692,7 @@ button:disabled {
 }
 
 .warn-pill {
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--c-red);
   background: rgba(168, 74, 66, 0.10);
   padding: 0 6px;
@@ -686,7 +709,7 @@ button:disabled {
 
 .doc-title {
   margin: 0;
-  font-size: 19px;
+  font-size: var(--fs-xl);
   font-weight: 600;
   letter-spacing: -0.015em;
   color: var(--ink);
@@ -705,7 +728,7 @@ button:disabled {
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
-  font-size: 12px;
+  font-size: var(--fs-sm);
 }
 
 /* Quiet muted code chips */
@@ -715,7 +738,7 @@ button:disabled {
   gap: 5px;
   padding: 1px 7px;
   border-radius: 3px;
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   background: var(--panel-soft);
   color: var(--ink-soft);
   cursor: pointer;
@@ -727,7 +750,7 @@ button:disabled {
 
 .chip .rm {
   color: var(--text-3);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   padding: 0 1px;
 }
 
@@ -736,7 +759,7 @@ button:disabled {
 }
 
 .chip-add {
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   color: var(--text-3);
   padding: 1px 6px;
   border-radius: 3px;
@@ -772,7 +795,7 @@ button:disabled {
 
 /*
  * Rule 3: Squint-distinguishable User vs Assistant.
- * - User turns get subtle soft light-grey ground (`#f1f1f3`).
+ * - User turns get subtle soft light-grey ground (`var(--user-ground)`).
  * - Assistant turns sit on clean canvas (`transparent`).
  * - Focused turn uses LOCAL cue (bold role + tiny steel indicator icon), NOT background hijacking!
  */
@@ -816,7 +839,7 @@ button:disabled {
   row-gap: 2px;
   column-gap: 8px;
   margin-bottom: 5px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
 }
 
 .t-head-l {
@@ -832,13 +855,13 @@ button:disabled {
   display: inline-flex;
   align-items: center;
   color: var(--steel);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   line-height: 1;
 }
 
 .t-role {
   font-weight: 550;
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   color: var(--text-2);
   white-space: nowrap;
   flex-shrink: 0;
@@ -854,7 +877,7 @@ button:disabled {
 }
 
 .turn-main.focused .t-role.user {
-  color: #31537a;
+  color: var(--steel-active);
 }
 
 .t-head-r {
@@ -868,7 +891,7 @@ button:disabled {
 
 .t-meta {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--text-3);
   white-space: nowrap;
   overflow: hidden;
@@ -887,7 +910,7 @@ button:disabled {
 }
 
 .t-op {
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   color: var(--text-3);
   padding: 1px 6px;
   border-radius: 3px;
@@ -902,7 +925,7 @@ button:disabled {
 
 /* Prose body aligned strictly with `.t-head` left edge */
 .t-prose {
-  font-size: 14.2px;
+  font-size: var(--fs-md);
   line-height: 1.72;
   color: var(--ink);
   word-break: break-word;
@@ -926,9 +949,9 @@ button:disabled {
   color: var(--ink);
 }
 
-.t-prose h1 { font-size: 17px; }
-.t-prose h2 { font-size: 15.5px; }
-.t-prose h3 { font-size: 14.5px; }
+.t-prose h1 { font-size: var(--fs-lg); }
+.t-prose h2 { font-size: var(--fs-md); }
+.t-prose h3 { font-size: var(--fs-md); }
 
 .t-prose ul,
 .t-prose ol {
@@ -949,7 +972,7 @@ button:disabled {
 
 .t-prose code {
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   background: rgba(31, 30, 26, 0.055);
   padding: 1px 4px;
   border-radius: 3px;
@@ -963,7 +986,7 @@ button:disabled {
   border-radius: 5px;
   overflow-x: auto;
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--fs-sm);
   line-height: 1.5;
   color: var(--ink-soft);
 }
@@ -999,7 +1022,7 @@ mark.pending-highlight {
   border-radius: 4px;
   background: rgba(168, 122, 40, 0.10);
   color: var(--c-ochre);
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   display: flex;
   align-items: center;
   gap: 6px;
@@ -1013,7 +1036,7 @@ mark.pending-highlight {
 
 .fold-btn {
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   color: var(--text-2);
   padding: 2px 6px;
   margin-left: -6px;
@@ -1038,7 +1061,7 @@ mark.pending-highlight {
   background: var(--surface);
   border-left: 2px solid var(--hairline);
   border-radius: 0 4px 4px 0;
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   line-height: 1.58;
   color: var(--ink-soft);
   white-space: pre-wrap;
@@ -1049,7 +1072,7 @@ mark.pending-highlight {
 
 .fold-body.mono {
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   overflow-x: auto;
 }
 
@@ -1061,7 +1084,7 @@ mark.pending-highlight {
   gap: 8px;
   padding-top: 6px;
   border-top: 1px solid var(--hairline-soft);
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   color: var(--text-2);
 }
 
@@ -1071,7 +1094,7 @@ mark.pending-highlight {
   align-items: center;
   gap: 10px;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--text-3);
 }
 
@@ -1098,7 +1121,7 @@ mark.pending-highlight {
   background: var(--ai-ground);
   border: 1px solid var(--ai-border);
   border-radius: 6px;
-  font-size: 12.2px;
+  font-size: var(--fs-sm);
   color: var(--ink-soft);
 }
 
@@ -1116,7 +1139,7 @@ mark.pending-highlight {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   font-weight: 600;
   color: var(--ai-ink);
   min-width: 0;
@@ -1124,7 +1147,7 @@ mark.pending-highlight {
 }
 
 .ai-card-rationale {
-  font-size: 12.2px;
+  font-size: var(--fs-sm);
   line-height: 1.5;
   color: var(--ink-soft);
 }
@@ -1136,7 +1159,7 @@ mark.pending-highlight {
 }
 
 .ai-btn {
-  font-size: 11px;
+  font-size: var(--fs-xs);
   padding: 2px 7px;
   border-radius: 4px;
   border: 1px solid var(--ai-border);
@@ -1168,7 +1191,7 @@ mark.pending-highlight {
   border: 1px solid var(--hairline-soft);
   border-radius: 6px;
   padding: 8px 10px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   box-shadow: var(--shadow-card);
 }
 
@@ -1197,7 +1220,7 @@ mark.pending-highlight {
   background: transparent;
   resize: vertical;
   outline: none;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   line-height: 1.5;
   color: var(--ink-soft);
   padding: 3px 4px;
@@ -1218,7 +1241,7 @@ mark.pending-highlight {
 }
 
 .tpl-chip {
-  font-size: 10.5px;
+  font-size: var(--fs-xs);
   color: var(--text-2);
   background: var(--canvas);
   border: 1px solid var(--hairline-soft);
@@ -1238,13 +1261,13 @@ mark.pending-highlight {
   justify-content: space-between;
   gap: 6px;
   flex-wrap: wrap;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--text-3);
 }
 
 .field-pill {
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: var(--fs-xs);
   color: var(--text-2);
   background: var(--canvas);
   padding: 0 5px;
@@ -1301,7 +1324,7 @@ mark.pending-highlight {
   width: 22px;
   height: 18px;
   border-radius: 3px;
-  font-size: 10px;
+  font-size: var(--fs-xs);
   color: var(--text-2);
   background: var(--panel);
   border: 1px solid var(--hairline);
@@ -1350,13 +1373,13 @@ mark.pending-highlight {
 .s-line {
   width: 8px;
   height: 1.5px;
-  background: #c5c5c9;
+  background: var(--muted-tick);
   border-radius: 1px;
 }
 
 .s-slot.is-user .s-line {
   width: 11px;
-  background: #9b9a9f;
+  background: var(--muted-tick-hover);
 }
 
 .s-slot:hover .s-line,
@@ -1392,7 +1415,7 @@ mark.pending-highlight {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  font-size: 10px;
+  font-size: var(--fs-xs);
   color: var(--text-3);
   border-bottom: 1px solid var(--hairline-soft);
   padding-bottom: 4px;
@@ -1407,7 +1430,7 @@ mark.pending-highlight {
   flex: 1;
   height: 18px;
   border-radius: 3px;
-  font-size: 10px;
+  font-size: var(--fs-xs);
   color: var(--text-3);
   border: 1px solid transparent;
 }
@@ -1430,7 +1453,7 @@ mark.pending-highlight {
 .dsh-v-col {
   flex: 1;
   position: relative;
-  background: #e7e7ea;
+  background: var(--hover-soft);
   border-radius: 2px;
   overflow: hidden;
 }
@@ -1462,7 +1485,7 @@ mark.pending-highlight {
   height: 16px;
   display: flex;
   gap: 2px;
-  background: #e7e7ea;
+  background: var(--hover-soft);
   padding: 2px;
   border-radius: 3px;
 }
@@ -1481,8 +1504,8 @@ mark.pending-highlight {
 .scrub-tip {
   position: fixed;
   background: var(--ink);
-  color: #f8f8f9;
-  font-size: 11.5px;
+  color: var(--canvas);
+  font-size: var(--fs-xs);
   padding: 5px 9px;
   border-radius: 5px;
   max-width: 300px;
@@ -1508,7 +1531,7 @@ mark.pending-highlight {
   flex: 1;
   height: 25px;
   border-radius: 4px;
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   color: var(--text-2);
   text-align: center;
   white-space: nowrap;
@@ -1534,7 +1557,7 @@ mark.pending-highlight {
 }
 
 .sec-title {
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-weight: 600;
   color: var(--text-3);
   margin: 0 0 8px;
@@ -1569,7 +1592,7 @@ mark.pending-highlight {
   height: 24px;
   padding: 0 6px;
   border-radius: 4px;
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   color: var(--text-2);
   background: var(--canvas);
   border: 1px solid var(--hairline-soft);
@@ -1600,7 +1623,7 @@ mark.pending-highlight {
 .eg-title {
   flex: 1;
   font-weight: 600;
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   color: var(--ink);
   border: 1px solid transparent;
   background: transparent;
@@ -1617,7 +1640,7 @@ mark.pending-highlight {
 
 .eg-method {
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: var(--fs-xs);
   color: var(--text-2);
   padding: 1px 6px;
   border-radius: 3px;
@@ -1637,7 +1660,7 @@ mark.pending-highlight {
   background: transparent;
   resize: none;
   outline: none;
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   line-height: 1.45;
   color: var(--text-2);
   padding: 2px 4px;
@@ -1656,7 +1679,7 @@ mark.pending-highlight {
   background: var(--canvas);
   border: 1px solid var(--hairline-soft);
   border-radius: 5px;
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   color: var(--text-2);
   display: flex;
   flex-direction: column;
@@ -1671,19 +1694,19 @@ mark.pending-highlight {
   align-items: center;
   gap: 4px;
   background: var(--ink);
-  color: #fff;
+  color: var(--surface);
   padding: 4px 6px;
   border-radius: 6px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   z-index: 60;
   box-shadow: var(--shadow-pop);
 }
 
 .sel-bar button {
-  color: #fff;
+  color: var(--surface);
   padding: 2px 7px;
   border-radius: 4px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
 }
 
 .sel-bar button:hover {
@@ -1700,7 +1723,7 @@ mark.pending-highlight {
   padding: 10px 12px;
   box-shadow: var(--shadow-pop);
   z-index: 70;
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
 }
 
 .modal-bg {
@@ -1739,7 +1762,7 @@ mark.pending-highlight {
   flex: 1;
   border: none;
   outline: none;
-  font-size: 13.5px;
+  font-size: var(--fs-base);
   background: transparent;
 }
 
@@ -1750,7 +1773,7 @@ mark.pending-highlight {
   display: flex;
   gap: 6px;
   flex-wrap: wrap;
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   align-items: center;
 }
 
@@ -1780,7 +1803,7 @@ mark.pending-highlight {
   padding: 8px 10px;
   box-shadow: var(--shadow-pop);
   pointer-events: none;
-  font-size: 12px;
+  font-size: var(--fs-sm);
 }
 
 .toast {
@@ -1789,10 +1812,10 @@ mark.pending-highlight {
   left: 50%;
   transform: translateX(-50%);
   background: var(--ink);
-  color: #f8f8f9;
+  color: var(--canvas);
   padding: 7px 14px;
   border-radius: 6px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   z-index: 95;
   box-shadow: var(--shadow-pop);
   display: flex;
@@ -1814,13 +1837,13 @@ mark.pending-highlight {
 
 .empty-state h2 {
   margin: 0 0 8px;
-  font-size: 16px;
+  font-size: var(--fs-lg);
   color: var(--ink);
 }
 
 .kbd {
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: var(--fs-xs);
   padding: 1px 5px;
   border-radius: 3px;
   background: var(--panel-soft);

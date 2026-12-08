@@ -24,6 +24,8 @@ const options = {
   adapter: { type: "string" },
   "as-new": { type: "boolean" },
   "import-marks": { type: "boolean" },
+  "archive-raw": { type: "boolean" },
+  "raw-library": { type: "string" },
   status: { type: "string" },
   code: { type: "string" },
   "code-name": { type: "string" },
@@ -70,7 +72,7 @@ const usage = {
   workspace: ["--project <slug>", "--data-dir <path>", "--index-path <file>", "--pretty"],
   commands: [
     "init <project> [--slug <slug>] [--description <text>]",
-    "import <path> [--adapter auto|alt-theory|codex|agy|markdown|jsonl|zcode] [--as-new] [--import-marks]",
+    "import <path> [--adapter auto|alt-theory|codex|agy|markdown|jsonl|zcode] [--as-new] [--import-marks] [--archive-raw] [--raw-library <dir>]",
     "list [--status unreviewed|reviewed|deferred] [--code <id>] [--q <text>]",
     "search <query> [--project <slug>] [--role all|user|assistant|tool|system] [--limit <n>]",
     "show <source-id> [--turns 3..6] [--before <turns>] [--after <turns>] [--include-tools] [--include-thinking] [--include-meta]",
@@ -132,7 +134,12 @@ async function command(store: WorkspaceStore, args: Args): Promise<unknown> {
       return store.initProject(required(action, "Project name"), { slug: v.slug ?? v.project, description: v.description });
     case "import":
       return importPathIntoStore(store, required(action, "Source path"), {
-        project_slug: project(), adapter: v.adapter, as_new: v["as-new"], import_marks: v["import-marks"],
+        project_slug: project(),
+        adapter: v.adapter,
+        as_new: v["as-new"],
+        import_marks: v["import-marks"],
+        archive_raw: v["archive-raw"],
+        raw_library_dir: v["raw-library"],
       });
     case "list": {
       const slug = project();

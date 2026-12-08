@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import {
@@ -65,24 +66,110 @@ export function decodeSource(inputPath: string, hint?: string): AdapterDecodeRes
   return detectAdapter(absolute, hint).decode(absolute);
 }
 
+function isSqliteFile(filePath: string): boolean {
+  const lower = filePath.toLowerCase();
+  if (lower.endsWith(".sqlite") || lower.endsWith(".sqlite3") || lower.endsWith(".db")) return true;
+  const sig = Buffer.from("SQLite format 3\0");
+  const buf = Buffer.alloc(sig.length);
+  const fd = fs.openSync(filePath, "r");
+  try {
+    return fs.readSync(fd, buf) === sig.length && buf.equals(sig);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+function archiveRawCopy(
+  store: WorkspaceStore,
+  sourceFile: string,
+  harness: string,
+  configuredDir?: string,
+): { archived_path?: string; sha256?: string; skipped_reason?: string } {
+  const stat = fs.statSync(sourceFile, { throwIfNoEntry: false });
+  if (!stat || !stat.isFile()) return { skipped_reason: "not_a_file" };
+  if (isSqliteFile(sourceFile)) return { skipped_reason: "multi_session_sqlite_skipped" };
+
+  const bytes = fs.readFileSync(sourceFile);
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  const libRoot = path.resolve(
+    configuredDir || process.env.TRACECRAFT_RAW_LIBRARY_DIR || path.join(store.dataRoot, "raw-library"),
+  );
+  const safeHarness = harness.replace(/[^a-zA-Z0-9_-]+/g, "-") || "other";
+  const safeBase = path.basename(sourceFile).replace(/[^a-zA-Z0-9._-]+/g, "_").slice(-80) || "raw";
+  const destDir = path.join(libRoot, safeHarness);
+  fs.mkdirSync(destDir, { recursive: true });
+  const destPath = path.join(destDir, `${sha256.slice(0, 16)}-${safeBase}`);
+  if (!fs.existsSync(destPath)) {
+    const tmp = `${destPath}.tmp-${process.pid}-${Date.now()}`;
+    fs.writeFileSync(tmp, bytes);
+    fs.renameSync(tmp, destPath);
+  }
+  const rel = path.relative(store.dataRoot, destPath);
+  const insideDataRoot = rel && !rel.startsWith("..") && !path.isAbsolute(rel);
+  return {
+    archived_path: insideDataRoot ? rel.split(path.sep).join("/") : destPath,
+    sha256,
+  };
+}
+
 export async function importPathIntoStore(
   store: WorkspaceStore,
   inputPath: string,
-  opts: { project_slug: string; adapter?: string; as_new?: boolean; import_marks?: boolean },
-): Promise<SaveImportedSourceResult & { imported_marks_count: number }> {
+  opts: {
+    project_slug: string;
+    adapter?: string;
+    as_new?: boolean;
+    import_marks?: boolean;
+    archive_raw?: boolean;
+    raw_library_dir?: string;
+  },
+): Promise<
+  SaveImportedSourceResult & {
+    imported_marks_count: number;
+    raw_archive?: { archived_path?: string; sha256?: string; skipped_reason?: string };
+  }
+> {
   const { imported_marks, ...decoded } = decodeSource(inputPath, opts.adapter);
   const reference = decoded.blocks[0]?.raw_ref?.path ?? path.resolve(inputPath);
+  const projectFields = store.getProject(opts.project_slug).fields ?? {};
+  const shouldArchive =
+    opts.archive_raw !== undefined ? opts.archive_raw : projectFields.archive_raw === true;
+  const rawLibraryDir =
+    opts.raw_library_dir ??
+    (typeof projectFields.raw_library_dir === "string" && projectFields.raw_library_dir.trim()
+      ? projectFields.raw_library_dir.trim()
+      : undefined);
+
+  let raw_archive: { archived_path?: string; sha256?: string; skipped_reason?: string } | undefined;
+  let raw_ref: SourceMeta["raw_ref"] = { path: reference };
+  if (shouldArchive) {
+    raw_archive = archiveRawCopy(store, reference, decoded.harness, rawLibraryDir);
+    if (raw_archive.archived_path) {
+      raw_ref = {
+        path: raw_archive.archived_path,
+        original_path: reference,
+        archived_path: raw_archive.archived_path,
+        sha256: raw_archive.sha256,
+      };
+    }
+  }
+
   const saved = await store.saveImportedSource({
-    ...decoded, project_slug: opts.project_slug, as_new: opts.as_new, raw_ref: { path: reference },
+    ...decoded,
+    project_slug: opts.project_slug,
+    as_new: opts.as_new,
+    raw_ref,
   });
-  if (!opts.import_marks || !imported_marks?.length) return { ...saved, imported_marks_count: 0 };
+  if (!opts.import_marks || !imported_marks?.length) {
+    return { ...saved, imported_marks_count: 0, ...(raw_archive ? { raw_archive } : {}) };
+  }
 
   const imported_marks_count = await store.importMarksBatch(
     saved.meta.project_slug,
     saved.meta.source_id,
     imported_marks,
   );
-  return { ...saved, imported_marks_count };
+  return { ...saved, imported_marks_count, ...(raw_archive ? { raw_archive } : {}) };
 }
 
 export const buildTurnOutline = coreBuildTurnOutline;

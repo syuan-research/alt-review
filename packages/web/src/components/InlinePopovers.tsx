@@ -747,3 +747,149 @@ export const ShortcutsHelpPopover: React.FC<{ onClose: () => void }> = ({ onClos
     </div>
   </div>
 );
+
+/* ==================== 7. PROJECT WORKING DOC & LIBRARY POPOVER ==================== */
+
+interface WorkingDocPopoverProps {
+  projectName: string;
+  initialWorkingDoc: string;
+  initialArchiveRaw: boolean;
+  initialRawLibraryDir: string;
+  docState: { path: string | null; exists: boolean; content: string; truncated: boolean; size_bytes: number } | null;
+  loading: boolean;
+  onClose: () => void;
+  onRefresh: () => Promise<void>;
+  onSaveConfig: (patch: {
+    working_doc: string | null;
+    archive_raw: boolean;
+    raw_library_dir: string | null;
+  }) => Promise<void>;
+}
+
+export const WorkingDocPopover: React.FC<WorkingDocPopoverProps> = ({
+  projectName,
+  initialWorkingDoc,
+  initialArchiveRaw,
+  initialRawLibraryDir,
+  docState,
+  loading,
+  onClose,
+  onRefresh,
+  onSaveConfig,
+}) => {
+  const [docPath, setDocPath] = useState(initialWorkingDoc);
+  const [archiveRaw, setArchiveRaw] = useState(initialArchiveRaw);
+  const [rawLibDir, setRawLibDir] = useState(initialRawLibraryDir);
+  const [editingCfg, setEditingCfg] = useState(!initialWorkingDoc);
+  const [saving, setSaving] = useState(false);
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (saving) return;
+    setSaving(true);
+    try {
+      await onSaveConfig({
+        working_doc: docPath.trim() ? docPath.trim() : null,
+        archive_raw: archiveRaw,
+        raw_library_dir: rawLibDir.trim() ? rawLibDir.trim() : null,
+      });
+      setEditingCfg(false);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="modal-bg" onClick={onClose}>
+      <div
+        className="modal-card"
+        style={{ width: 680, maxHeight: "82vh", display: "flex", flexDirection: "column" }}
+        data-testid="working-doc-modal"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="m-head">
+          <strong style={{ flex: 1, fontSize: "var(--fs-base)" }}>
+            工作文档与原件库 · {projectName}
+          </strong>
+          <button type="button" className="micro-btn" onClick={() => setEditingCfg((v) => !v)}>
+            {editingCfg ? "收起设置" : "配置路径"}
+          </button>
+          <button type="button" className="micro-btn" onClick={() => void onRefresh()} disabled={loading}>
+            {loading ? "读取中…" : "刷新"}
+          </button>
+          <button type="button" className="micro-btn" onClick={onClose}>
+            关闭
+          </button>
+        </div>
+
+        {editingCfg && (
+          <form
+            onSubmit={handleSave}
+            style={{
+              padding: "10px 14px",
+              borderBottom: "1px solid var(--hairline-soft)",
+              display: "flex",
+              flexDirection: "column",
+              gap: 8,
+              background: "var(--panel-soft)",
+            }}
+          >
+            <label style={{ display: "flex", flexDirection: "column", gap: 3, fontSize: "var(--fs-xs)", color: "var(--text-2)" }}>
+              <span>项目工作文档（Markdown / 文本 / CSV 路径，写入 project.yaml fields.working_doc，外部代理可见）</span>
+              <input
+                className="flat-input"
+                placeholder="例如 <private-workspace>/.../coding-memo.md（留空则解绑）"
+                value={docPath}
+                onChange={(e) => setDocPath(e.target.value)}
+              />
+            </label>
+            <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: "var(--fs-xs)", color: "var(--text-2)" }}>
+              <input
+                type="checkbox"
+                checked={archiveRaw}
+                onChange={(e) => setArchiveRaw(e.target.checked)}
+              />
+              本项目默认导入时保留原始文件副本到 raw-library（跨 Win/Mac 同步）
+            </label>
+            <label style={{ display: "flex", flexDirection: "column", gap: 3, fontSize: "var(--fs-xs)", color: "var(--text-2)" }}>
+              <span>自定义原件库路径（可选，类似 Zotero 数据目录；留空默认用 &lt;data-dir&gt;/raw-library）</span>
+              <input
+                className="flat-input"
+                placeholder="留空使用默认 raw-library/"
+                value={rawLibDir}
+                onChange={(e) => setRawLibDir(e.target.value)}
+              />
+            </label>
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 6 }}>
+              <button type="submit" className="flat-btn primary" disabled={saving}>
+                {saving ? "保存中…" : "保存项目配置"}
+              </button>
+            </div>
+          </form>
+        )}
+
+        <div style={{ padding: 14, overflowY: "auto", flex: 1 }}>
+          {!docState?.path ? (
+            <div style={{ fontSize: "var(--fs-sm)", color: "var(--text-3)" }}>
+              尚未挂接工作文档。点右上角「配置路径」关联你的 Markdown 编码笔记、方案表或研究备忘录（只读查看，继续在 Obsidian / VSCode 里编辑即可）。
+            </div>
+          ) : !docState.exists ? (
+            <div style={{ fontSize: "var(--fs-sm)", color: "var(--c-red)" }}>
+              未找到文件：<code>{docState.path}</code>
+            </div>
+          ) : (
+            <>
+              <div style={{ fontSize: "var(--fs-xs)", color: "var(--text-3)", marginBottom: 8, fontFamily: "var(--font-mono)" }}>
+                {docState.path} · {(docState.size_bytes / 1024).toFixed(1)} KB
+                {docState.truncated ? "（已截断前 512 KB）" : ""}
+              </div>
+              <pre className="tool-pre" style={{ maxHeight: "54vh", whiteSpace: "pre-wrap" }}>
+                {docState.content}
+              </pre>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

@@ -8,6 +8,8 @@ Tracecraft looks for `<private-workspace>/<research-workspace>` under `OneDriveC
 
 To import ZCode, run `tracecraft import "<store-path>::<session-id>" --adapter zcode`. The store path can be `~/.zcode/cli/db/db.sqlite`, a copy of that SQLite database, the `~/.zcode` or `~/.zcode/v2` directory, or `~/.zcode/v2/tasks-index.sqlite` alongside the original store. Expand `~` to your home directory when quoting the argument. Auto detection also recognizes the ZCode store. A path without a session ID imports its only nonempty session, or lists recent IDs if several sessions are available. ZCode sessions migrated into this store use the same command.
 
+Pass `--archive-raw` (and optionally `--raw-library <dir>`, or configure `fields.archive_raw` / `fields.raw_library_dir` on the project or `TRACECRAFT_RAW_LIBRARY_DIR`) to keep a deduplicated SHA-256 raw copy under `<data-dir>/raw-library/<harness>/` with a portable relative `raw_ref` for cross-machine Windows/macOS use. Multi-session SQLite databases (such as ZCode's `db.sqlite`) are skipped automatically instead of duplicating the whole database.
+
 `tracecraft search <query>` returns matching block IDs, turn numbers and snippets. Use `--project`, `--role` and `--limit` to narrow the results.
 
 For `show`, `--turns` accepts `3` or `3..6` and returns `shown_turns`, `total_turns`, and annotations that intersect the window or describe the whole Source. The Source metadata includes any import gap. Use `--before` and `--after` for adjacent context and `--include-tools`, `--include-thinking`, or `--include-meta` for the corresponding data. `block_index` is 1-based across the entire Source. Targets accept `source`, `turns:3..6`, `blocks:4..6`, and `span:<block-id>:<quote>`. For repeated text, pass `span:{"block_id":"…","exact":"…","prefix":"…","suffix":"…","occurrence":0}` as one argument.
@@ -25,8 +27,10 @@ Project routes below are relative to `/api/projects/<project-slug>`. The global 
 | Method and path | Request or response |
 |---|---|
 | `GET /summary` | `ProjectSummaryDto` |
+| `PATCH /` | `{name?, description?, fields?}` → `ProjectConfig` (e.g. `fields.working_doc`, `fields.archive_raw`, `fields.raw_library_dir`) |
+| `GET /working-doc` | Read-only text/Markdown preview for the file configured in `project.fields.working_doc` |
 | `GET /sources` | `SourceListItemDto[]` |
-| `POST /import` | `{path, adapter?, as_new?, import_marks?}` → import result |
+| `POST /import` | `{path, adapter?, as_new?, import_marks?, archive_raw?, raw_library_dir?}` → import result |
 | `GET /sources/<id>` | `WorkbenchSourceDetailDto`; long tool results include a preview and full UTF-8 byte `content_length` |
 | `GET /sources/<id>/annotations` | `SourceAnnotationsDto` for annotation and review refreshes |
 | `GET /sources/<id>/blocks/<block-id>` | Full normalized block text; URL-encode the block ID |

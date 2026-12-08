@@ -346,6 +346,33 @@ export class WorkspaceStore {
     return out.sort((a, b) => a.slug.localeCompare(b.slug));
   }
 
+  getProject(slug: string): ProjectConfig {
+    return this.assertProjectExists(slug);
+  }
+
+  async updateProject(
+    slug: string,
+    patch: { name?: string; description?: string | null; fields?: OpenFields },
+  ): Promise<ProjectConfig> {
+    return this.writeQueue.enqueue(this.projectLock(slug), () => {
+      const current = this.assertProjectExists(slug);
+      const next: ProjectConfig = {
+        ...current,
+        name: patch.name !== undefined && patch.name.trim() ? patch.name.trim() : current.name,
+        description:
+          patch.description === undefined
+            ? current.description
+            : patch.description === null
+              ? undefined
+              : patch.description,
+        fields: patch.fields ? mergeOpenFields(current.fields ?? {}, patch.fields) : (current.fields ?? {}),
+        updated_at: nowIso(),
+      };
+      atomicWriteTextSync(this.projectYamlPath(slug), YAML.stringify(next));
+      return next;
+    });
+  }
+
   private assertProjectExists(slug: string): ProjectConfig {
     const pPath = this.projectYamlPath(slug);
     if (!fs.existsSync(pPath)) {

@@ -39,6 +39,7 @@ interface InlineNoteCardProps {
     patch: { code_ids?: string[]; memo?: string; fields?: OpenFields },
   ) => Promise<void>;
   onDeleteCoding: (codingId: string) => Promise<void>;
+  onCopyRef?: (item: TurnAnnotationItem) => void;
   onOpenCodePicker: (target: QuotationTarget, existingQuotationId: string, anchorRect: DOMRect) => void;
 }
 
@@ -51,6 +52,7 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
     onFocusQuotation,
     onUpdateCoding,
     onDeleteCoding,
+    onCopyRef,
     onOpenCodePicker,
   }) => {
     const { quotation, coding } = item;
@@ -240,6 +242,19 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
         <div className="wc-foot">
           <span>{describeQuotationTarget(quotation.target, blockToTurn)}</span>
           <div style={{ display: "inline-flex", gap: 6 }}>
+            {onCopyRef && (
+              <button
+                type="button"
+                className="micro-btn"
+                title="复制此片段定位与编码给外部代理"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onCopyRef(item);
+                }}
+              >
+                复制引用
+              </button>
+            )}
             <button
               type="button"
               className="micro-btn"
@@ -565,6 +580,8 @@ interface TurnRowProps {
   onApproveStaging: (item: ResolvedStagingItem, anchorRect: DOMRect) => void;
   onReassignStaging: (item: ResolvedStagingItem, anchorRect: DOMRect) => void;
   onDismissStaging: (item: ResolvedStagingItem, anchorRect: DOMRect) => void;
+  onCopyTurnRef?: (turn: TurnGroup) => void;
+  onCopyQuotationRef?: (item: TurnAnnotationItem) => void;
 }
 
 export const TurnRow: React.FC<TurnRowProps> = React.memo(
@@ -596,6 +613,8 @@ export const TurnRow: React.FC<TurnRowProps> = React.memo(
     onApproveStaging,
     onReassignStaging,
     onDismissStaging,
+    onCopyTurnRef,
+    onCopyQuotationRef,
   }) => {
     const isUser = turn.role === "user";
     const durStr = formatDuration(turn.duration_ms);
@@ -665,6 +684,19 @@ export const TurnRow: React.FC<TurnRowProps> = React.memo(
             <div className="t-head-r">
               {metaParts.length > 0 && <span className="t-meta">{metaParts.join(" · ")}</span>}
               <div className="t-ops">
+                {onCopyTurnRef && (
+                  <button
+                    type="button"
+                    className="t-op"
+                    title="复制当前轮次定位给外部代理"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onCopyTurnRef(turn);
+                    }}
+                  >
+                    复制引用
+                  </button>
+                )}
                 <button type="button" className="t-op" onClick={handleCodeThisTurn}>
                   + 贴码
                 </button>
@@ -752,6 +784,7 @@ export const TurnRow: React.FC<TurnRowProps> = React.memo(
                 onFocusQuotation={onClickQuotation}
                 onUpdateCoding={onUpdateCoding}
                 onDeleteCoding={onDeleteCoding}
+                onCopyRef={onCopyQuotationRef}
                 onOpenCodePicker={onOpenCodePicker}
               />
             ))}
@@ -791,6 +824,7 @@ interface DocHeaderProps {
     coding: Coding,
     patch: { code_ids?: string[]; memo?: string; fields?: OpenFields },
   ) => Promise<void>;
+  onCopySourceRef?: () => void;
 }
 
 export const DocHeader: React.FC<DocHeaderProps> = React.memo(
@@ -804,6 +838,7 @@ export const DocHeader: React.FC<DocHeaderProps> = React.memo(
     onOpenWholeCodePicker,
     onClickQuotation,
     onUpdateCoding,
+    onCopySourceRef,
   }) => {
     const primaryWhole = wholeSourceAnnotations[0] ?? null;
 
@@ -897,6 +932,20 @@ export const DocHeader: React.FC<DocHeaderProps> = React.memo(
           >
             + 整条贴码
           </button>
+          {onCopySourceRef && (
+            <button
+              type="button"
+              className="chip-add"
+              data-testid="copy-source-ref-btn"
+              title="复制此轨迹定位锚点，直接粘贴给任意外部代理"
+              onClick={(e) => {
+                e.stopPropagation();
+                onCopySourceRef();
+              }}
+            >
+              复制给代理
+            </button>
+          )}
         </div>
       </header>
     );

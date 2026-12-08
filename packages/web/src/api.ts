@@ -76,6 +76,17 @@ export const api = {
   createProject(body: { name: string; slug?: string; description?: string }): Promise<ProjectConfig> {
     return request("/api/projects", { method: "POST", body: JSON.stringify(body) });
   },
+  updateProject(
+    slug: string,
+    body: { name?: string; description?: string | null; fields?: OpenFields },
+  ): Promise<ProjectConfig> {
+    return request(`/api/projects/${enc(slug)}`, { method: "PATCH", body: JSON.stringify(body) });
+  },
+  getWorkingDoc(
+    slug: string,
+  ): Promise<{ path: string | null; exists: boolean; content: string; truncated: boolean; size_bytes: number }> {
+    return request(`/api/projects/${enc(slug)}/working-doc`);
+  },
   search(
     q: string,
     opts?: { project?: string; role?: string; limit?: number },
@@ -99,8 +110,20 @@ export const api = {
   },
   importPath(
     slug: string,
-    body: { path: string; adapter?: string; as_new?: boolean; import_marks?: boolean },
-  ): Promise<{ meta: SourceMeta; created: boolean; appended_blocks?: number }> {
+    body: {
+      path: string;
+      adapter?: string;
+      as_new?: boolean;
+      import_marks?: boolean;
+      archive_raw?: boolean;
+      raw_library_dir?: string;
+    },
+  ): Promise<{
+    meta: SourceMeta;
+    created: boolean;
+    appended_blocks?: number;
+    raw_archive?: { archived_path?: string; sha256?: string; skipped_reason?: string };
+  }> {
     return request(`/api/projects/${enc(slug)}/import`, {
       method: "POST",
       body: JSON.stringify(body),

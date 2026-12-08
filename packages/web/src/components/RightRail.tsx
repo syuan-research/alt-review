@@ -52,6 +52,7 @@ interface RightRailProps {
     patch: { code_ids?: string[]; memo?: string; fields?: OpenFields },
   ) => Promise<void>;
   onDeleteCoding: (codingId: string) => Promise<void>;
+  onCopyQuotationRef?: (item: TurnAnnotationItem) => void;
   onOpenCodePicker: (
     target: QuotationTarget,
     existingQuotationId: string | null,
@@ -100,6 +101,7 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
     calibration,
     onUpdateCoding,
     onDeleteCoding,
+    onCopyQuotationRef,
     onOpenCodePicker,
     onApproveStaging,
     onReassignStaging,
@@ -322,6 +324,7 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
                         onFocusQuotation={onFocusQuotation}
                         onUpdateCoding={onUpdateCoding}
                         onDeleteCoding={onDeleteCoding}
+                        onCopyRef={onCopyQuotationRef}
                         onOpenCodePicker={onOpenCodePicker}
                       />
                     ))}
