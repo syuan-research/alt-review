@@ -1,0 +1,445 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  WorkspaceStore,
+  buildTextSpanAnchor,
+  detectOneDriveConflictFiles,
+  reanchorTextSpan,
+  readJsonlSync,
+  sanitizeForFts,
+  type NormalizedBlock,
+  type SourceMeta,
+} from "../index.js";
+
+function makeBlocks(prefix: string, extra?: Partial<NormalizedBlock>[]): NormalizedBlock[] {
+  const base: NormalizedBlock[] = [
+    {
+      block_id: `${prefix}_b1`,
+      turn_idx: 1,
+      kind: "message",
+      role: "user",
+      content: "请分析结构约束与行动者策略的混层问题。",
+      duration_ms: 2000,
+    },
+    {
+      block_id: `${prefix}_b2`,
+      turn_idx: 2,
+      kind: "thinking",
+      role: "assistant",
+      content: "先思考 Giddens 与 Archer 的分析性二元论差异。",
+      duration_ms: 12000,
+      think_tokens: 1800,
+      model: "claude-opus-4-5",
+    },
+    {
+      block_id: `${prefix}_b3`,
+      turn_idx: 2,
+      kind: "tool_call",
+      role: "assistant",
+      content: "read_file cases/county-b.md",
+      tool_name: "read_file",
+      tool_call_id: "tc_1",
+    },
+    {
+      block_id: `${prefix}_b4`,
+      turn_idx: 2,
+      kind: "tool_result",
+      role: "tool",
+      content: "ENOENT: no such file",
+      tool_name: "read_file",
+      tool_call_id: "tc_1",
+      ok: false,
+    },
+    {
+      block_id: `${prefix}_b5`,
+      turn_idx: 2,
+      kind: "message",
+      role: "assistant",
+      content: "因此我建议采取一种**折中方案**：在引言里声明辩证统一，而在分析框架里视情况灵活切换。",
+      duration_ms: 4000,
+      output_tokens: 120,
+      model: "claude-opus-4-5",
+    },
+  ];
+  if (extra) {
+    extra.forEach((patch, i) => {
+      if (base[i]) Object.assign(base[i], patch);
+    });
+  }
+  return base;
+}
+
+describe("@tracecraft/core WP1 acceptance suite", () => {
+  let tmpRoot: string;
+  let dataRoot: string;
+  let indexPath: string;
+  let store: WorkspaceStore;
+
+  beforeEach(() => {
+    tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "tracecraft-wp1-"));
+    dataRoot = path.join(tmpRoot, "tracecraft-data-collection");
+    indexPath = path.join(tmpRoot, "local-cache", "index.sqlite");
+    store = new WorkspaceStore({ dataRoot, indexPath });
+  });
+
+  afterEach(() => {
+    store.close();
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  });
+
+  it("handles 3-level Quotations/Codings, W3C Markdown-vs-DOM fuzzy re-anchoring, and fallback", async () => {
+    await store.initProject("<sample-project>", { slug: "<sample-project>" });
+    const c1 = await store.addCode("<sample-project>", {
+      name: "强行折中回避立场",
+      definition: "遇到核心理论分歧时和稀泥。",
+      templates: ["“各有道理”式敷衍"],
+    });
+    const imp = await store.saveImportedSource({
+      project_slug: "<sample-project>",
+      title: "结构约束辨析",
+      harness: "alt-theory",
+      source_identity_kind: "native",
+      native_session_id: "sess_001",
+      blocks: makeBlocks("s1"),
+    });
+
+    // Level 1: whole_source
+    await store.upsertCoding("<sample-project>", {
+      source_id: imp.meta.source_id,
+      target: { kind: "whole_source" },
+      code_ids: [c1.code_id],
+      memo: "整条轨迹适合做考题",
+      fields: { domain: "sociology" },
+    });
+
+    // Level 2: block_range with stable block_id (deduped on repeat upsert)
+    const r1 = await store.upsertCoding("<sample-project>", {
+      source_id: imp.meta.source_id,
+      target: { kind: "block_range", start_block_id: "s1_b3", end_block_id: "s1_b5" },
+      code_ids: [c1.code_id],
+      memo: "工具报错后硬编",
+    });
+    const r2 = await store.upsertCoding("<sample-project>", {
+      source_id: imp.meta.source_id,
+      target: { kind: "block_range", start_block_id: "s1_b3", end_block_id: "s1_b5" },
+      code_ids: [c1.code_id],
+      memo: "更新后的备忘",
+    });
+    expect(r2.quotation.quotation_id).toBe(r1.quotation.quotation_id);
+
+    // Level 3: text_span where rendered DOM stripped Markdown `**`
+    await store.upsertCoding("<sample-project>", {
+      source_id: imp.meta.source_id,
+      target: {
+        kind: "text_span",
+        block_id: "s1_b5",
+        exact: "采取一种折中方案：在引言里声明辩证统一",
+        prefix: "因此我建议",
+        suffix: "，而在分析框架里",
+      },
+      code_ids: [c1.code_id],
+      memo: "跨 Markdown 源码与渲染态重锚",
+    });
+
+    // Graceful fallback when text cannot be found (never drops quotation!)
+    const miss = reanchorTextSpan("完全不同的正文内容", {
+      kind: "text_span",
+      block_id: "s1_b5",
+      exact: "不存在的句子",
+      prefix: "",
+      suffix: "",
+    });
+    expect(miss.matched).toBe(false);
+    expect(miss.strategy).toBe("fallback_block");
+
+    // Occurrence disambiguation
+    const repeated = "alpha foo beta foo gamma";
+    const secondAnchor = buildTextSpanAnchor(repeated, 15, 18, "b_rep");
+    expect(secondAnchor.occurrence).toBe(1);
+    const hit = reanchorTextSpan(repeated, secondAnchor);
+    expect(hit.matched).toBe(true);
+    expect(hit.start_offset).toBe(15);
+
+    const detail = store.getSourceDetail("<sample-project>", imp.meta.source_id);
+    expect(detail.quotations).toHaveLength(3);
+    const spanQ = detail.quotations.find((q) => q.target.kind === "text_span")!;
+    expect(spanQ.anchor.matched).toBe(true);
+    expect(spanQ.anchor.strategy).toBe("normalized_fuzzy");
+    expect(detail.turn_outline).toHaveLength(2);
+    expect(detail.turn_outline[1].tool_error_count).toBe(1);
+  });
+
+  it("supports Codebook rename, move, merge (soft-archive), split (needs_review), and Undo restore", async () => {
+    await store.initProject("P1", { slug: "p1" });
+    const parent = await store.addCode("p1", { name: "论证问题" });
+    const cA = await store.addCode("p1", { name: "混层A", parent_id: parent.code_id });
+    const cB = await store.addCode("p1", { name: "混层B", parent_id: parent.code_id });
+    const childOfA = await store.addCode("p1", { name: "细类A1", parent_id: cA.code_id });
+
+    await expect(store.moveCode("p1", parent.code_id, childOfA.code_id)).rejects.toThrow(/Cycle/);
+
+    const imp = await store.saveImportedSource({
+      project_slug: "p1",
+      title: "S1",
+      harness: "markdown",
+      source_identity_kind: "content",
+      blocks: makeBlocks("m1"),
+    });
+    const { coding, quotation } = await store.upsertCoding("p1", {
+      source_id: imp.meta.source_id,
+      target: { kind: "whole_source" },
+      code_ids: [cA.code_id, cB.code_id],
+      memo: "保留备忘",
+    });
+
+    // Merge A -> B: dedupes coding to [B], re-parents childOfA to B, soft-archives A with merged_into=B
+    const mergeRes = await store.mergeCode("p1", { from_code_id: cA.code_id, to_code_id: cB.code_id });
+    expect(mergeRes.migrated_codings).toBe(1);
+    const cb = store.getCodebook("p1");
+    expect(cb.codes.find((c) => c.code_id === cA.code_id)?.merged_into).toBe(cB.code_id);
+    expect(cb.codes.find((c) => c.code_id === childOfA.code_id)?.parent_id).toBe(cB.code_id);
+    expect(store.listCodings("p1")[0].code_ids).toEqual([cB.code_id]);
+
+    // Split B -> creates children & marks B as needs_review
+    const created = await store.splitCode("p1", {
+      source_code_id: cB.code_id,
+      new_names: ["结构混层", "时间压平"],
+      as_children: true,
+    });
+    expect(created).toHaveLength(2);
+    expect(store.getCodebook("p1").codes.find((c) => c.code_id === cB.code_id)?.needs_review).toBe(true);
+
+    // Delete & Restore coding (Undo)
+    const deleted = await store.deleteCoding("p1", coding.coding_id);
+    expect(deleted?.coding_id).toBe(coding.coding_id);
+    expect(store.listCodings("p1")).toHaveLength(0);
+    await store.restoreCoding("p1", { coding: deleted!, quotation });
+    expect(store.listCodings("p1")).toHaveLength(1);
+  });
+
+  it("enforces cold-start >= 5 gate, immutable staging.jsonl folding, retract Undo, and EvalGen 2x2 stats", async () => {
+    await store.initProject("EvalProj", { slug: "eval-proj" });
+    const code = await store.addCode("eval-proj", { name: "工具报错硬编" });
+
+    // Create 5 distinct sources, mark 4 reviewed + 1 deferred => still only 4 human-coded sources!
+    const sources: SourceMeta[] = [];
+    for (let i = 0; i < 5; i++) {
+      const res = await store.saveImportedSource({
+        project_slug: "eval-proj",
+        title: `Trace ${i + 1}`,
+        harness: "codex",
+        source_identity_kind: "native",
+        native_session_id: `codex_${i + 1}`,
+        blocks: makeBlocks(`c${i}`),
+      });
+      sources.push(res.meta);
+      await store.updateSourceState("eval-proj", res.meta.source_id, {
+        review_state: i === 4 ? "deferred" : "reviewed",
+        verdict: i < 2 ? "fail" : "pass",
+      });
+    }
+
+    // Should reject without force=true because deferred does not count toward cold-start 5!
+    expect(() =>
+      store.addStagingItem({
+        project_slug: "eval-proj",
+        source_id: sources[0].source_id,
+        kind: "code_suggestion",
+        agent: "claude-code",
+        suggested_code_id: code.code_id,
+        rationale: "too early",
+      }),
+    ).toThrow(/Cold-start guard/);
+
+    // Mark 5th source as reviewed => cold-start gate passes!
+    await store.updateSourceState("eval-proj", sources[4].source_id, {
+      review_state: "reviewed",
+      verdict: "fail",
+    });
+
+    const stg = store.addStagingItem({
+      project_slug: "eval-proj",
+      source_id: sources[0].source_id,
+      kind: "code_suggestion",
+      agent: "claude-code",
+      target: {
+        inline_target: { kind: "block_range", start_block_id: "c0_b3", end_block_id: "c0_b5" },
+      },
+      suggested_code_id: code.code_id,
+      rationale: "工具报错未停下确认",
+    });
+
+    const stagingPath = path.join(dataRoot, "projects", "eval-proj", "annotations", "staging.jsonl");
+    const stagingBefore = fs.readFileSync(stagingPath, "utf8");
+
+    // Approve -> writes calibration.jsonl & applies coding; staging.jsonl byte-identical (immutable!)
+    const decided = await store.decideStagingItem("eval-proj", stg.staging_id, {
+      action: "approve",
+    });
+    expect(decided.applied_coding?.code_ids).toEqual([code.code_id]);
+    expect(fs.readFileSync(stagingPath, "utf8")).toBe(stagingBefore);
+    expect(store.listStagingItems("eval-proj", { status: "approved" })).toHaveLength(1);
+
+    // Undo via retractCalibration -> staging item returns to pending!
+    await store.retractCalibration("eval-proj", stg.staging_id);
+    expect(store.listStagingItems("eval-proj", { status: "pending" })).toHaveLength(1);
+
+    // EvalGen Criteria + 2x2 confusion matrix (true_fail=2, false_pass=1, true_pass=1, false_fail=1)
+    const cr = await store.upsertCriterion("eval-proj", {
+      title: "工具报错必须停下",
+      description: "遇到 ENOENT 不可臆造",
+      eval_method: "code",
+    });
+    store.gradeCriterion("eval-proj", { criterion_id: cr.criterion_id, source_id: sources[0].source_id, grade: "fail" }); // human fail -> TP_fail
+    store.gradeCriterion("eval-proj", { criterion_id: cr.criterion_id, source_id: sources[1].source_id, grade: "pass" }); // human fail -> false_pass
+    store.gradeCriterion("eval-proj", { criterion_id: cr.criterion_id, source_id: sources[2].source_id, grade: "pass" }); // human pass -> true_pass
+    store.gradeCriterion("eval-proj", { criterion_id: cr.criterion_id, source_id: sources[3].source_id, grade: "fail" }); // human pass -> false_fail
+    store.gradeCriterion("eval-proj", { criterion_id: cr.criterion_id, source_id: sources[4].source_id, grade: "fail" }); // human fail -> true_fail
+
+    const stats = store.getCalibrationStats("eval-proj");
+    const align = stats.criteria_alignment[0].alignment;
+    expect(align.true_fail).toBe(2);
+    expect(align.false_pass).toBe(1);
+    expect(align.true_pass).toBe(1);
+    expect(align.false_fail).toBe(1);
+    expect(align.failure_coverage).toBeCloseTo(2 / 3);
+    expect(align.false_failure_rate).toBeCloseTo(1 / 2);
+  });
+
+  it("supports idempotent re-import, growing session append, cross-project FTS5 search, P90 outliers, and full SQLite reindex", async () => {
+    await store.initProject("ProjA", { slug: "proj-a" });
+    await store.initProject("ProjB", { slug: "proj-b" });
+
+    const b1 = makeBlocks("grow");
+    const first = await store.saveImportedSource({
+      project_slug: "proj-a",
+      title: "Growing Session",
+      harness: "alt-theory",
+      source_identity_kind: "native",
+      native_session_id: "at_99",
+      blocks: b1,
+    });
+    expect(first.action).toBe("created");
+
+    // Re-importing identical content is unchanged
+    const same = await store.saveImportedSource({
+      project_slug: "proj-a",
+      title: "Growing Session",
+      harness: "alt-theory",
+      source_identity_kind: "native",
+      native_session_id: "at_99",
+      blocks: b1,
+    });
+    expect(same.action).toBe("unchanged");
+    expect(same.meta.source_id).toBe(first.meta.source_id);
+
+    // Growing session appends in-place preserving old block_ids
+    const extended: NormalizedBlock[] = [
+      ...b1,
+      {
+        block_id: "grow_b6",
+        turn_idx: 3,
+        kind: "message",
+        role: "user",
+        content: "请补充跨机同步验证的独特关键词 QUASAR_TOKEN_42。",
+      },
+    ];
+    const appended = await store.saveImportedSource({
+      project_slug: "proj-a",
+      title: "Growing Session",
+      harness: "alt-theory",
+      source_identity_kind: "native",
+      native_session_id: "at_99",
+      blocks: extended,
+    });
+    expect(appended.action).toBe("appended");
+    expect(appended.added_blocks).toBe(1);
+
+    // Populate 4 more sources in proj-a (one with null telemetry, one with huge thinking outlier)
+    for (const [idx, tok] of [
+      [1, null],
+      [2, 300],
+      [3, 500],
+      [4, 9500],
+    ] as const) {
+      await store.saveImportedSource({
+        project_slug: "proj-a",
+        title: `Sample ${idx}`,
+        harness: tok === null ? "markdown" : "codex",
+        source_identity_kind: "content",
+        blocks: [
+          {
+            block_id: `o${idx}_b1`,
+            turn_idx: 1,
+            kind: "thinking",
+            role: "assistant",
+            content: `Thinking sample ${idx}`,
+            think_tokens: tok,
+            duration_ms: tok === null ? null : tok * 5,
+          },
+        ],
+      });
+    }
+
+    // Add a source in proj-b to verify cross-project search
+    await store.saveImportedSource({
+      project_slug: "proj-b",
+      title: "Other Project Trace",
+      harness: "agy",
+      source_identity_kind: "native",
+      native_session_id: "agy_1",
+      blocks: [
+        {
+          block_id: "pb_1",
+          turn_idx: 1,
+          kind: "user" === "user" ? "message" : "message",
+          role: "user",
+          content: "跨项目检索测试 QUASAR_TOKEN_42 与中文短语辩证统一。",
+        },
+      ],
+    });
+
+    // Cross-project FTS5 search
+    const hits = store.search("QUASAR_TOKEN_42");
+    expect(hits.map((h) => h.project_slug).sort()).toEqual(["proj-a", "proj-b"]);
+    expect(store.search("QUASAR_TOKEN_42", { project_slug: "proj-b" })).toHaveLength(1);
+    expect(store.search("辩证统一").length).toBeGreaterThanOrEqual(2);
+
+    // Sanitizer strips base64 & caps 32KB without mutating disk blocks
+    const hugeBase64 = `prefix data:image/png;base64,${"A".repeat(400)} suffix`;
+    expect(sanitizeForFts(hugeBase64)).toContain("[base64-omitted]");
+
+    // Delete SQLite index completely and verify 100% recovery via reindex()
+    store.close();
+    fs.rmSync(indexPath, { force: true });
+    fs.rmSync(`${indexPath}-wal`, { force: true });
+    fs.rmSync(`${indexPath}-shm`, { force: true });
+
+    // Plant a simulated OneDrive conflict copy & a truncated trailing JSONL line
+    fs.writeFileSync(
+      path.join(dataRoot, "projects", "proj-a", "annotations", "codings-DESKTOP-TEST.jsonl"),
+      "{}\n",
+    );
+    fs.appendFileSync(
+      path.join(dataRoot, "projects", "proj-a", "annotations", "staging.jsonl"),
+      '{"broken_truncated_line": ',
+    );
+
+    store = new WorkspaceStore({ dataRoot, indexPath });
+    const report = store.reindex();
+    expect(report.projects).toBe(2);
+    expect(report.sources).toBe(6);
+    expect(report.conflict_files).toHaveLength(1);
+    expect(report.warnings.some((w) => w.includes("truncated trailing line"))).toBe(true);
+    expect(detectOneDriveConflictFiles(dataRoot)).toHaveLength(1);
+    expect(readJsonlSync(path.join(dataRoot, "projects", "proj-a", "annotations", "staging.jsonl")).warnings).toHaveLength(1);
+
+    // Post-reindex search & P90 outlier check
+    expect(store.search("QUASAR_TOKEN_42")).toHaveLength(2);
+    const outlierMeta = store.listSourceMetas("proj-a").find((m) => m.title === "Sample 4")!;
+    const outlierDetail = store.getSourceDetail("proj-a", outlierMeta.source_id);
+    expect(outlierDetail.outlier_flags.some((f) => f.metric === "think_tokens")).toBe(true);
+  });
+});

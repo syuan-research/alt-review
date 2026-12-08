@@ -1,0 +1,194 @@
+import type { ReanchorResult, TextSpanTarget } from "./types.js";
+
+const CONTEXT_WINDOW = 32;
+
+function findAllOccurrences(haystack: string, needle: string): number[] {
+  if (!needle) return [];
+  const positions: number[] = [];
+  let from = 0;
+  while (from <= haystack.length - needle.length) {
+    const idx = haystack.indexOf(needle, from);
+    if (idx === -1) break;
+    positions.push(idx);
+    from = idx + 1;
+  }
+  return positions;
+}
+
+/**
+ * Normalize text for cross-surface matching (Markdown raw source vs. rendered browser DOM):
+ * strips inline markdown wrappers (`**`, `__`, `` ` ``, `*`) and collapses whitespace while
+ * retaining a character-to-original-offset map so matched spans map back to raw offsets.
+ */
+function normalizeWithMap(raw: string): { norm: string; rawOffsets: number[] } {
+  let norm = "";
+  const rawOffsets: number[] = [];
+  let inSpace = false;
+
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    // Skip lightweight inline markdown formatting markers
+    if (ch === "`" || ch === "*" || ch === "_") {
+      continue;
+    }
+    if (/\s/.test(ch)) {
+      if (!inSpace && norm.length > 0) {
+        norm += " ";
+        rawOffsets.push(i);
+        inSpace = true;
+      }
+      continue;
+    }
+    inSpace = false;
+    norm += ch.toLowerCase();
+    rawOffsets.push(i);
+  }
+  if (norm.endsWith(" ")) {
+    norm = norm.slice(0, -1);
+    rawOffsets.pop();
+  }
+  return { norm, rawOffsets };
+}
+
+function scoreContext(
+  haystack: string,
+  pos: number,
+  len: number,
+  prefix: string,
+  suffix: string,
+): number {
+  let score = 0;
+  if (prefix) {
+    const before = haystack.slice(Math.max(0, pos - prefix.length), pos);
+    const minLen = Math.min(before.length, prefix.length);
+    for (let i = 1; i <= minLen; i++) {
+      if (before[before.length - i] === prefix[prefix.length - i]) score++;
+      else break;
+    }
+  }
+  if (suffix) {
+    const after = haystack.slice(pos + len, pos + len + suffix.length);
+    const minLen = Math.min(after.length, suffix.length);
+    for (let i = 0; i < minLen; i++) {
+      if (after[i] === suffix[i]) score++;
+      else break;
+    }
+  }
+  return score;
+}
+
+/**
+ * Construct a W3C TextQuoteSelector-compatible anchor from raw character offsets in a block.
+ */
+export function buildTextSpanAnchor(
+  blockText: string,
+  startOffset: number,
+  endOffset: number,
+  blockId: string,
+): TextSpanTarget {
+  const start = Math.max(0, Math.min(startOffset, blockText.length));
+  const end = Math.max(start, Math.min(endOffset, blockText.length));
+  const exact = blockText.slice(start, end);
+  const prefix = blockText.slice(Math.max(0, start - CONTEXT_WINDOW), start);
+  const suffix = blockText.slice(end, Math.min(blockText.length, end + CONTEXT_WINDOW));
+  const all = findAllOccurrences(blockText, exact);
+  const occurrence = all.indexOf(start);
+  return {
+    kind: "text_span",
+    block_id: blockId,
+    exact,
+    prefix,
+    suffix,
+    occurrence: occurrence >= 0 ? occurrence : 0,
+  };
+}
+
+/**
+ * Re-anchor a `TextSpanTarget` inside a block's text.
+ * Never throws or silently drops; returns `strategy: "fallback_block"` with `matched: false`
+ * if the text cannot be located so the UI can show a graceful "needs re-anchor" badge on the block.
+ */
+export function reanchorTextSpan(blockText: string, target: TextSpanTarget): ReanchorResult {
+  const { exact, prefix, suffix, occurrence } = target;
+  if (!exact || !blockText) {
+    return { matched: false, start_offset: 0, end_offset: 0, strategy: "fallback_block" };
+  }
+
+  const hits = findAllOccurrences(blockText, exact);
+  if (hits.length === 1) {
+    return {
+      matched: true,
+      start_offset: hits[0],
+      end_offset: hits[0] + exact.length,
+      strategy: "exact",
+    };
+  }
+
+  if (hits.length > 1) {
+    // Prefer context match if prefix/suffix gives a clear winner; else fall back to occurrence index.
+    let bestPos = hits[0];
+    let bestScore = -1;
+    let tied = false;
+    for (const pos of hits) {
+      const s = scoreContext(blockText, pos, exact.length, prefix, suffix);
+      if (s > bestScore) {
+        bestScore = s;
+        bestPos = pos;
+        tied = false;
+      } else if (s === bestScore) {
+        tied = true;
+      }
+    }
+    if (bestScore > 0 && !tied) {
+      return {
+        matched: true,
+        start_offset: bestPos,
+        end_offset: bestPos + exact.length,
+        strategy: "context",
+      };
+    }
+    const idx =
+      typeof occurrence === "number" && occurrence >= 0 && occurrence < hits.length
+        ? occurrence
+        : 0;
+    return {
+      matched: true,
+      start_offset: hits[idx],
+      end_offset: hits[idx] + exact.length,
+      strategy: "occurrence",
+    };
+  }
+
+  // Normalized fuzzy match (bridges rendered DOM text vs raw Markdown source)
+  const hay = normalizeWithMap(blockText);
+  const needle = normalizeWithMap(exact).norm;
+  if (needle) {
+    const normHits = findAllOccurrences(hay.norm, needle);
+    if (normHits.length > 0) {
+      let chosen = normHits[0];
+      if (normHits.length > 1) {
+        const normPref = normalizeWithMap(prefix).norm;
+        const normSuff = normalizeWithMap(suffix).norm;
+        let bestScore = -1;
+        for (const nh of normHits) {
+          const s = scoreContext(hay.norm, nh, needle.length, normPref, normSuff);
+          if (s > bestScore) {
+            bestScore = s;
+            chosen = nh;
+          }
+        }
+      }
+      const startOffset = hay.rawOffsets[chosen] ?? 0;
+      const lastNormIdx = chosen + needle.length - 1;
+      const endOffset = Math.min(blockText.length, (hay.rawOffsets[lastNormIdx] ?? startOffset) + 1);
+      return {
+        matched: true,
+        start_offset: startOffset,
+        end_offset: endOffset,
+        strategy: "normalized_fuzzy",
+      };
+    }
+  }
+
+  return { matched: false, start_offset: 0, end_offset: 0, strategy: "fallback_block" };
+}

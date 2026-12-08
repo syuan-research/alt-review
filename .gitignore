@@ -11,7 +11,10 @@ __pycache__/
 *.db-shm
 *.db-wal
 *.sqlite
+*.sqlite-shm
+*.sqlite-wal
 *.sqlite3
+*.tsbuildinfo
 .cache/
 .tmp/
 runs/
