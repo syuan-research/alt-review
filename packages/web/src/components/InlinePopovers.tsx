@@ -14,7 +14,7 @@ import type {
 } from "@tracecraft/core";
 import { MUTED_CODE_COLORS } from "../utils.js";
 
-function clampPopoverPos(rect: DOMRect, width = 320, height = 280): { left: number; top: number } {
+export function clampPopoverPos(rect: DOMRect, width = 320, height = 280): { left: number; top: number } {
   const left = Math.max(12, Math.min(window.innerWidth - width - 12, rect.left));
   const preferBelow = rect.bottom + 8;
   const top =
@@ -1006,6 +1006,10 @@ export interface ImportConflictState {
   title?: string;
   importMarks?: boolean;
   archiveRaw?: boolean;
+  accumulatedPolicies?: {
+    target_source_id?: string;
+    trashed_policy?: TrashedSourcePolicy;
+  };
   details: Record<string, unknown>;
 }
 

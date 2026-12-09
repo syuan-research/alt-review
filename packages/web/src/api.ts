@@ -50,6 +50,24 @@ import type {
   WorkbenchSourceDetailDto,
 } from "@tracecraft/core";
 
+export type ImportConflictCode =
+  | "REVIEWED_APPEND_CONFIRM"
+  | "HISTORY_DIVERGED"
+  | "TRASHED_DUPLICATE"
+  | "AMBIGUOUS_IMPORT_TARGET";
+
+export function isImportConflictError(
+  err: unknown,
+): err is ApiError & { code: ImportConflictCode } {
+  return (
+    err instanceof ApiError &&
+    (err.code === "REVIEWED_APPEND_CONFIRM" ||
+      err.code === "HISTORY_DIVERGED" ||
+      err.code === "TRASHED_DUPLICATE" ||
+      err.code === "AMBIGUOUS_IMPORT_TARGET")
+  );
+}
+
 export class ApiError extends Error {
   status: number;
   code?: string;

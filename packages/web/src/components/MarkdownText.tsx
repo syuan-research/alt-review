@@ -137,6 +137,8 @@ function renderSegmentMark(
       data-depth={depth}
       title={savedIds.length > 1 ? `此处有 ${savedIds.length} 条重叠批注，点击选择` : undefined}
       onClick={(e) => {
+        const sel = window.getSelection();
+        if (sel && !sel.isCollapsed && sel.toString().trim()) return;
         e.stopPropagation();
         onClickQuotation(primaryId, savedIds, e.currentTarget.getBoundingClientRect());
       }}

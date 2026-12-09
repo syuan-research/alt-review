@@ -13,6 +13,7 @@ import type {
   ProjectSummaryDto,
   QuotationTarget,
   ResolvedStagingItem,
+  ReviewState,
   SearchHitDto,
   SnapshotMeta,
   SourceBlockPreviewDto,
@@ -22,7 +23,8 @@ import type {
   TrashedSourcePolicy,
   TurnOutlineEntry,
 } from "@tracecraft/core";
-import { api, ApiError } from "./api.js";
+import { api, isImportConflictError } from "./api.js";
+import { useReadingPosition } from "./hooks/useReadingPosition.js";
 import {
   CoupledNavPair,
   TopDshDock,
@@ -57,10 +59,8 @@ import {
   describeQuotationTarget,
   extractSelectionTarget,
   groupBlocksByTurn,
-  loadLocalReadingPosition,
   MUTED_CODE_COLORS,
   resolveStagingTarget,
-  saveLocalReadingPosition,
   targetTouchesTurn,
   type TurnGroup,
   type UndoEntry,
@@ -135,8 +135,16 @@ export const App: React.FC = () => {
   const [criteriaGrades, setCriteriaGrades] = useState<Record<string, BinaryVerdict | null>>({});
 
   // ---- Interactive Reading State ----
-  const [focusedTurn, setFocusedTurn] = useState<number>(1);
-  const [lastJumpFromTurn, setLastJumpFromTurn] = useState<number | null>(null);
+  const [dataVersion, setDataVersion] = useState(0);
+  const {
+    focusedTurn,
+    lastJumpFromTurn,
+    restoreForSource: restoreReadingPos,
+    focusTurn: handleFocusTurn,
+    jumpToTurn,
+    returnToReadingSpot: handleReturnToReadingPosition,
+    dismissJumpPill,
+  } = useReadingPosition(activeSlug, activeSourceId);
   const [activeQuotationId, setActiveQuotationId] = useState<string | null>(null);
   const [trimmingQuotationId, setTrimmingQuotationId] = useState<string | null>(null);
   const [overlapPop, setOverlapPop] = useState<{ rect: DOMRect; quotationIds: string[] } | null>(null);
@@ -379,20 +387,18 @@ export const App: React.FC = () => {
     setOverlapPop(null);
     setPendingSelection(null);
     setRangeFilter(null);
-    const savedPos = loadLocalReadingPosition(slug, sourceId);
     const validTurns = new Set(detail.turn_outline.map((t) => t.turn_idx));
-    const restoredTurn =
-      savedPos && validTurns.has(savedPos.readingTurn) ? savedPos.readingTurn : null;
-    const targetTurn =
-      pendingJumpTurnRef.current ?? restoredTurn ?? (detail.turn_outline[0]?.turn_idx ?? 1);
+    const fallbackTurn = detail.turn_outline[0]?.turn_idx ?? 1;
+    const forced = pendingJumpTurnRef.current;
     pendingJumpTurnRef.current = null;
-    setFocusedTurn(targetTurn);
-    setLastJumpFromTurn(
-      savedPos?.lastJumpFromTurn && validTurns.has(savedPos.lastJumpFromTurn)
-        ? savedPos.lastJumpFromTurn
-        : null,
+    const { targetTurn, shouldScroll } = restoreReadingPos(
+      slug,
+      sourceId,
+      validTurns,
+      fallbackTurn,
+      forced,
     );
-    if (restoredTurn && restoredTurn !== (detail.turn_outline[0]?.turn_idx ?? 1)) {
+    if (shouldScroll) {
       window.setTimeout(() => {
         document.getElementById(`turn-${targetTurn}`)?.scrollIntoView({ block: "center" });
       }, 40);
@@ -403,7 +409,7 @@ export const App: React.FC = () => {
     sp.set("project", slug);
     sp.set("source", sourceId);
     window.history.replaceState(null, "", `?${sp.toString()}`);
-  }, []);
+  }, [restoreReadingPos]);
 
   // Light refresh (NEVER re-fetches or rebuilds `blocks`)
   const refreshLight = useCallback(
@@ -426,6 +432,7 @@ export const App: React.FC = () => {
         );
       }
       await Promise.all(promises);
+      setDataVersion((v) => v + 1);
     },
     [],
   );
@@ -505,51 +512,7 @@ export const App: React.FC = () => {
     };
   }, [activeSlug, activeSourceId, loadFullSource, loadProjectMeta, refreshLight]);
 
-  // ---- Navigation Helpers (Dual Reading Position stored locally in localStorage ONLY) ----
-  const persistReadingPos = useCallback(
-    (readingTurn: number, jumpFrom: number | null) => {
-      if (!activeSlug || !activeSourceId) return;
-      saveLocalReadingPosition(activeSlug, activeSourceId, {
-        readingTurn,
-        lastJumpFromTurn: jumpFrom,
-        updatedAt: Date.now(),
-      });
-    },
-    [activeSlug, activeSourceId],
-  );
-
-  const handleFocusTurn = useCallback(
-    (turnIdx: number) => {
-      setFocusedTurn(turnIdx);
-      persistReadingPos(turnIdx, lastJumpFromTurn);
-    },
-    [lastJumpFromTurn, persistReadingPos],
-  );
-
-  const jumpToTurn = useCallback(
-    (turnIdx: number) => {
-      setFocusedTurn((prev) => {
-        const nextJumpFrom = Math.abs(turnIdx - prev) >= 2 ? prev : lastJumpFromTurn;
-        if (nextJumpFrom !== lastJumpFromTurn) setLastJumpFromTurn(nextJumpFrom);
-        persistReadingPos(turnIdx, nextJumpFrom);
-        return turnIdx;
-      });
-      const el = document.getElementById(`turn-${turnIdx}`);
-      if (el) {
-        el.scrollIntoView({ behavior: "smooth", block: "center" });
-      }
-    },
-    [lastJumpFromTurn, persistReadingPos],
-  );
-
-  const handleReturnToReadingPosition = useCallback(() => {
-    if (lastJumpFromTurn === null) return;
-    const target = lastJumpFromTurn;
-    setLastJumpFromTurn(null);
-    setFocusedTurn(target);
-    persistReadingPos(target, null);
-    document.getElementById(`turn-${target}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
-  }, [lastJumpFromTurn, persistReadingPos]);
+  // ---- Project & Source Selection ----
 
   const handleSelectProject = useCallback(
     async (slug: string) => {
@@ -745,7 +708,7 @@ export const App: React.FC = () => {
   );
 
   const handleUpdateSourceState = useCallback(
-    async (patch: { review_state?: "unreviewed" | "reviewed" | "deferred"; verdict?: BinaryVerdict | null }) => {
+    async (patch: { review_state?: ReviewState; verdict?: BinaryVerdict | null }) => {
       if (!activeSlug || !activeSourceId) return;
       try {
         const next = await api.updateSourceState(activeSlug, activeSourceId, patch);
@@ -1374,10 +1337,18 @@ export const App: React.FC = () => {
 
   const handleCheckSourceUpdate = useCallback(async () => {
     if (!activeSlug || !sourceMeta || checkingUpdate) return;
-    const pathStr = sourceMeta.raw_ref?.original_path || sourceMeta.raw_ref?.path;
+    let pathStr = sourceMeta.raw_ref?.original_path || sourceMeta.raw_ref?.path;
     if (!pathStr) {
       showToast("当前会话没有记录原始文件路径，无法检查更新", true);
       return;
+    }
+    // ZCode multi-session SQLite DB requires `<store-path>::<session-id>`
+    if (
+      sourceMeta.harness === "zcode" &&
+      sourceMeta.native_session_id &&
+      !pathStr.includes("::")
+    ) {
+      pathStr = `${pathStr}::${sourceMeta.native_session_id}`;
     }
     setCheckingUpdate(true);
     try {
@@ -1395,14 +1366,7 @@ export const App: React.FC = () => {
         showToast(added > 0 ? `已追加 ${added} 个续聊片段` : `已更新：${res.meta.title}`);
       }
     } catch (err) {
-      if (
-        err instanceof ApiError &&
-        err.code &&
-        (err.code === "REVIEWED_APPEND_CONFIRM" ||
-          err.code === "HISTORY_DIVERGED" ||
-          err.code === "TRASHED_DUPLICATE" ||
-          err.code === "AMBIGUOUS_IMPORT_TARGET")
-      ) {
+      if (isImportConflictError(err)) {
         setImportConflict({
           code: err.code,
           message: err.message,
@@ -1410,6 +1374,7 @@ export const App: React.FC = () => {
           title: sourceMeta.title,
           importMarks: sourceMeta.harness === "alt-theory",
           archiveRaw: activeProjectConfig?.fields?.archive_raw !== false,
+          accumulatedPolicies: { target_source_id: sourceMeta.source_id },
           details: err.details ?? {},
         });
       } else {
@@ -1429,12 +1394,16 @@ export const App: React.FC = () => {
     }) => {
       if (!activeSlug || !importConflict || resolvingConflict) return;
       setResolvingConflict(true);
+      const mergedPolicies = {
+        ...importConflict.accumulatedPolicies,
+        ...opts,
+      };
       try {
         const res = await api.importPath(activeSlug, {
           path: importConflict.importPath,
           import_marks: importConflict.importMarks,
           archive_raw: importConflict.archiveRaw,
-          ...opts,
+          ...mergedPolicies,
         });
         setImportConflict(null);
         await loadProjectMeta(activeSlug);
@@ -1442,25 +1411,22 @@ export const App: React.FC = () => {
         const added = res.added_blocks ?? res.appended_blocks ?? 0;
         if (res.action === "appended") {
           showToast(`已追加 ${added} 个续聊片段`);
-        } else if (opts.trashed_policy === "restore") {
+        } else if (mergedPolicies.trashed_policy === "restore") {
           showToast(`已从回收站恢复：${res.meta.title}`);
         } else {
           showToast(`已导入新会话：${res.meta.title}`);
         }
       } catch (err) {
-        if (
-          err instanceof ApiError &&
-          err.code &&
-          (err.code === "REVIEWED_APPEND_CONFIRM" ||
-            err.code === "HISTORY_DIVERGED" ||
-            err.code === "TRASHED_DUPLICATE" ||
-            err.code === "AMBIGUOUS_IMPORT_TARGET")
-        ) {
-          // Chained conflict (e.g., restored trashed reviewed source that also has new turns!)
+        if (isImportConflictError(err)) {
+          // Preserve accumulated policies (e.g. trashed_policy: "restore") across chained conflicts!
           setImportConflict({
             ...importConflict,
             code: err.code,
             message: err.message,
+            accumulatedPolicies: {
+              target_source_id: mergedPolicies.target_source_id,
+              trashed_policy: mergedPolicies.trashed_policy,
+            },
             details: err.details ?? {},
           });
         } else {
@@ -1527,6 +1493,8 @@ export const App: React.FC = () => {
         return;
       }
       if (isTyping || e.ctrlKey || e.metaKey || e.altKey) return;
+      // Guard reader single-key shortcuts when any modal/dialog overlay is open
+      if (importDialogOpen || importConflict || searchOpen || helpOpen || workingDocOpen) return;
 
       if (e.key === "j") {
         e.preventDefault();
@@ -1602,6 +1570,11 @@ export const App: React.FC = () => {
     openCodePicker,
     handleUpdateSourceState,
     handleUndo,
+    importDialogOpen,
+    importConflict,
+    searchOpen,
+    helpOpen,
+    workingDocOpen,
   ]);
 
   // Close transient popovers on outside click (never clobber an active drag selection)
@@ -1610,6 +1583,7 @@ export const App: React.FC = () => {
     setDismissPop(null);
     setStageCodePop(null);
     setSnapshotPopRect(null);
+    setOverlapPop(null);
     const sel = window.getSelection();
     const hasLiveSelection = Boolean(sel && !sel.isCollapsed && sel.toString().trim());
     if (!hasLiveSelection && Date.now() - justSelectedAtRef.current > 180) {
@@ -1984,10 +1958,7 @@ export const App: React.FC = () => {
                 type="button"
                 className="dismiss-btn"
                 aria-label="关闭返回提示"
-                onClick={() => {
-                  setLastJumpFromTurn(null);
-                  persistReadingPos(focusedTurn, null);
-                }}
+                onClick={dismissJumpPill}
               >
                 ×
               </button>

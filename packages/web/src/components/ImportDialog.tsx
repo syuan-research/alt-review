@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   api,
-  ApiError,
+  isImportConflictError,
   type DiscoveredHarnessDto,
   type DiscoveredSessionDto,
   type ImportPreviewDto,
@@ -304,15 +304,7 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({
           lastId = res.meta.source_id;
           okCount++;
         } catch (err) {
-          if (
-            onImportConflict &&
-            err instanceof ApiError &&
-            err.code &&
-            (err.code === "TRASHED_DUPLICATE" ||
-              err.code === "REVIEWED_APPEND_CONFIRM" ||
-              err.code === "HISTORY_DIVERGED" ||
-              err.code === "AMBIGUOUS_IMPORT_TARGET")
-          ) {
+          if (onImportConflict && isImportConflictError(err)) {
             onClose();
             onImportConflict({
               code: err.code,

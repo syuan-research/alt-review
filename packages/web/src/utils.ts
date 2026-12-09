@@ -407,6 +407,7 @@ export function extractSelectionTarget(
 
   let node: Node | null;
   while ((node = walker.nextNode())) {
+    if (node.parentElement?.closest(".reanchor-warn")) continue;
     const val = node.nodeValue ?? "";
     if (node === range.startContainer) {
       startOffset = fullText.length + range.startOffset;
