@@ -8,3 +8,4 @@ export * from "./outline.js";
 export * from "./snapshots.js";
 export * from "./sqlite-index.js";
 export * from "./store.js";
+export * from "./export-html.js";

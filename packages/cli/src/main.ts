@@ -5,11 +5,13 @@ import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { checkSourceUpdates } from "@tracecraft/adapters";
-import { resolveDefaultIndexPath, WorkspaceStore, type OpenFields, type StagingTarget } from "@tracecraft/core";
+import {
+  atomicWriteTextSync, exportProjectHtml, resolveDefaultIndexPath, WorkspaceStore, type OpenFields, type StagingTarget,
+} from "@tracecraft/core";
 import {
   choice, cliTarget, codeIds, errorPayload, evalMethods, exemplarRoles, findCriterion, InputError, integer,
   memoScopes, projectSlug, range, required, reviewStates, sourceBlocks, sourceUpdatePolicies, stagingStates,
-  trashedSourcePolicies, verdicts,
+  splitQuotationInput, trashedSourcePolicies, verdicts,
 } from "./inputs.js";
 import { importSource } from "./import-source.js";
 import { createTracecraftServer } from "./server.js";
@@ -54,6 +56,12 @@ const options = {
   source: { type: "string" },
   target: { type: "string" },
   quotation: { type: "string" },
+  offset: { type: "string" },
+  "before-block": { type: "string" },
+  "coding-policy": { type: "string" },
+  out: { type: "string" },
+  "no-memos": { type: "boolean" },
+  "no-exemplars": { type: "boolean" },
   codes: { type: "string", multiple: true },
   memo: { type: "string" },
   scope: { type: "string" },
@@ -97,6 +105,8 @@ const usage = {
     "criteria list | add <title> | edit <criterion-id> [--title <text>] [--description <text>] [--eval-method code|llm_judge] [--code <id|none>] | delete <criterion-id> | grade <criterion-id> <source-id> <pass|fail|clear> [--note <text>]",
     "annotate <source-id> [--target source|turns:3..6|blocks:4..6|span:<block-id>:<quote> | --quotation <id>] [--codes <id,...>] [--memo <text>] [--field k=v]",
     "quotation trim <quotation-id> --target <target>",
+    "quotation split <project> <quotation-id> (--offset <n> | --before-block <block-id>) [--coding-policy duplicate|keep_left|keep_right]",
+    "export-html <project> --out <file.html> [--sources id1,id2] [--codes c1,c2] [--no-memos] [--no-exemplars] [--title <text>]",
     "memo list [--scope code|free] [--code <id>] | show <memo-id> | links <memo-id> | search <query> [--limit <n>] | delete <memo-id>",
     "memo add <title> [--scope code|free] [--code <id>] [--markdown <text> | --markdown-file <file>]",
     "memo edit <memo-id> [--title <text>] [--scope code|free] [--code <id>] [--markdown <text> | --markdown-file <file>] [--expected-updated-at <timestamp>]",
@@ -340,6 +350,11 @@ async function command(store: WorkspaceStore, args: Args): Promise<unknown> {
       });
     }
     case "quotation": {
+      if (action === "split") {
+        const slug = projectSlug(store, required(first, "Project slug"));
+        return store.splitQuotation(slug, required(second, "Quotation ID"),
+          splitQuotationInput(v.offset, v["before-block"], v["coding-policy"]));
+      }
       if (action === "trim") {
         const slug = project(v.source);
         const id = required(first, "Quotation ID");
@@ -349,6 +364,16 @@ async function command(store: WorkspaceStore, args: Args): Promise<unknown> {
           cliTarget(required(v.target, "--target"), sourceBlocks(store, slug, quote.source_id)));
       }
       break;
+    }
+    case "export-html": {
+      const slug = projectSlug(store, required(action, "Project slug"));
+      const out = path.resolve(required(v.out, "--out"));
+      const html = exportProjectHtml(store, slug, {
+        source_ids: splitCsv(v.sources), code_ids: splitCsv(v.codes), title: v.title,
+        include_memos: !v["no-memos"], include_exemplars: !v["no-exemplars"],
+      });
+      atomicWriteTextSync(out, html);
+      return { out, bytes: Buffer.byteLength(html) };
     }
     case "memo": {
       const slug = project();

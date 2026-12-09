@@ -4,7 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import YAML from "yaml";
-import { reanchorTextSpan } from "./anchoring.js";
+import { buildTextSpanAnchor, reanchorTextSpan, textSpanSplitBoundary } from "./anchoring.js";
+import { quotationSplitCodingPolicies } from "./dto.js";
 import {
   computeCalibrationStats,
   computeOutlierFlags,
@@ -13,6 +14,8 @@ import {
 } from "./calibration.js";
 import type {
   AnchoredQuotationDto,
+  SplitQuotationInput,
+  SplitQuotationResult,
   CodebookStatsDto,
   CodeJudgeSliceDto,
   CreateMemoRequest,
@@ -1143,6 +1146,81 @@ export class WorkspaceStore {
       quote.updated_at = nowIso();
       writeJsonlAtomicSync(this.quotationsPath(projectSlug), all);
       return quote;
+    });
+  }
+
+  async splitQuotation(projectSlug: string, quotationId: string, input: SplitQuotationInput): Promise<SplitQuotationResult> {
+    return this.writeQueue.enqueue(this.projectLock(projectSlug), () => {
+      const quotations = this.listQuotations(projectSlug);
+      const index = quotations.findIndex((quote) => quote.quotation_id === quotationId);
+      const original = quotations[index];
+      if (!original) throw new StoreError("NOT_FOUND", "Quotation not found: " + quotationId);
+      const policy = input.coding_policy ?? "duplicate";
+      if (!quotationSplitCodingPolicies.includes(policy)) throw new StoreError("INVALID_INPUT", "Invalid Coding policy.");
+      this.getSourceMeta(projectSlug, original.source_id);
+      const { blocks, byId } = this.loadBlocksCached(projectSlug, original.source_id);
+      const target = original.target;
+      let parts: Array<Pick<AnchoredQuotationDto, "target" | "anchor">>;
+      if (target.kind === "text_span" && input.split_before_block_id === undefined && input.split_offset !== undefined) {
+        const offset = input.split_offset;
+        if (!Number.isSafeInteger(offset) || offset <= 0 || offset >= target.exact.length) {
+          throw new StoreError("INVALID_INPUT", "The split offset must fall inside the exact text.");
+        }
+        const block = byId.get(target.block_id);
+        if (!block) throw new StoreError("CONFLICT", "The Quotation's block is unavailable.");
+        const anchor = reanchorTextSpan(block.content, target);
+        const cut = textSpanSplitBoundary(block.content, target, offset, anchor);
+        if (!anchor.matched || cut <= anchor.start_offset || cut >= anchor.end_offset ||
+            /[\uD800-\uDBFF][\uDC00-\uDFFF]/.test(block.content.slice(cut - 1, cut + 1))) {
+          throw new StoreError("INVALID_INPUT", "The split must fall between characters within the anchored text.");
+        }
+        parts = [[anchor.start_offset, cut], [cut, anchor.end_offset]].map(([start_offset, end_offset]) => ({
+          target: buildTextSpanAnchor(block.content, start_offset, end_offset, block.block_id),
+          anchor: { matched: true, strategy: "exact", start_offset, end_offset },
+        }));
+      } else if (target.kind === "block_range" && input.split_offset === undefined && input.split_before_block_id !== undefined) {
+        const start = blocks.findIndex((block) => block.block_id === target.start_block_id);
+        const end = blocks.findIndex((block) => block.block_id === target.end_block_id);
+        const cut = blocks.findIndex((block) => block.block_id === input.split_before_block_id);
+        if (start < 0 || cut <= start || cut > end) {
+          throw new StoreError("INVALID_INPUT", "The split block must follow the first block and be inside the range.");
+        }
+        parts = [[start, cut - 1], [cut, end]].map(([first, last]) => ({
+          target: { kind: "block_range", start_block_id: blocks[first].block_id, end_block_id: blocks[last].block_id },
+          anchor: { matched: true, strategy: "exact", start_offset: 0, end_offset: 0 },
+        }));
+      } else {
+        throw new StoreError("INVALID_INPUT", "Use a text offset for a text span or a block ID for a block range.");
+      }
+
+      const now = nowIso();
+      const leftQuote = { ...original, target: parts[0].target, updated_at: now };
+      const rightQuote: Quotation = {
+        quotation_id: makeId("quot"), source_id: original.source_id, target: parts[1].target,
+        created_at: now, updated_at: now, fields: original.fields,
+      };
+      quotations.splice(index, 1, leftQuote, rightQuote);
+
+      const codings = this.listCodings(projectSlug);
+      const codingIndex = codings.findIndex((coding) => coding.quotation_id === quotationId);
+      const originalCoding = codings[codingIndex] ?? null;
+      const leftCoding = policy === "keep_right" ? null : originalCoding;
+      const rightCoding = originalCoding && policy !== "keep_left" ? {
+        ...originalCoding, quotation_id: rightQuote.quotation_id, updated_at: now,
+        ...(policy === "duplicate" ? { coding_id: makeId("cod"), created_at: now } : {}),
+      } : null;
+      const files = new Map([[this.quotationsPath(projectSlug), jsonlText(quotations)]]);
+      if (rightCoding) {
+        if (leftCoding) codings.splice(codingIndex + 1, 0, rightCoding);
+        else codings[codingIndex] = rightCoding;
+        files.set(this.codingsPath(projectSlug), jsonlText(codings));
+      }
+      return writeFileBatchSync(files, () => ({
+        left: { ...leftQuote, anchor: parts[0].anchor },
+        right: { ...rightQuote, anchor: parts[1].anchor },
+        codings: { left: leftCoding, right: rightCoding },
+        undo_record: { quotation: original, coding: originalCoding, right_quotation_id: rightQuote.quotation_id },
+      }));
     });
   }
 

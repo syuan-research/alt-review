@@ -27,6 +27,8 @@ For QDA version checkpoints, use `tracecraft snapshot list | save <name> | resto
 | `source state <id> --status unreviewed\|in_progress\|reviewed\|deferred` | Set the Source review state. Use the same states with `list --status`. |
 | `trash list\|add <id>\|restore <id>\|preview <id>\|purge <id> --confirm` | Preview affected Codings, Exemplars and the count of link occurrences per Memo before permanent purge. Purge removes the Source directory, its Quotations, Codings, Exemplars, Staging and mark import records. Calibration and grade events are retained as history. The main list, search and exports omit trashed Sources. Use `list --include-trashed` to include them. |
 | `quotation trim <qid> --target <target>` | Set new boundaries with the same target syntax as `annotate`. The Quotation ID and all references survive. |
+| `quotation split <project> <qid> --offset <n>` or `quotation split <project> <qid> --before-block <block-id>` | Split a text span at a UTF-16 offset within its exact text, or split a block range before the named block. The left half keeps the original Quotation ID and its Memo and Key Case links. Select `--coding-policy duplicate\|keep_left\|keep_right`. The default copies the Coding to the right half with a new Coding ID. |
+| `export-html <project> --out <file.html> [--sources id1,id2] [--codes c1,c2]` | Write a self-contained HTML file with Source and Code filters, collapsible blocks, Memo evidence links and Key Cases. Use `--no-memos`, `--no-exemplars` or `--title <text>` to adjust the export. |
 | `code stats` | Count distinct Quotations directly assigned to each Code and across each subtree. Return unused leaves, Codes without definitions, and similar names. |
 | `code merge-preview <from> <to>`, `code merge <from> <to>`, `code undo <op-id>` | Preview distinct and overlapping Quotations and affected records. Merge returns an `op_id`. Undo restores the original assignments and rejects a conflicting later edit to an affected record. If both Codes have an Exemplar for the same quotation, the destination Exemplar wins during the merge and Undo recovers the original pair. |
 | `memo list [--scope code\|free] [--code <id>]`, `memo show <id>`, `memo delete <id>` | Read and delete Markdown Memos. |
@@ -85,6 +87,8 @@ Project routes below are relative to `/api/projects/<project-slug>`. The global 
 | `DELETE /codings/<id>` | Returns removed `Coding` for Undo |
 | `POST /codings/restore` | `RestoreCodingRequest` → `Coding` |
 | `PATCH /quotations/<qid>/target` | `{target: QuotationTarget}` → `Quotation` |
+| `POST /quotations/<qid>/split` | `{split_offset, coding_policy?}` or `{split_before_block_id, coding_policy?}` → `{left, right, codings, undo_record}`. Both halves include their anchors. The undo record contains the original Quotation and Coding plus the new Quotation ID. |
+| `GET /export-html?sources=…&codes=…&include_memos=false&include_exemplars=false&title=…` | `text/html; charset=utf-8`. All parameters are optional. |
 | `GET /memos?scope=…&code_id=…`, `GET /memos/<id>` | `AnalyticalMemo[]` or `AnalyticalMemo` |
 | `GET /memos?q=…&limit=…` | `MemoSearchHitDto[]` |
 | `POST /memos`, `PATCH /memos/<id>`, `DELETE /memos/<id>` | `CreateMemoRequest`, `UpdateMemoRequest`, or deletion. A stale `expected_updated_at` returns HTTP 409 with `current`. |
@@ -111,5 +115,7 @@ Project routes below are relative to `/api/projects/<project-slug>`. The global 
 Poll `/poll?source_id=<id>` every two seconds with `If-None-Match` set to the previous `ETag`. A `304` leaves the current view in place. On a new `ETag`, compare `blocks_etag`: if unchanged, light-refresh `/sources/<id>/annotations` and the summary; if `blocks_etag` changed (the Source grew), fetch `/sources/<id>`. For a preview marked `content_truncated`, fetch the block route before anchoring quotations in the full tool result.
 
 Discovery caches session summaries in the local SQLite index. File metadata invalidates stale summaries, including changes to Alt Theory sidecars and ZCode's WAL. Full-text search reads the session content on demand and stops at the requested number of session hits.
+
+HTML export excludes trashed Sources. A Code filter includes its descendants and keeps the full transcript of each matching Source for context. Source-scoped exports keep Memos linked to included Quotations. In Code-scoped exports, the Memo panel includes selected Code Memos and free Memos linked to selected evidence. Links outside the export are shown as unavailable.
 
 For a Staging suggestion with a Code ID, `approve` can use that Code. For a suggestion with only a Code name, the reviewer chooses an existing Code or explicitly creates one with `POST /codes`. Send its ID as `confirmed_code_id` to the decision endpoint. Successful Coding decisions append the confirmed Code while preserving prior Codes and the memo. For Undo, restore the returned `previous_coding`, or delete `applied_coding` if the decision created it, then retract the Staging decision.

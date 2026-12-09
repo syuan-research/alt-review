@@ -61,6 +61,10 @@ Report each `staging_id`. If the Source offers no consequential evidence you can
 
 **Quotation and Codebook.** Use `quotation trim <qid> --target <target>` to change boundaries while retaining links. Use `code stats` and `code merge-preview <from> <to>` before a requested merge. Keep the returned `op_id` for `code undo <op-id>`.
 
+**Split a Quotation.** Use `quotation split <project> <qid> --offset <n>` for a text span or `--before-block <block-id>` for a block range. Set `--coding-policy keep_left` or `keep_right` when the Coding belongs to only one half. The default duplicates it. Existing Memo links and Key Cases stay on the original ID, which belongs to the left half.
+
+**Export a project.** Use `export-html <project> --out <file.html>` for offline review. Narrow the export with `--sources` and `--codes` when the requested scope is smaller than the project. Exported Sources include their transcript context. The REST routes are `POST /quotations/<qid>/split` and `GET /export-html`, relative to the project.
+
 **Trash and snapshots.** Use `trash list`, `trash add <id>`, and `trash restore <id>` to manage Sources. Run `trash preview <id>` before a requested permanent purge and show the affected Memo links before using `trash purge <id> --confirm`. Use `snapshot restore <id> --also-restore-trashed-sources <ids>` when the user also wants selected Sources back. Report the returned trashed and deleted Source references.
 
 For HTTP clients, see the workbench API table for `/sources/<id>/trash`, `/sources/<id>/restore`, `/sources/<id>/purge-preview`, `/sources/<id>/purge`, `/quotations/<qid>/target`, `/codes/stats`, `/codes/merge/preview`, `/codes/undo`, `/codes/<id>/judge-slice`, `/memos`, `/memos/resolve-links`, `/exemplars`, `/staging/<id>/decide` and `/snapshots/<id>/restore`. [CLI and local API reference](../../packages/cli/README.md)

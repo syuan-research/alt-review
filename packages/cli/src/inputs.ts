@@ -1,4 +1,7 @@
-import { StoreError, type NormalizedBlock, type OpenFields, type QuotationTarget, type WorkspaceStore } from "@tracecraft/core";
+import {
+  quotationSplitCodingPolicies, StoreError, type NormalizedBlock, type OpenFields,
+  type QuotationTarget, type SplitQuotationInput, type WorkspaceStore,
+} from "@tracecraft/core";
 
 export class InputError extends Error {
   constructor(message: string, readonly status = 400) {
@@ -29,6 +32,16 @@ export function integer(value: unknown, label: string, min = 0): number {
     throw new InputError(`${label} must be an integer of at least ${min}.`);
   }
   return number;
+}
+
+export function splitQuotationInput(offset: unknown, before: unknown, policy: unknown): SplitQuotationInput {
+  if ((offset === undefined) === (before === undefined)) {
+    throw new InputError("Supply either a split offset or a split-before block ID.");
+  }
+  const coding_policy = policy === undefined ? undefined : choice(policy, quotationSplitCodingPolicies, "Coding policy");
+  return offset !== undefined
+    ? { split_offset: integer(offset, "Split offset", 1), coding_policy }
+    : { split_before_block_id: required(before, "Split-before block ID"), coding_policy };
 }
 
 export function projectSlug(store: WorkspaceStore, slug?: string, sourceId?: string): string {

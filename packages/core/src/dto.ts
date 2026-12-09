@@ -64,6 +64,20 @@ export interface AnchoredQuotationDto extends Quotation {
   anchor: ReanchorResult;
 }
 
+export const quotationSplitCodingPolicies = ["duplicate", "keep_left", "keep_right"] as const;
+
+export type SplitQuotationInput = (
+  | { split_offset: number; split_before_block_id?: never }
+  | { split_before_block_id: string; split_offset?: never }
+) & { coding_policy?: (typeof quotationSplitCodingPolicies)[number] };
+
+export interface SplitQuotationResult {
+  left: AnchoredQuotationDto;
+  right: AnchoredQuotationDto;
+  codings: { left: Coding | null; right: Coding | null };
+  undo_record: { quotation: Quotation; coding: Coding | null; right_quotation_id: string };
+}
+
 export interface SourceAnnotationsDto {
   meta: SourceMeta;
   quotations: AnchoredQuotationDto[];

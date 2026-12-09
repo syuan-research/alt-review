@@ -103,6 +103,17 @@ export function buildTextSpanAnchor(
   };
 }
 
+/** Convert a cut in an existing selector to one boundary in the original block. */
+export function textSpanSplitBoundary(blockText: string, target: TextSpanTarget, offset: number, anchor: ReanchorResult): number {
+  if (!anchor.matched) return -1;
+  if (anchor.strategy !== "normalized_fuzzy") return anchor.start_offset + offset;
+  const selected = normalizeWithMap(target.exact);
+  const raw = normalizeWithMap(blockText.slice(anchor.start_offset, anchor.end_offset));
+  const boundary = selected.rawOffsets.findIndex((i) => i >= offset);
+  const rawCut = raw.rawOffsets[boundary];
+  return selected.norm === raw.norm && boundary > 0 && rawCut !== undefined ? anchor.start_offset + rawCut : -1;
+}
+
 /**
  * Re-anchor a `TextSpanTarget` inside a block's text.
  * Never throws or silently drops; returns `strategy: "fallback_block"` with `matched: false`

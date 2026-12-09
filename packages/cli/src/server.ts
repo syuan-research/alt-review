@@ -14,10 +14,10 @@ import {
   scanFolderForImportables,
   type DiscoveredSession,
 } from "@tracecraft/adapters";
-import { StoreError, type Coding, type OpenFields, type Quotation, type WorkspaceStore } from "@tracecraft/core";
+import { exportProjectHtml, StoreError, type Coding, type OpenFields, type Quotation, type WorkspaceStore } from "@tracecraft/core";
 import {
   choice, codeIds, errorPayload, evalMethods, exemplarRoles, findCriterion, InputError, integer, memoScopes,
-  object, projectSlug, quotation, required, reviewStates, sourceBlocks, sourceUpdatePolicies, stagingStates,
+  object, projectSlug, quotation, required, reviewStates, sourceBlocks, sourceUpdatePolicies, splitQuotationInput, stagingStates,
   trashedSourcePolicies, verdicts,
 } from "./inputs.js";
 import { importSource } from "./import-source.js";
@@ -204,6 +204,17 @@ async function api(
     return;
   }
   const project = projectSlug(store, required(slug, "Project slug"));
+
+  if (resource === "export-html" && !id && method === "GET") {
+    const csv = (key: string) => query.get(key)?.split(",").map((value) => value.trim()).filter(Boolean);
+    const html = exportProjectHtml(store, project, {
+      source_ids: csv("sources"), code_ids: csv("codes"), title: query.get("title") ?? undefined,
+      include_memos: query.get("include_memos") !== "false", include_exemplars: query.get("include_exemplars") !== "false",
+    });
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
+    res.end(html);
+    return;
+  }
 
   if (!id && !resource && method === "PATCH") {
     const input = await body(req);
@@ -506,6 +517,12 @@ async function api(
     if (!quote) throw new InputError("Quotation not found.", 404);
     const target = quotation(input.target ?? input, sourceBlocks(store, project, quote.source_id));
     json(res, 200, await store.updateQuotationTarget(project, id, target));
+    return;
+  }
+  if (resource === "quotations" && id && operation === "split" && method === "POST") {
+    const input = await body(req);
+    json(res, 200, await store.splitQuotation(project, id,
+      splitQuotationInput(input.split_offset, input.split_before_block_id, input.coding_policy)));
     return;
   }
   if (resource === "codes") {
