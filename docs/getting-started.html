@@ -217,8 +217,9 @@
       <h2>1. 一键启动（30 秒打开工作台）</h2>
       <p><strong>方式 A（最省事，推荐）：</strong>直接双击仓库根目录的 <code><workspace-root>\tracecraft\Start-Tracecraft.cmd</code>。</p>
       <ul>
-        <li>如果后台服务还没起，它会自动静默拉起本地服务；如果已经起了，会直接复用；</li>
+        <li>启动器会打开一个 Tracecraft 命令窗口来运行本地服务。再次双击会复用已启动的服务。</li>
         <li>自动用 Edge / Chrome 的<strong>独立应用窗口模式（无地址栏、无标签页，像桌面 App）</strong>打开 <code>http://127.0.0.1:4318</code>。你可以右键把它固定到桌面或任务栏。</li>
+        <li>用完后，点 Tracecraft <strong>命令窗口</strong>右上角的 ×，或在里面按 <code>Ctrl+C</code>，即可停止服务并释放端口。</li>
       </ul>
       <p><strong>方式 B（终端启动）：</strong></p>
       <pre><code>node <workspace-root>\tracecraft\packages\cli\dist\main.js serve</code></pre>
