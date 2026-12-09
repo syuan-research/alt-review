@@ -498,9 +498,13 @@ export class WorkspaceStore {
       const target = input.target_source_id === undefined ? undefined : this.getSourceMeta(slug, input.target_source_id);
       if (target) {
         if (input.as_new) throw new StoreError("INVALID_INPUT", "Choose an import target or as_new to create a separate Source.");
-        const isFork = target.native_session_id === input.native_session_id &&
+        const isFork = Boolean(input.native_session_id) && target.native_session_id === input.native_session_id &&
           target.dedupe_key.startsWith(`${dedupeKey}:fork:`);
-        if (target.dedupe_key !== dedupeKey && !isFork) {
+        const targetPath = target.raw_ref?.original_path ?? target.raw_ref?.path;
+        const incomingPath = input.raw_ref?.original_path ?? input.raw_ref?.path;
+        const sameFileUpdate = !target.native_session_id && !input.native_session_id &&
+          target.harness === input.harness && Boolean(targetPath && incomingPath && path.resolve(targetPath) === path.resolve(incomingPath));
+        if (target.dedupe_key !== dedupeKey && !isFork && !sameFileUpdate) {
           throw new StoreError("INVALID_INPUT", "The import does not belong to the selected Source.", {
             target_source_id: target.source_id,
           });
@@ -568,6 +572,7 @@ export class WorkspaceStore {
           const meta: SourceMeta = {
             ...existing,
             title: input.title || existing.title,
+            dedupe_key: existing.native_session_id ? existing.dedupe_key : dedupeKey,
             content_hash: contentHash,
             primary_model: input.primary_model ?? existing.primary_model,
             source_truncated: input.source_truncated ?? existing.source_truncated,

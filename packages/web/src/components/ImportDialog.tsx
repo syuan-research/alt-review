@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   api,
+  ApiError,
   type DiscoveredHarnessDto,
   type DiscoveredSessionDto,
   type ImportPreviewDto,
 } from "../api.js";
+import type { ImportConflictState } from "./InlinePopovers.js";
 import { formatBytes, roleLabel } from "../utils.js";
 
 type ImportTab = "recent" | "files";
@@ -15,6 +17,7 @@ interface ImportDialogProps {
   defaultArchiveRaw: boolean;
   onClose: () => void;
   onImported: (lastSourceId: string | null, summaryMessage: string) => Promise<void>;
+  onImportConflict?: (conflict: ImportConflictState) => void;
 }
 
 const HARNESS_LABELS: Record<string, string> = {
@@ -147,6 +150,7 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({
   defaultArchiveRaw,
   onClose,
   onImported,
+  onImportConflict,
 }) => {
   const [tab, setTab] = useState<ImportTab>("recent");
 
@@ -300,6 +304,27 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({
           lastId = res.meta.source_id;
           okCount++;
         } catch (err) {
+          if (
+            onImportConflict &&
+            err instanceof ApiError &&
+            err.code &&
+            (err.code === "TRASHED_DUPLICATE" ||
+              err.code === "REVIEWED_APPEND_CONFIRM" ||
+              err.code === "HISTORY_DIVERGED" ||
+              err.code === "AMBIGUOUS_IMPORT_TARGET")
+          ) {
+            onClose();
+            onImportConflict({
+              code: err.code,
+              message: err.message,
+              importPath: item.import_target,
+              title: item.title,
+              importMarks: item.harness === "alt-theory" ? importMarks : false,
+              archiveRaw,
+              details: err.details ?? {},
+            });
+            return;
+          }
           errs.push(`${item.title}: ${err instanceof Error ? err.message : String(err)}`);
         }
       }

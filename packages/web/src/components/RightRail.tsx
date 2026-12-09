@@ -53,6 +53,7 @@ interface RightRailProps {
   ) => Promise<void>;
   onDeleteCoding: (codingId: string) => Promise<void>;
   onCopyQuotationRef?: (item: TurnAnnotationItem) => void;
+  onStartTrim?: (quotationId: string) => void;
   onOpenCodePicker: (
     target: QuotationTarget,
     existingQuotationId: string | null,
@@ -102,6 +103,7 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
     onUpdateCoding,
     onDeleteCoding,
     onCopyQuotationRef,
+    onStartTrim,
     onOpenCodePicker,
     onApproveStaging,
     onReassignStaging,
@@ -174,6 +176,9 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
 
     const filteredAllAnnotations = useMemo(() => {
       if (!allCodeFilter) return annotations;
+      if (allCodeFilter === "__uncoded__") {
+        return annotations.filter((a) => a.coding.code_ids.length === 0);
+      }
       return annotations.filter((a) => a.coding.code_ids.includes(allCodeFilter));
     }, [annotations, allCodeFilter]);
 
@@ -325,6 +330,7 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
                         onUpdateCoding={onUpdateCoding}
                         onDeleteCoding={onDeleteCoding}
                         onCopyRef={onCopyQuotationRef}
+                        onStartTrim={onStartTrim}
                         onOpenCodePicker={onOpenCodePicker}
                       />
                     ))}
@@ -489,7 +495,7 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
               <span>本条全部批注 ({filteredAllAnnotations.length})</span>
             </div>
 
-            {usedCodesInSource.length > 0 && (
+            {(usedCodesInSource.length > 0 || annotations.some((a) => a.coding.code_ids.length === 0)) && (
               <div className="filter-strip" style={{ padding: "0 0 8px" }}>
                 <button
                   type="button"
@@ -498,6 +504,17 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
                 >
                   全部
                 </button>
+                {annotations.some((a) => a.coding.code_ids.length === 0) && (
+                  <button
+                    type="button"
+                    className={`filter-chip${allCodeFilter === "__uncoded__" ? " active" : ""}`}
+                    onClick={() =>
+                      setAllCodeFilter(allCodeFilter === "__uncoded__" ? "" : "__uncoded__")
+                    }
+                  >
+                    未编码
+                  </button>
+                )}
                 {usedCodesInSource.map((c) => (
                   <button
                     key={c.code_id}
@@ -530,6 +547,9 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
                       }}
                     >
                       <div className="wc-chips" style={{ marginBottom: 3 }}>
+                        {coding.code_ids.length === 0 && (
+                          <span className="uncoded-pill">未编码短注</span>
+                        )}
                         {coding.code_ids.map((cid) => {
                           const node = codeMap.get(cid);
                           return (

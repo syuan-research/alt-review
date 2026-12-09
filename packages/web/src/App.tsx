@@ -17,10 +17,12 @@ import type {
   SnapshotMeta,
   SourceBlockPreviewDto,
   SourceMeta,
+  SourceUpdatePolicy,
   TextSpanTarget,
+  TrashedSourcePolicy,
   TurnOutlineEntry,
 } from "@tracecraft/core";
-import { api } from "./api.js";
+import { api, ApiError } from "./api.js";
 import {
   CoupledNavPair,
   TopDshDock,
@@ -36,11 +38,14 @@ import {
 import {
   CodePickerPopover,
   DismissNoisePopover,
+  ImportConflictModal,
+  OverlapDisambiguationPopover,
   SearchPalette,
   ShortcutsHelpPopover,
   SnapshotPopover,
   StagingCodeResolvePopover,
   WorkingDocPopover,
+  type ImportConflictState,
 } from "./components/InlinePopovers.js";
 import { LeftCodeTree } from "./components/LeftCodeTree.js";
 import { LeftSourceNav } from "./components/LeftSourceNav.js";
@@ -52,8 +57,10 @@ import {
   describeQuotationTarget,
   extractSelectionTarget,
   groupBlocksByTurn,
+  loadLocalReadingPosition,
   MUTED_CODE_COLORS,
   resolveStagingTarget,
+  saveLocalReadingPosition,
   targetTouchesTurn,
   type TurnGroup,
   type UndoEntry,
@@ -129,7 +136,13 @@ export const App: React.FC = () => {
 
   // ---- Interactive Reading State ----
   const [focusedTurn, setFocusedTurn] = useState<number>(1);
+  const [lastJumpFromTurn, setLastJumpFromTurn] = useState<number | null>(null);
   const [activeQuotationId, setActiveQuotationId] = useState<string | null>(null);
+  const [trimmingQuotationId, setTrimmingQuotationId] = useState<string | null>(null);
+  const [overlapPop, setOverlapPop] = useState<{ rect: DOMRect; quotationIds: string[] } | null>(null);
+  const [importConflict, setImportConflict] = useState<ImportConflictState | null>(null);
+  const [resolvingConflict, setResolvingConflict] = useState(false);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [filterCodeId, setFilterCodeId] = useState<string | null>(null);
   const [rangeFilter, setRangeFilter] = useState<[number, number] | null>(null);
   const [multiSelectedTurns, setMultiSelectedTurns] = useState<Set<number>>(new Set());
@@ -257,6 +270,18 @@ export const App: React.FC = () => {
     [pendingSelection, blockToTurn],
   );
 
+  // Precompute persistent continued-session append dividers per turn (keeps TurnRow React.memo stable!)
+  const appendMarkerByTurn = useMemo(() => {
+    const map = new Map<number, { added_at: string; added_blocks: number }>();
+    for (const marker of sourceMeta?.append_markers ?? []) {
+      const turnIdx = blockToTurn.get(marker.before_block_id);
+      if (turnIdx !== undefined) {
+        map.set(turnIdx, { added_at: marker.added_at, added_blocks: marker.added_blocks });
+      }
+    }
+    return map;
+  }, [sourceMeta?.append_markers, blockToTurn]);
+
   const activeProjectConfig = useMemo(
     () => projects.find((p) => p.slug === activeSlug) ?? null,
     [projects, activeSlug],
@@ -350,11 +375,28 @@ export const App: React.FC = () => {
     setExpandedFoldIds(new Set());
     setMultiSelectedTurns(new Set());
     setActiveQuotationId(null);
+    setTrimmingQuotationId(null);
+    setOverlapPop(null);
     setPendingSelection(null);
     setRangeFilter(null);
-    const targetTurn = pendingJumpTurnRef.current ?? (detail.turn_outline[0]?.turn_idx ?? 1);
+    const savedPos = loadLocalReadingPosition(slug, sourceId);
+    const validTurns = new Set(detail.turn_outline.map((t) => t.turn_idx));
+    const restoredTurn =
+      savedPos && validTurns.has(savedPos.readingTurn) ? savedPos.readingTurn : null;
+    const targetTurn =
+      pendingJumpTurnRef.current ?? restoredTurn ?? (detail.turn_outline[0]?.turn_idx ?? 1);
     pendingJumpTurnRef.current = null;
     setFocusedTurn(targetTurn);
+    setLastJumpFromTurn(
+      savedPos?.lastJumpFromTurn && validTurns.has(savedPos.lastJumpFromTurn)
+        ? savedPos.lastJumpFromTurn
+        : null,
+    );
+    if (restoredTurn && restoredTurn !== (detail.turn_outline[0]?.turn_idx ?? 1)) {
+      window.setTimeout(() => {
+        document.getElementById(`turn-${targetTurn}`)?.scrollIntoView({ block: "center" });
+      }, 40);
+    }
     pollEtagRef.current = null;
     pollBlocksEtagRef.current = null;
     const sp = new URLSearchParams(window.location.search);
@@ -463,14 +505,51 @@ export const App: React.FC = () => {
     };
   }, [activeSlug, activeSourceId, loadFullSource, loadProjectMeta, refreshLight]);
 
-  // ---- Navigation Helpers ----
-  const jumpToTurn = useCallback((turnIdx: number) => {
-    setFocusedTurn(turnIdx);
-    const el = document.getElementById(`turn-${turnIdx}`);
-    if (el) {
-      el.scrollIntoView({ behavior: "smooth", block: "center" });
-    }
-  }, []);
+  // ---- Navigation Helpers (Dual Reading Position stored locally in localStorage ONLY) ----
+  const persistReadingPos = useCallback(
+    (readingTurn: number, jumpFrom: number | null) => {
+      if (!activeSlug || !activeSourceId) return;
+      saveLocalReadingPosition(activeSlug, activeSourceId, {
+        readingTurn,
+        lastJumpFromTurn: jumpFrom,
+        updatedAt: Date.now(),
+      });
+    },
+    [activeSlug, activeSourceId],
+  );
+
+  const handleFocusTurn = useCallback(
+    (turnIdx: number) => {
+      setFocusedTurn(turnIdx);
+      persistReadingPos(turnIdx, lastJumpFromTurn);
+    },
+    [lastJumpFromTurn, persistReadingPos],
+  );
+
+  const jumpToTurn = useCallback(
+    (turnIdx: number) => {
+      setFocusedTurn((prev) => {
+        const nextJumpFrom = Math.abs(turnIdx - prev) >= 2 ? prev : lastJumpFromTurn;
+        if (nextJumpFrom !== lastJumpFromTurn) setLastJumpFromTurn(nextJumpFrom);
+        persistReadingPos(turnIdx, nextJumpFrom);
+        return turnIdx;
+      });
+      const el = document.getElementById(`turn-${turnIdx}`);
+      if (el) {
+        el.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+    },
+    [lastJumpFromTurn, persistReadingPos],
+  );
+
+  const handleReturnToReadingPosition = useCallback(() => {
+    if (lastJumpFromTurn === null) return;
+    const target = lastJumpFromTurn;
+    setLastJumpFromTurn(null);
+    setFocusedTurn(target);
+    persistReadingPos(target, null);
+    document.getElementById(`turn-${target}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [lastJumpFromTurn, persistReadingPos]);
 
   const handleSelectProject = useCallback(
     async (slug: string) => {
@@ -1228,11 +1307,171 @@ export const App: React.FC = () => {
     });
   }, [codePicker]);
 
-  const handleClickQuotation = useCallback((qid: string) => {
-    setActiveQuotationId(qid);
+  const handleClickQuotation = useCallback(
+    (qid: string, allQids?: string[], anchorRect?: DOMRect) => {
+      if (allQids && allQids.length > 1 && anchorRect) {
+        setOverlapPop({ rect: anchorRect, quotationIds: allQids });
+        return;
+      }
+      setOverlapPop(null);
+      setActiveQuotationId(qid);
+      setRightTab("focus");
+      setRightFolded(false);
+    },
+    [],
+  );
+
+  const handleStartTrim = useCallback(
+    (quotationId: string) => {
+      setTrimmingQuotationId(quotationId);
+      setPendingSelection(null);
+      setCodePicker(null);
+      setOverlapPop(null);
+      showToast("重框边界模式：请在原文中重新划选目标文字");
+    },
+    [showToast],
+  );
+
+  const handleConfirmTrim = useCallback(async () => {
+    if (!activeSlug || !activeSourceId || !trimmingQuotationId || !pendingSelection) return;
+    const prevQuote = quotationMap.get(trimmingQuotationId);
+    const prevTarget = prevQuote?.target;
+    const slug = activeSlug;
+    const srcId = activeSourceId;
+    const qid = trimmingQuotationId;
+    try {
+      await api.updateQuotationTarget(slug, qid, pendingSelection.target);
+      if (prevTarget) {
+        pushUndo({
+          label: "重框片段边界",
+          undo: async () => {
+            await api.updateQuotationTarget(slug, qid, prevTarget);
+            await refreshLight(slug, srcId);
+          },
+        });
+      }
+      setTrimmingQuotationId(null);
+      setPendingSelection(null);
+      window.getSelection()?.removeAllRanges();
+      setActiveQuotationId(qid);
+      await refreshLight(slug, srcId);
+      showToast("已更新片段边界，原编码与引用 ID 保持不变");
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "更新边界失败", true);
+    }
+  }, [activeSlug, activeSourceId, trimmingQuotationId, pendingSelection, quotationMap, pushUndo, refreshLight, showToast]);
+
+  const handleQuickUncodedNote = useCallback(async () => {
+    if (!pendingSelection) return;
+    const target = pendingSelection.target;
+    setPendingSelection(null);
+    window.getSelection()?.removeAllRanges();
+    await handleUpsertCoding(target, null, [], "");
     setRightTab("focus");
     setRightFolded(false);
-  }, []);
+    showToast("已创建未编码短注，可在右栏记录想法或随时升格为编码");
+  }, [pendingSelection, handleUpsertCoding, showToast]);
+
+  const handleCheckSourceUpdate = useCallback(async () => {
+    if (!activeSlug || !sourceMeta || checkingUpdate) return;
+    const pathStr = sourceMeta.raw_ref?.original_path || sourceMeta.raw_ref?.path;
+    if (!pathStr) {
+      showToast("当前会话没有记录原始文件路径，无法检查更新", true);
+      return;
+    }
+    setCheckingUpdate(true);
+    try {
+      const res = await api.importPath(activeSlug, {
+        path: pathStr,
+        target_source_id: sourceMeta.source_id,
+        import_marks: sourceMeta.harness === "alt-theory",
+      });
+      if (res.action === "unchanged" || res.action === "skipped") {
+        showToast("已是最新，无新增轮次");
+      } else {
+        await loadProjectMeta(activeSlug);
+        await loadFullSource(activeSlug, res.meta.source_id);
+        const added = res.added_blocks ?? res.appended_blocks ?? 0;
+        showToast(added > 0 ? `已追加 ${added} 个续聊片段` : `已更新：${res.meta.title}`);
+      }
+    } catch (err) {
+      if (
+        err instanceof ApiError &&
+        err.code &&
+        (err.code === "REVIEWED_APPEND_CONFIRM" ||
+          err.code === "HISTORY_DIVERGED" ||
+          err.code === "TRASHED_DUPLICATE" ||
+          err.code === "AMBIGUOUS_IMPORT_TARGET")
+      ) {
+        setImportConflict({
+          code: err.code,
+          message: err.message,
+          importPath: pathStr,
+          title: sourceMeta.title,
+          importMarks: sourceMeta.harness === "alt-theory",
+          archiveRaw: activeProjectConfig?.fields?.archive_raw !== false,
+          details: err.details ?? {},
+        });
+      } else {
+        showToast(err instanceof Error ? err.message : "检查更新失败", true);
+      }
+    } finally {
+      setCheckingUpdate(false);
+    }
+  }, [activeSlug, sourceMeta, checkingUpdate, activeProjectConfig, loadProjectMeta, loadFullSource, showToast]);
+
+  const handleResolveImportConflict = useCallback(
+    async (opts: {
+      target_source_id?: string;
+      update_policy?: SourceUpdatePolicy;
+      trashed_policy?: TrashedSourcePolicy;
+      as_new?: boolean;
+    }) => {
+      if (!activeSlug || !importConflict || resolvingConflict) return;
+      setResolvingConflict(true);
+      try {
+        const res = await api.importPath(activeSlug, {
+          path: importConflict.importPath,
+          import_marks: importConflict.importMarks,
+          archive_raw: importConflict.archiveRaw,
+          ...opts,
+        });
+        setImportConflict(null);
+        await loadProjectMeta(activeSlug);
+        await loadFullSource(activeSlug, res.meta.source_id);
+        const added = res.added_blocks ?? res.appended_blocks ?? 0;
+        if (res.action === "appended") {
+          showToast(`已追加 ${added} 个续聊片段`);
+        } else if (opts.trashed_policy === "restore") {
+          showToast(`已从回收站恢复：${res.meta.title}`);
+        } else {
+          showToast(`已导入新会话：${res.meta.title}`);
+        }
+      } catch (err) {
+        if (
+          err instanceof ApiError &&
+          err.code &&
+          (err.code === "REVIEWED_APPEND_CONFIRM" ||
+            err.code === "HISTORY_DIVERGED" ||
+            err.code === "TRASHED_DUPLICATE" ||
+            err.code === "AMBIGUOUS_IMPORT_TARGET")
+        ) {
+          // Chained conflict (e.g., restored trashed reviewed source that also has new turns!)
+          setImportConflict({
+            ...importConflict,
+            code: err.code,
+            message: err.message,
+            details: err.details ?? {},
+          });
+        } else {
+          showToast(err instanceof Error ? err.message : "处理导入冲突失败", true);
+        }
+      } finally {
+        setResolvingConflict(false);
+      }
+    },
+    [activeSlug, importConflict, resolvingConflict, loadProjectMeta, loadFullSource, showToast],
+  );
 
   // ---- Search Hit Jump ----
   const handleSearch = useCallback(
@@ -1279,6 +1518,9 @@ export const App: React.FC = () => {
         setStageCodePop(null);
         setSnapshotPopRect(null);
         setPendingSelection(null);
+        setTrimmingQuotationId(null);
+        setOverlapPop(null);
+        setImportConflict(null);
         setSearchOpen(false);
         setHelpOpen(false);
         setImportDialogOpen(false);
@@ -1509,6 +1751,11 @@ export const App: React.FC = () => {
           {sourceMeta && (
             <>
               <span className="w-sep" />
+              {sourceMeta.review_state === "in_progress" && (
+                <span className="w-progress" style={{ color: "var(--steel)" }}>
+                  审阅中
+                </span>
+              )}
               <button
                 type="button"
                 className={`w-pill${sourceMeta.review_state === "deferred" ? " on" : ""}`}
@@ -1566,6 +1813,23 @@ export const App: React.FC = () => {
             onChangeDshDock={setDshDock}
             onJumpTurn={jumpToTurn}
           />
+        )}
+
+        {/* Quiet In-Place Boundary Trim Banner */}
+        {trimmingQuotationId && (
+          <div className="quiet-banner trim-banner" data-testid="trim-mode-banner" onClick={(e) => e.stopPropagation()}>
+            <span>正在重框片段边界 — 请在原文中重新划选目标文字（原编码、备忘与引用 ID 保持不变）</span>
+            <button
+              type="button"
+              className="flat-btn"
+              onClick={() => {
+                setTrimmingQuotationId(null);
+                setPendingSelection(null);
+              }}
+            >
+              取消重框
+            </button>
+          </div>
         )}
 
         {/* Quiet Multi-Turn Selection Banner */}
@@ -1649,6 +1913,8 @@ export const App: React.FC = () => {
                   onClickQuotation={handleClickQuotation}
                   onUpdateCoding={handleUpdateCodingInline}
                   onCopySourceRef={handleCopySourceRef}
+                  onCheckSourceUpdate={handleCheckSourceUpdate}
+                  checkingUpdate={checkingUpdate}
                 />
 
                 {turns.map((turn, idx) => {
@@ -1684,9 +1950,11 @@ export const App: React.FC = () => {
                       expandedFoldIds={expandedFoldIds}
                       onToggleFold={handleToggleFold}
                       onLoadFullBlock={handleLoadFullBlock}
-                      onFocusTurn={setFocusedTurn}
+                      onFocusTurn={handleFocusTurn}
                       onToggleMultiSelect={handleToggleMultiSelect}
                       onClickQuotation={handleClickQuotation}
+                      onStartTrim={handleStartTrim}
+                      appendMarker={appendMarkerByTurn.get(turn.turn_idx) ?? null}
                       onOpenCodePicker={openCodePicker}
                       onUpdateCoding={handleUpdateCodingInline}
                       onDeleteCoding={handleDeleteCoding}
@@ -1701,6 +1969,30 @@ export const App: React.FC = () => {
               </div>
             )}
           </div>
+
+          {/* Dual Reading Position: Return to sequential reading spot after jumping away */}
+          {lastJumpFromTurn !== null && lastJumpFromTurn !== focusedTurn && (
+            <div className="read-pos-pill" data-testid="return-reading-pos-pill">
+              <button
+                type="button"
+                className="back-btn"
+                onClick={handleReturnToReadingPosition}
+              >
+                回到阅读处 #{lastJumpFromTurn}
+              </button>
+              <button
+                type="button"
+                className="dismiss-btn"
+                aria-label="关闭返回提示"
+                onClick={() => {
+                  setLastJumpFromTurn(null);
+                  persistReadingPos(focusedTurn, null);
+                }}
+              >
+                ×
+              </button>
+            </div>
+          )}
 
           {/* Coupled ScrubRail + Collapsible DSH Strip (snaps Left OR Right together) */}
           <CoupledNavPair
@@ -1744,6 +2036,7 @@ export const App: React.FC = () => {
         onUpdateCoding={handleUpdateCodingInline}
         onDeleteCoding={handleDeleteCoding}
         onCopyQuotationRef={handleCopyQuotationRef}
+        onStartTrim={handleStartTrim}
         onOpenCodePicker={openCodePicker}
         onApproveStaging={handleApproveStaging}
         onReassignStaging={handleReassignStaging}
@@ -1782,16 +2075,33 @@ export const App: React.FC = () => {
             >
               先加载完整内容再标注
             </button>
-          ) : (
+          ) : trimmingQuotationId ? (
             <button
               type="button"
-              data-testid="selection-code-btn"
-              onClick={() => {
-                openCodePicker(pendingSelection.target, null, pendingSelection.rect);
-              }}
+              data-testid="confirm-trim-btn"
+              onClick={() => void handleConfirmTrim()}
             >
-              + 给划词贴码
+              确认更新边界
             </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                data-testid="selection-code-btn"
+                onClick={() => {
+                  openCodePicker(pendingSelection.target, null, pendingSelection.rect);
+                }}
+              >
+                + 给划词贴码
+              </button>
+              <button
+                type="button"
+                data-testid="selection-uncoded-note-btn"
+                onClick={() => void handleQuickUncodedNote()}
+              >
+                + 仅记短注
+              </button>
+            </>
           )}
           <button
             type="button"
@@ -1929,6 +2239,37 @@ export const App: React.FC = () => {
         />
       )}
 
+      {/* Overlap Span Disambiguation Popover */}
+      {overlapPop && (
+        <OverlapDisambiguationPopover
+          rect={overlapPop.rect}
+          items={overlapPop.quotationIds
+            .map((qid) => {
+              const quotation = quotationMap.get(qid);
+              const coding = codingByQuotation.get(qid);
+              return quotation && coding ? { quotation, coding } : null;
+            })
+            .filter((x): x is { quotation: AnchoredQuotationDto; coding: Coding } => Boolean(x))}
+          codeMap={codeMap}
+          onSelect={(qid) => {
+            setActiveQuotationId(qid);
+            setRightTab("focus");
+            setRightFolded(false);
+          }}
+          onClose={() => setOverlapPop(null)}
+        />
+      )}
+
+      {/* Continued-Session / Trash Duplicate Import Conflict Modal */}
+      {importConflict && (
+        <ImportConflictModal
+          conflict={importConflict}
+          busy={resolvingConflict}
+          onResolve={handleResolveImportConflict}
+          onClose={() => setImportConflict(null)}
+        />
+      )}
+
       {/* Dual-Pane Local Import Dialog (Auto-Discovery + Native File/Folder Picker + Drag-Drop) */}
       {importDialogOpen && activeSlug && activeProjectConfig && (
         <ImportDialog
@@ -1937,6 +2278,7 @@ export const App: React.FC = () => {
           defaultArchiveRaw={activeProjectConfig.fields?.archive_raw !== false}
           onClose={() => setImportDialogOpen(false)}
           onImported={handleImportedDone}
+          onImportConflict={setImportConflict}
         />
       )}
 

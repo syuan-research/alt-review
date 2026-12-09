@@ -40,6 +40,7 @@ interface InlineNoteCardProps {
   ) => Promise<void>;
   onDeleteCoding: (codingId: string) => Promise<void>;
   onCopyRef?: (item: TurnAnnotationItem) => void;
+  onStartTrim?: (quotationId: string) => void;
   onOpenCodePicker: (target: QuotationTarget, existingQuotationId: string, anchorRect: DOMRect) => void;
 }
 
@@ -53,6 +54,7 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
     onUpdateCoding,
     onDeleteCoding,
     onCopyRef,
+    onStartTrim,
     onOpenCodePicker,
   }) => {
     const { quotation, coding } = item;
@@ -128,6 +130,11 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
         }}
       >
         <div className="wc-chips">
+          {coding.code_ids.length === 0 && (
+            <span className="uncoded-pill" data-testid={`uncoded-note-badge-${coding.coding_id}`}>
+              未编码短注
+            </span>
+          )}
           {coding.code_ids.map((cid) => {
             const node = codeMap.get(cid);
             return (
@@ -151,6 +158,7 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
           <button
             type="button"
             className="chip-add"
+            data-testid={coding.code_ids.length === 0 ? `promote-code-${coding.coding_id}` : undefined}
             onClick={(e) => {
               e.stopPropagation();
               onOpenCodePicker(
@@ -160,7 +168,7 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
               );
             }}
           >
-            + 码
+            {coding.code_ids.length === 0 ? "升格为编码" : "+ 码"}
           </button>
         </div>
 
@@ -242,6 +250,20 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
         <div className="wc-foot">
           <span>{describeQuotationTarget(quotation.target, blockToTurn)}</span>
           <div style={{ display: "inline-flex", gap: 6 }}>
+            {onStartTrim && quotation.target.kind === "text_span" && (
+              <button
+                type="button"
+                className="micro-btn"
+                data-testid={`trim-quote-btn-${quotation.quotation_id}`}
+                title="在原文中重新划选边界，保留原编码、备忘与引用 ID"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onStartTrim(quotation.quotation_id);
+                }}
+              >
+                重框边界
+              </button>
+            )}
             {onCopyRef && (
               <button
                 type="button"
@@ -361,7 +383,7 @@ interface BlockViewProps {
   spanQuotations: AnchoredQuotationDto[];
   pendingSpan: TextSpanTarget | null;
   activeQuotationId: string | null;
-  onClickQuotation: (qid: string) => void;
+  onClickQuotation: (qid: string, allQids?: string[], anchorRect?: DOMRect) => void;
   expandedFoldIds: ReadonlySet<string>;
   onToggleFold: (blockId: string) => void;
 }
@@ -570,7 +592,9 @@ interface TurnRowProps {
   onLoadFullBlock: (blockId: string) => void;
   onFocusTurn: (turnIdx: number) => void;
   onToggleMultiSelect: (turnIdx: number, shiftKey: boolean) => void;
-  onClickQuotation: (qid: string) => void;
+  onClickQuotation: (qid: string, allQids?: string[], anchorRect?: DOMRect) => void;
+  onStartTrim?: (quotationId: string) => void;
+  appendMarker?: { added_at: string; added_blocks: number } | null;
   onOpenCodePicker: (target: QuotationTarget, existingQuotationId: string | null, anchorRect: DOMRect) => void;
   onUpdateCoding: (
     coding: Coding,
@@ -607,6 +631,8 @@ export const TurnRow: React.FC<TurnRowProps> = React.memo(
     onFocusTurn,
     onToggleMultiSelect,
     onClickQuotation,
+    onStartTrim,
+    appendMarker,
     onOpenCodePicker,
     onUpdateCoding,
     onDeleteCoding,
@@ -644,12 +670,29 @@ export const TurnRow: React.FC<TurnRowProps> = React.memo(
       );
     };
 
+    const appendTimeLabel = useMemo(() => {
+      if (!appendMarker) return "";
+      const d = new Date(appendMarker.added_at);
+      if (Number.isNaN(d.getTime())) return "";
+      const pad = (n: number) => String(n).padStart(2, "0");
+      return `${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    }, [appendMarker]);
+
     return (
-      <div
-        id={`turn-${turn.turn_idx}`}
-        data-turn-idx={turn.turn_idx}
-        className={`turn-row${dimmed ? " dimmed" : ""}`}
-      >
+      <>
+        {appendMarker && (
+          <div className="append-sep" data-testid={`append-divider-turn-${turn.turn_idx}`}>
+            <span>
+              以下为续聊新增 {appendMarker.added_blocks} 个片段
+              {appendTimeLabel ? ` · ${appendTimeLabel}` : ""}
+            </span>
+          </div>
+        )}
+        <div
+          id={`turn-${turn.turn_idx}`}
+          data-turn-idx={turn.turn_idx}
+          className={`turn-row${dimmed ? " dimmed" : ""}`}
+        >
         <div
           className={`turn-main${isUser ? " role-user" : ""}${focused ? " focused" : ""}${multiSelected ? " multi-sel" : ""}`}
           onClick={() => onFocusTurn(turn.turn_idx)}
@@ -733,26 +776,40 @@ export const TurnRow: React.FC<TurnRowProps> = React.memo(
           {!scanAllMargin && inlineAnnotations.length > 0 && (
             <div className="inline-footer">
               {inlineAnnotations.map(({ quotation, coding }) =>
-                coding.code_ids.map((cid) => {
-                  const node = codeMap.get(cid);
-                  return (
-                    <span
-                      key={`${coding.coding_id}-${cid}`}
-                      className="chip"
-                      title={coding.memo || node?.definition || undefined}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onClickQuotation(quotation.quotation_id);
-                      }}
-                    >
+                coding.code_ids.length === 0 ? (
+                  <span
+                    key={`${coding.coding_id}-uncoded`}
+                    className="uncoded-pill"
+                    title={coding.memo || "未编码短注，点击查看或升格为编码"}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onClickQuotation(quotation.quotation_id);
+                    }}
+                  >
+                    <span>短注{coding.memo ? ` · ${coding.memo.slice(0, 18)}` : ""}</span>
+                  </span>
+                ) : (
+                  coding.code_ids.map((cid) => {
+                    const node = codeMap.get(cid);
+                    return (
                       <span
-                        className="code-dot"
-                        style={{ background: node?.color || "var(--steel)" }}
-                      />
-                      <span>{node?.name ?? cid}</span>
-                    </span>
-                  );
-                }),
+                        key={`${coding.coding_id}-${cid}`}
+                        className="chip"
+                        title={coding.memo || node?.definition || undefined}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onClickQuotation(quotation.quotation_id);
+                        }}
+                      >
+                        <span
+                          className="code-dot"
+                          style={{ background: node?.color || "var(--steel)" }}
+                        />
+                        <span>{node?.name ?? cid}</span>
+                      </span>
+                    );
+                  })
+                ),
               )}
             </div>
           )}
@@ -785,6 +842,7 @@ export const TurnRow: React.FC<TurnRowProps> = React.memo(
                 onUpdateCoding={onUpdateCoding}
                 onDeleteCoding={onDeleteCoding}
                 onCopyRef={onCopyQuotationRef}
+                onStartTrim={onStartTrim}
                 onOpenCodePicker={onOpenCodePicker}
               />
             ))}
@@ -802,7 +860,8 @@ export const TurnRow: React.FC<TurnRowProps> = React.memo(
               ))}
           </div>
         )}
-      </div>
+        </div>
+      </>
     );
   },
 );
@@ -825,6 +884,8 @@ interface DocHeaderProps {
     patch: { code_ids?: string[]; memo?: string; fields?: OpenFields },
   ) => Promise<void>;
   onCopySourceRef?: () => void;
+  onCheckSourceUpdate?: () => void;
+  checkingUpdate?: boolean;
 }
 
 export const DocHeader: React.FC<DocHeaderProps> = React.memo(
@@ -839,8 +900,11 @@ export const DocHeader: React.FC<DocHeaderProps> = React.memo(
     onClickQuotation,
     onUpdateCoding,
     onCopySourceRef,
+    onCheckSourceUpdate,
+    checkingUpdate,
   }) => {
     const primaryWhole = wholeSourceAnnotations[0] ?? null;
+    const hasOriginalSourcePath = Boolean(meta.raw_ref?.original_path || meta.raw_ref?.path);
 
     return (
       <header className="doc-head">
@@ -944,6 +1008,21 @@ export const DocHeader: React.FC<DocHeaderProps> = React.memo(
               }}
             >
               复制给代理
+            </button>
+          )}
+          {onCheckSourceUpdate && hasOriginalSourcePath && (
+            <button
+              type="button"
+              className="chip-add"
+              data-testid="check-source-update-btn"
+              disabled={checkingUpdate}
+              title="检查原对话文件是否有续聊新增轮次或改写"
+              onClick={(e) => {
+                e.stopPropagation();
+                onCheckSourceUpdate();
+              }}
+            >
+              {checkingUpdate ? "检查中…" : "检查更新"}
             </button>
           )}
         </div>

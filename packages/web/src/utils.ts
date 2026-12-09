@@ -291,32 +291,95 @@ export function locateTextSpanInText(
 
 export interface TextSegment {
   text: string;
+  /** All spans covering this atomic slice, ordered innermost-first (pending first, then shortest). */
+  spans: HighlightSpan[];
+  /** Primary (innermost) span for convenience. */
   span?: HighlightSpan;
 }
 
+/**
+ * Atomic boundary-point slicing for overlapping & nested spans (zero CSS.highlights).
+ * Never drops nested spans or chops overlapping spans; deterministic ordering on same-start ties.
+ */
 export function sliceTextWithHighlights(text: string, spans: HighlightSpan[]): TextSegment[] {
-  if (!spans.length || !text) return [{ text }];
-  // Sort by start ascending; pending takes precedence over saved on overlap
-  const sorted = [...spans]
-    .filter((s) => s.start >= 0 && s.end > s.start && s.start < text.length)
-    .sort((a, b) => a.start - b.start || (a.kind === "pending" ? -1 : 1));
+  if (!spans.length || !text) return [{ text, spans: [] }];
+  const valid = spans
+    .map((s) => ({
+      ...s,
+      start: Math.max(0, Math.min(text.length, s.start)),
+      end: Math.max(0, Math.min(text.length, s.end)),
+    }))
+    .filter((s) => s.end > s.start);
+
+  if (!valid.length) return [{ text, spans: [] }];
+
+  const pointSet = new Set<number>([0, text.length]);
+  for (const sp of valid) {
+    pointSet.add(sp.start);
+    pointSet.add(sp.end);
+  }
+  const points = Array.from(pointSet).sort((a, b) => a - b);
 
   const out: TextSegment[] = [];
-  let cursor = 0;
-  for (const sp of sorted) {
-    const start = Math.max(cursor, sp.start);
-    const end = Math.min(text.length, sp.end);
-    if (end <= start) continue;
-    if (start > cursor) {
-      out.push({ text: text.slice(cursor, start) });
-    }
-    out.push({ text: text.slice(start, end), span: sp });
-    cursor = end;
-  }
-  if (cursor < text.length) {
-    out.push({ text: text.slice(cursor) });
+  for (let i = 0; i < points.length - 1; i++) {
+    const a = points[i];
+    const b = points[i + 1];
+    if (b <= a) continue;
+    const covering = valid
+      .filter((sp) => sp.start <= a && sp.end >= b)
+      .sort((x, y) => {
+        if (x.kind !== y.kind) return x.kind === "pending" ? -1 : 1;
+        const lenDiff = x.end - x.start - (y.end - y.start);
+        if (lenDiff !== 0) return lenDiff;
+        if (x.start !== y.start) return x.start - y.start;
+        return x.id.localeCompare(y.id);
+      });
+    out.push({
+      text: text.slice(a, b),
+      spans: covering,
+      span: covering[0],
+    });
   }
   return out;
+}
+
+/* ==================== LOCAL-ONLY DUAL READING POSITION (NEVER IN ONEDRIVE meta.json!) ==================== */
+
+export interface LocalReadingPosition {
+  readingTurn: number;
+  lastJumpFromTurn: number | null;
+  updatedAt: number;
+}
+
+function readPosKey(slug: string, sourceId: string): string {
+  return `tracecraft:readpos:v1:${slug}:${sourceId}`;
+}
+
+export function loadLocalReadingPosition(slug: string, sourceId: string): LocalReadingPosition | null {
+  try {
+    const raw = window.localStorage.getItem(readPosKey(slug, sourceId));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<LocalReadingPosition>;
+    if (typeof parsed.readingTurn !== "number" || !Number.isFinite(parsed.readingTurn)) return null;
+    return {
+      readingTurn: parsed.readingTurn,
+      lastJumpFromTurn:
+        typeof parsed.lastJumpFromTurn === "number" && Number.isFinite(parsed.lastJumpFromTurn)
+          ? parsed.lastJumpFromTurn
+          : null,
+      updatedAt: typeof parsed.updatedAt === "number" ? parsed.updatedAt : Date.now(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveLocalReadingPosition(slug: string, sourceId: string, pos: LocalReadingPosition): void {
+  try {
+    window.localStorage.setItem(readPosKey(slug, sourceId), JSON.stringify(pos));
+  } catch {
+    // ignore storage quota errors
+  }
 }
 
 /**

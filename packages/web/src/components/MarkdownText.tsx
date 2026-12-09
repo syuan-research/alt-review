@@ -11,7 +11,7 @@ interface HighlightedTextProps {
   quotations: AnchoredQuotationDto[];
   pendingSpan: TextSpanTarget | null;
   activeQuotationId: string | null;
-  onClickQuotation: (quotationId: string) => void;
+  onClickQuotation: (quotationId: string, allQuotationIds?: string[], anchorRect?: DOMRect) => void;
 }
 
 interface MarkdownBlock {
@@ -109,11 +109,48 @@ function parseMarkdownBlocks(raw: string): MarkdownBlock[] {
   return blocks;
 }
 
+function renderSegmentMark(
+  seg: { text: string; spans: HighlightSpan[] },
+  key: React.Key,
+  activeQuotationId: string | null,
+  onClickQuotation: (quotationId: string, allQuotationIds?: string[], anchorRect?: DOMRect) => void,
+): React.ReactNode {
+  if (seg.spans.length === 0) return <React.Fragment key={key}>{seg.text}</React.Fragment>;
+  const hasPending = seg.spans.some((s) => s.kind === "pending");
+  const savedIds = seg.spans.filter((s) => s.kind === "saved").map((s) => s.id);
+  if (hasPending && savedIds.length === 0) {
+    return (
+      <mark key={key} className="pending-highlight">
+        {seg.text}
+      </mark>
+    );
+  }
+  const primaryId = savedIds[0];
+  const depth = Math.min(3, savedIds.length);
+  const isActive = activeQuotationId !== null && savedIds.includes(activeQuotationId);
+  return (
+    <mark
+      key={key}
+      className={`span-hl span-depth-${depth}${isActive ? " active-hl" : ""}${hasPending ? " has-pending" : ""}`}
+      data-qid={primaryId}
+      data-qids={savedIds.join(",")}
+      data-depth={depth}
+      title={savedIds.length > 1 ? `此处有 ${savedIds.length} 条重叠批注，点击选择` : undefined}
+      onClick={(e) => {
+        e.stopPropagation();
+        onClickQuotation(primaryId, savedIds, e.currentTarget.getBoundingClientRect());
+      }}
+    >
+      {seg.text}
+    </mark>
+  );
+}
+
 function renderInlineWithMarks(
   text: string,
   spans: HighlightSpan[],
   activeQuotationId: string | null,
-  onClickQuotation: (quotationId: string) => void,
+  onClickQuotation: (quotationId: string, allQuotationIds?: string[], anchorRect?: DOMRect) => void,
   keyPrefix: string,
 ): React.ReactNode {
   // First strip inline markdown into runs while preserving visible text offsets
@@ -170,30 +207,9 @@ function renderInlineWithMarks(
       }
     }
     const segs = sliceTextWithHighlights(run.text, localSpans);
-    const content = segs.map((seg, sIdx) => {
-      if (!seg.span) return <React.Fragment key={sIdx}>{seg.text}</React.Fragment>;
-      if (seg.span.kind === "pending") {
-        return (
-          <mark key={sIdx} className="pending-highlight">
-            {seg.text}
-          </mark>
-        );
-      }
-      const qid = seg.span.id;
-      return (
-        <mark
-          key={sIdx}
-          className={`span-hl${activeQuotationId === qid ? " active-hl" : ""}`}
-          data-qid={qid}
-          onClick={(e) => {
-            e.stopPropagation();
-            onClickQuotation(qid);
-          }}
-        >
-          {seg.text}
-        </mark>
-      );
-    });
+    const content = segs.map((seg, sIdx) =>
+      renderSegmentMark(seg, sIdx, activeQuotationId, onClickQuotation),
+    );
 
     const key = `${keyPrefix}-${rIdx}`;
     if (run.kind === "code") return <code key={key}>{content}</code>;
@@ -233,8 +249,9 @@ export const MarkdownText: React.FC<HighlightedTextProps> = React.memo(
       return { blockOffsets: offsets, flatVisible: combined };
     }, [blocks]);
 
-    const allSpans = useMemo<HighlightSpan[]>(() => {
+    const { allSpans, unmatchedLocalQuotations } = useMemo(() => {
       const spans: HighlightSpan[] = [];
+      const unmatched: AnchoredQuotationDto[] = [];
       for (const q of quotations) {
         if (q.target.kind !== "text_span") continue;
         const loc = locateTextSpanInText(flatVisible, q.target);
@@ -245,6 +262,9 @@ export const MarkdownText: React.FC<HighlightedTextProps> = React.memo(
             id: q.quotation_id,
             kind: "saved",
           });
+        } else if (q.anchor.matched) {
+          // Server matched raw markdown, but client stripped-markdown lookup failed -> surface badge instead of silent drop!
+          unmatched.push(q);
         }
       }
       if (pendingSpan) {
@@ -258,7 +278,7 @@ export const MarkdownText: React.FC<HighlightedTextProps> = React.memo(
           });
         }
       }
-      return spans;
+      return { allSpans: spans, unmatchedLocalQuotations: unmatched };
     }, [flatVisible, quotations, pendingSpan]);
 
     const sliceSpansForLine = (lineStart: number, lineLen: number): HighlightSpan[] => {
@@ -276,6 +296,20 @@ export const MarkdownText: React.FC<HighlightedTextProps> = React.memo(
 
     return (
       <>
+        {unmatchedLocalQuotations.map((q) => (
+          <div
+            key={`unmatched-${q.quotation_id}`}
+            className="reanchor-warn"
+            data-testid={`unmatched-hl-${q.quotation_id}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              onClickQuotation(q.quotation_id, [q.quotation_id], e.currentTarget.getBoundingClientRect());
+            }}
+          >
+            <span>高亮未能在当前排版定位（点此查看或重框边界）：</span>
+            <span>「{q.target.kind === "text_span" ? q.target.exact.slice(0, 40) : ""}」</span>
+          </div>
+        ))}
         {blocks.map((blk, bIdx) => {
           const lineOffsets = blockOffsets[bIdx]?.lineOffsets ?? [];
           if (blk.type === "code") {
@@ -287,25 +321,7 @@ export const MarkdownText: React.FC<HighlightedTextProps> = React.memo(
               <pre key={bIdx}>
                 <code>
                   {segs.map((seg, idx) =>
-                    !seg.span ? (
-                      <React.Fragment key={idx}>{seg.text}</React.Fragment>
-                    ) : seg.span.kind === "pending" ? (
-                      <mark key={idx} className="pending-highlight">
-                        {seg.text}
-                      </mark>
-                    ) : (
-                      <mark
-                        key={idx}
-                        className={`span-hl${activeQuotationId === seg.span.id ? " active-hl" : ""}`}
-                        data-qid={seg.span.id}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onClickQuotation(seg.span!.id);
-                        }}
-                      >
-                        {seg.text}
-                      </mark>
-                    ),
+                    renderSegmentMark(seg, idx, activeQuotationId, onClickQuotation),
                   )}
                 </code>
               </pre>

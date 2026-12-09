@@ -1,10 +1,15 @@
 import type {
+  AnalyticalMemo,
   BinaryVerdict,
   CalibrationEvent,
   CalibrationStatsDto,
   CodebookFile,
+  CodebookStatsDto,
+  CodeExemplar,
+  CodeJudgeSliceDto,
   CodeNode,
   Coding,
+  CreateMemoRequest,
   CriteriaFile,
   Criterion,
   CriterionGradeEvent,
@@ -14,14 +19,20 @@ import type {
   EvalMethod,
   ImportSnapshotRequest,
   ImportSnapshotResult,
+  MemoLinkDto,
+  MemoSearchHitDto,
+  MergeCodePreview,
   MergeCodeRequest,
   OpenFields,
   PollCursorDto,
   ProjectConfig,
   ProjectSummaryDto,
+  PurgeSourcePreview,
   Quotation,
+  QuotationTarget,
   ResolvedStagingItem,
   RestoreCodingRequest,
+  RestoreSnapshotResult,
   SearchHitDto,
   SnapshotDiffDto,
   SnapshotMeta,
@@ -29,18 +40,26 @@ import type {
   SourceBlockPreviewDto,
   SourceListItemDto,
   SourceMeta,
+  SourceUpdatePolicy,
   SplitCodeRequest,
+  TrashedSourcePolicy,
+  UpdateMemoRequest,
   UpdateSourceStateRequest,
   UpsertCodingRequest,
+  UpsertExemplarRequest,
   WorkbenchSourceDetailDto,
 } from "@tracecraft/core";
 
 export class ApiError extends Error {
   status: number;
-  constructor(message: string, status: number) {
+  code?: string;
+  details?: Record<string, unknown>;
+  constructor(message: string, status: number, code?: string, details?: Record<string, unknown>) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.code = code;
+    this.details = details;
   }
 }
 
@@ -55,13 +74,17 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   });
   if (!res.ok) {
     let message = `HTTP ${res.status}`;
+    let code: string | undefined;
+    let details: Record<string, unknown> | undefined;
     try {
-      const data = (await res.json()) as { error?: string };
-      if (data?.error) message = data.error;
+      const data = (await res.json()) as Record<string, unknown>;
+      if (typeof data?.error === "string" && data.error) message = data.error;
+      if (typeof data?.code === "string") code = data.code;
+      details = data;
     } catch {
       // ignore non-json error body
     }
-    throw new ApiError(message, res.status);
+    throw new ApiError(message, res.status, code, details);
   }
   return (await res.json()) as T;
 }
@@ -156,8 +179,37 @@ export const api = {
   getSummary(slug: string): Promise<ProjectSummaryDto> {
     return request(`/api/projects/${enc(slug)}/summary`);
   },
-  listSources(slug: string): Promise<SourceListItemDto[]> {
-    return request(`/api/projects/${enc(slug)}/sources`);
+  listSources(slug: string, opts?: { include_trashed?: boolean }): Promise<SourceListItemDto[]> {
+    const qs = opts?.include_trashed ? "?include_trashed=true" : "";
+    return request(`/api/projects/${enc(slug)}/sources${qs}`);
+  },
+  getProjectAnnotations(
+    slug: string,
+    opts?: { include_trashed?: boolean },
+  ): Promise<{ quotations: Quotation[]; codings: Coding[]; exemplars: CodeExemplar[] }> {
+    const qs = opts?.include_trashed ? "?include_trashed=true" : "";
+    return request(`/api/projects/${enc(slug)}/annotations${qs}`);
+  },
+  trashSource(slug: string, sourceId: string): Promise<SourceMeta> {
+    return request(`/api/projects/${enc(slug)}/sources/${enc(sourceId)}/trash`, {
+      method: "POST",
+      body: "{}",
+    });
+  },
+  restoreSource(slug: string, sourceId: string): Promise<SourceMeta> {
+    return request(`/api/projects/${enc(slug)}/sources/${enc(sourceId)}/restore`, {
+      method: "POST",
+      body: "{}",
+    });
+  },
+  previewPurgeSource(slug: string, sourceId: string): Promise<PurgeSourcePreview> {
+    return request(`/api/projects/${enc(slug)}/sources/${enc(sourceId)}/purge-preview`);
+  },
+  purgeSource(slug: string, sourceId: string): Promise<PurgeSourcePreview> {
+    return request(`/api/projects/${enc(slug)}/sources/${enc(sourceId)}/purge`, {
+      method: "POST",
+      body: JSON.stringify({ confirm: true }),
+    });
   },
   importPath(
     slug: string,
@@ -168,10 +220,15 @@ export const api = {
       import_marks?: boolean;
       archive_raw?: boolean;
       raw_library_dir?: string;
+      target_source_id?: string;
+      update_policy?: SourceUpdatePolicy;
+      trashed_policy?: TrashedSourcePolicy;
     },
   ): Promise<{
     meta: SourceMeta;
-    created: boolean;
+    action?: "created" | "unchanged" | "appended" | "skipped";
+    added_blocks?: number;
+    created?: boolean;
     appended_blocks?: number;
     raw_archive?: { archived_path?: string; sha256?: string; skipped_reason?: string };
   }> {
@@ -306,11 +363,29 @@ export const api = {
       body: JSON.stringify({ parent_id: parentId }),
     });
   },
-  mergeCodes(slug: string, body: MergeCodeRequest): Promise<{ migrated_codings: number }> {
+  getCodebookStats(slug: string): Promise<CodebookStatsDto> {
+    return request(`/api/projects/${enc(slug)}/codes/stats`);
+  },
+  previewMergeCode(slug: string, body: MergeCodeRequest): Promise<MergeCodePreview> {
+    return request(`/api/projects/${enc(slug)}/codes/merge/preview`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  },
+  mergeCodes(slug: string, body: MergeCodeRequest): Promise<{ migrated_codings: number; op_id: string }> {
     return request(`/api/projects/${enc(slug)}/codes/merge`, {
       method: "POST",
       body: JSON.stringify(body),
     });
+  },
+  undoCodebookOp(slug: string, opId: string): Promise<{ op_id: string; undone: true }> {
+    return request(`/api/projects/${enc(slug)}/codes/undo`, {
+      method: "POST",
+      body: JSON.stringify({ op_id: opId }),
+    });
+  },
+  exportCodeJudgeSlice(slug: string, codeId: string): Promise<CodeJudgeSliceDto> {
+    return request(`/api/projects/${enc(slug)}/codes/${enc(codeId)}/judge-slice`);
   },
   splitCode(slug: string, body: SplitCodeRequest): Promise<CodeNode[]> {
     return request(`/api/projects/${enc(slug)}/codes/split`, {
@@ -319,7 +394,13 @@ export const api = {
     });
   },
 
-  // Codings
+  // Quotations & Codings
+  updateQuotationTarget(slug: string, quotationId: string, target: QuotationTarget): Promise<Quotation> {
+    return request(`/api/projects/${enc(slug)}/quotations/${enc(quotationId)}/target`, {
+      method: "PATCH",
+      body: JSON.stringify({ target }),
+    });
+  },
   upsertCoding(
     slug: string,
     body: UpsertCodingRequest,
@@ -424,6 +505,64 @@ export const api = {
     });
   },
 
+  // Analytical Memos & Key Cases
+  listMemos(slug: string, opts?: { scope?: "code" | "free"; code_id?: string }): Promise<AnalyticalMemo[]> {
+    const sp = new URLSearchParams();
+    if (opts?.scope) sp.set("scope", opts.scope);
+    if (opts?.code_id) sp.set("code_id", opts.code_id);
+    const qs = sp.toString();
+    return request(`/api/projects/${enc(slug)}/memos${qs ? `?${qs}` : ""}`);
+  },
+  searchMemos(slug: string, q: string, limit?: number): Promise<MemoSearchHitDto[]> {
+    const sp = new URLSearchParams({ q });
+    if (limit) sp.set("limit", String(limit));
+    return request(`/api/projects/${enc(slug)}/memos?${sp.toString()}`);
+  },
+  getMemo(slug: string, memoId: string): Promise<AnalyticalMemo> {
+    return request(`/api/projects/${enc(slug)}/memos/${enc(memoId)}`);
+  },
+  createMemo(slug: string, body: CreateMemoRequest): Promise<AnalyticalMemo> {
+    return request(`/api/projects/${enc(slug)}/memos`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  },
+  updateMemo(slug: string, memoId: string, body: UpdateMemoRequest): Promise<AnalyticalMemo> {
+    return request(`/api/projects/${enc(slug)}/memos/${enc(memoId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    });
+  },
+  deleteMemo(slug: string, memoId: string): Promise<{ deleted: true; memo_id: string }> {
+    return request(`/api/projects/${enc(slug)}/memos/${enc(memoId)}`, {
+      method: "DELETE",
+    });
+  },
+  resolveMemoLinks(slug: string, markdown: string): Promise<MemoLinkDto[]> {
+    return request(`/api/projects/${enc(slug)}/memos/resolve-links`, {
+      method: "POST",
+      body: JSON.stringify({ markdown }),
+    });
+  },
+  listExemplars(slug: string, opts?: { code_id?: string; include_trashed?: boolean }): Promise<CodeExemplar[]> {
+    const sp = new URLSearchParams();
+    if (opts?.code_id) sp.set("code_id", opts.code_id);
+    if (opts?.include_trashed) sp.set("include_trashed", "true");
+    const qs = sp.toString();
+    return request(`/api/projects/${enc(slug)}/exemplars${qs ? `?${qs}` : ""}`);
+  },
+  upsertExemplar(slug: string, body: UpsertExemplarRequest): Promise<CodeExemplar> {
+    return request(`/api/projects/${enc(slug)}/exemplars`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  },
+  deleteExemplar(slug: string, exemplarId: string): Promise<{ deleted: true; exemplar_id: string }> {
+    return request(`/api/projects/${enc(slug)}/exemplars/${enc(exemplarId)}`, {
+      method: "DELETE",
+    });
+  },
+
   // Lightweight QDA Snapshots
   listSnapshots(slug: string): Promise<SnapshotMeta[]> {
     return request(`/api/projects/${enc(slug)}/snapshots`);
@@ -437,10 +576,11 @@ export const api = {
   restoreSnapshot(
     slug: string,
     snapshotId: string,
-  ): Promise<{ restored: SnapshotMeta; backup: SnapshotMeta }> {
+    opts?: { also_restore_trashed_sources?: string[] },
+  ): Promise<RestoreSnapshotResult> {
     return request(`/api/projects/${enc(slug)}/snapshots/${enc(snapshotId)}/restore`, {
       method: "POST",
-      body: "{}",
+      body: JSON.stringify(opts ?? {}),
     });
   },
   diffSnapshot(slug: string, snapshotId: string, to = "current"): Promise<SnapshotDiffDto> {

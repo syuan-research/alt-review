@@ -997,6 +997,7 @@ button:disabled {
 }
 
 /* Text-span highlights (pure React <mark>, NEVER CSS.highlights) */
+/* 3-tier anti-mud shading for overlapping & nested spans */
 mark.span-hl {
   background: var(--hl-bg);
   color: inherit;
@@ -1005,15 +1006,99 @@ mark.span-hl {
   cursor: pointer;
 }
 
+mark.span-hl.span-depth-2 {
+  background: rgba(70, 106, 148, 0.14);
+  border-bottom: 1.5px solid var(--steel);
+  box-shadow: inset 0 -2px 0 rgba(184, 134, 42, 0.45);
+}
+
+mark.span-hl.span-depth-3 {
+  background: rgba(110, 86, 136, 0.08);
+  border-bottom: 2px double var(--c-plum);
+  box-shadow: inset 0 -1px 0 rgba(184, 134, 42, 0.55);
+}
+
 mark.span-hl.active-hl,
 mark.span-hl:hover {
   background: rgba(184, 134, 42, 0.30);
+}
+
+mark.span-hl.has-pending {
+  background: var(--pending-hl);
 }
 
 mark.pending-highlight {
   background: var(--pending-hl);
   color: inherit;
   border-radius: 2px;
+}
+
+/* Continued-session persistent new-turns divider */
+.append-sep {
+  margin: 14px 0 10px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--steel);
+}
+
+.append-sep::before,
+.append-sep::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--ai-border);
+}
+
+/* Dual reading position floating back-to-reading pill */
+.read-pos-pill {
+  position: absolute;
+  left: 16px;
+  bottom: 14px;
+  z-index: 25;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--hairline-strong);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: var(--fs-xs);
+  box-shadow: var(--shadow-pop);
+}
+
+.read-pos-pill button.back-btn {
+  color: var(--steel);
+  font-weight: 550;
+}
+
+.read-pos-pill button.dismiss-btn {
+  color: var(--text-3);
+  padding: 0 2px;
+}
+
+/* Uncoded short-note pill */
+.uncoded-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--fs-xs);
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: var(--panel-soft);
+  color: var(--text-2);
+  border: 1px solid var(--hairline);
+  cursor: pointer;
+}
+
+/* Trim mode quiet banner */
+.quiet-banner.trim-banner {
+  background: var(--ai-ground);
+  border-bottom-color: var(--ai-border);
+  color: var(--ai-ink);
 }
 
 .reanchor-warn {

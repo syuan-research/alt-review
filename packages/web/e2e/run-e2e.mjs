@@ -153,8 +153,13 @@ const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 const consoleErrors = [];
 const pageErrors = [];
 const dialogEvents = [];
+let allowExpected409 = false;
 page.on("console", (msg) => {
-  if (msg.type() === "error") consoleErrors.push(msg.text());
+  if (msg.type() === "error") {
+    const text = msg.text();
+    if (allowExpected409 && text.includes("409 (Conflict)")) return;
+    consoleErrors.push(text);
+  }
 });
 page.on("pageerror", (err) => pageErrors.push(String(err)));
 page.on("dialog", (dlg) => {
@@ -356,11 +361,136 @@ try {
   await page.getByTestId("import-dialog").waitFor({ state: "detached" });
   await page.waitForFunction(() => document.querySelector(".doc-title")?.textContent?.includes("拖拽上传测试笔记"));
 
+  // 14. WP-B: Nested/overlapping highlights + click disambiguation popover + in-place boundary trim
+  await page.getByTestId("left-col-1").getByText("social-theory-trace").click();
+  await page.waitForSelector("#turn-2");
+  // Add a broader outer highlight covering the already-highlighted "视情况灵活切换" on turn 2 via store/API
+  await page.evaluate(async ({ slug, srcId, blkId, cid }) => {
+    await fetch(`/api/projects/${encodeURIComponent(slug)}/codings`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        source_id: srcId,
+        target: {
+          kind: "text_span",
+          block_id: blkId,
+          exact: "我们可以视情况灵活切换两种框架",
+          prefix: "分歧。",
+          suffix: "，这样既保留了",
+          occurrence: 0,
+        },
+        code_ids: [cid],
+        memo: "外层重叠批注",
+      }),
+    });
+  }, {
+    slug: project.slug,
+    srcId: importedTrace.meta.source_id,
+    blkId: turn2MsgBlock.block_id,
+    cid: code2.code_id,
+  });
+  await page.reload({ waitUntil: "networkidle" });
+  await page.waitForSelector('mark.span-hl[data-depth="2"]');
+  // Clicking the overlapping depth-2 slice must open the disambiguation popover
+  await page.locator('mark.span-hl[data-depth="2"]').first().click();
+  await page.getByTestId("overlap-disambiguation-popover").waitFor();
+  assert.equal(
+    await page.locator('[data-testid^="overlap-pick-"]').count(),
+    2,
+    "Overlap disambiguation popover must list both nested quotations",
+  );
+  // Pick the outer quotation and verify trim keeps quotation_id invariant
+  const pickedBtn = page.getByTestId("overlap-disambiguation-popover").getByText("我们可以视情况灵活切换两种框架");
+  const pickedTestId = await pickedBtn.locator("xpath=ancestor::button").getAttribute("data-testid");
+  const outerQid = pickedTestId.replace("overlap-pick-", "");
+  await pickedBtn.click();
+  await page.getByTestId(`trim-quote-btn-${outerQid}`).waitFor();
+  await page.getByTestId(`trim-quote-btn-${outerQid}`).click();
+  await page.getByTestId("trim-mode-banner").waitFor();
+  // Re-select a different span in turn 2 prose and confirm trim
+  await page.evaluate(() => {
+    const prose = document.querySelector("#turn-2 .t-prose");
+    const walker = document.createTreeWalker(prose, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walker.nextNode())) {
+      const idx = node.nodeValue.indexOf("本体论上存在根本分歧");
+      if (idx >= 0) {
+        const range = document.createRange();
+        range.setStart(node, idx);
+        range.setEnd(node, idx + "本体论上存在根本分歧".length);
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+        prose.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+        break;
+      }
+    }
+  });
+  await page.getByTestId("confirm-trim-btn").click();
+  await page.waitForSelector(`mark.span-hl[data-qid="${outerQid}"]:has-text("本体论上存在根本分歧")`);
+
+  // 15. WP-B: Uncoded short note creation (+ 仅记短注) -> promote to Code
+  await page.evaluate(() => {
+    const prose = document.querySelector("#turn-4 .t-prose");
+    const walker = document.createTreeWalker(prose, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walker.nextNode())) {
+      const idx = node.nodeValue.indexOf("时间先在性");
+      if (idx >= 0) {
+        const range = document.createRange();
+        range.setStart(node, idx);
+        range.setEnd(node, idx + "时间先在性".length);
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+        prose.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+        break;
+      }
+    }
+  });
+  await page.getByTestId("selection-uncoded-note-btn").click();
+  await page.locator('[data-testid^="uncoded-note-badge-"]').first().waitFor();
+  await page.locator('[data-testid^="promote-code-"]').first().click();
+  await page.getByTestId("code-picker-popover").getByText("精准指出张力").click();
+  await page.getByTestId("code-picker-save").click();
+  await page.waitForFunction(() => document.querySelectorAll('[data-testid^="uncoded-note-badge-"]').length === 0);
+
+  // 16. WP-B: Local-only Dual Reading Position pill survives jump and reload
+  await page.locator("#turn-1 .turn-main").click();
+  await page.locator('[data-testid="left-col-1"] .f-row').filter({ hasText: "#4" }).first().click();
+  await page.getByTestId("return-reading-pos-pill").waitFor();
+  await page.reload({ waitUntil: "networkidle" });
+  await page.getByTestId("return-reading-pos-pill").waitFor();
+  await page.getByTestId("return-reading-pos-pill").locator(".back-btn").click();
+  await page.waitForSelector("#turn-1 .turn-main.focused");
+
+  // 17. WP-B: Reviewed continued-session check-update -> ImportConflictModal -> append_in_progress + persistent append divider
+  await page.getByTestId("whisper-corner").getByRole("button", { name: "已看", exact: true }).click();
+  await page.waitForFunction(() =>
+    document.querySelector('button[title="标记已看 (Space)"]')?.classList.contains("on"),
+  );
+  // Append a new user/assistant exchange to the source JSONL on disk
+  fs.appendFileSync(
+    traceFile,
+    JSON.stringify({ role: "user", content: "续聊追问：请举一个经验研究例子。" }) + "\n",
+    "utf8",
+  );
+  allowExpected409 = true;
+  await page.getByTestId("check-source-update-btn").click();
+  await page.getByTestId("import-conflict-modal").waitFor();
+  allowExpected409 = false;
+  await page.getByTestId("conflict-append-in-progress").click();
+  await page.getByTestId("import-conflict-modal").waitFor({ state: "detached" });
+  await page.locator('[data-testid^="append-divider-turn-"]').waitFor();
+  // Reload to confirm append_markers divider persists on disk!
+  await page.reload({ waitUntil: "networkidle" });
+  await page.locator('[data-testid^="append-divider-turn-"]').waitFor();
+
   assert.equal(consoleErrors.length, 0, `Console errors: ${consoleErrors.join("; ")}`);
   assert.equal(pageErrors.length, 0, `Page errors: ${pageErrors.join("; ")}`);
   assert.equal(dialogEvents.length, 0, `Browser dialogs triggered: ${dialogEvents.join("; ")}`);
 
-  console.log("WP4 Playwright E2E: ALL 13 ASSERTION GROUPS PASSED (0 console/page/dialog errors).");
+  console.log("WP4 + WP-B Playwright E2E: ALL 17 ASSERTION GROUPS PASSED (0 console/page/dialog errors).");
 } finally {
   await browser.close();
   server.close();

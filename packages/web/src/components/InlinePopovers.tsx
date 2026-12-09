@@ -1,12 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type {
+  AnchoredQuotationDto,
   CodeNode,
+  Coding,
   ProjectConfig,
   QuotationTarget,
   ResolvedStagingItem,
   SearchHitDto,
   SnapshotDiffDto,
   SnapshotMeta,
+  SourceUpdatePolicy,
+  TrashedSourcePolicy,
 } from "@tracecraft/core";
 import { MUTED_CODE_COLORS } from "../utils.js";
 
@@ -887,6 +891,325 @@ export const WorkingDocPopover: React.FC<WorkingDocPopoverProps> = ({
                 {docState.content}
               </pre>
             </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* ==================== 8. OVERLAP SPAN DISAMBIGUATION POPOVER ==================== */
+
+export interface OverlapCandidateItem {
+  quotation: AnchoredQuotationDto;
+  coding: Coding;
+}
+
+interface OverlapDisambiguationPopoverProps {
+  rect: DOMRect;
+  items: OverlapCandidateItem[];
+  codeMap: Map<string, CodeNode>;
+  onSelect: (quotationId: string) => void;
+  onClose: () => void;
+}
+
+export const OverlapDisambiguationPopover: React.FC<OverlapDisambiguationPopoverProps> = ({
+  rect,
+  items,
+  codeMap,
+  onSelect,
+  onClose,
+}) => {
+  const pos = clampPopoverPos(rect, 320, Math.min(260, 56 + items.length * 56));
+  return (
+    <div
+      className="anchored-pop"
+      data-testid="overlap-disambiguation-popover"
+      style={{ left: pos.left, top: pos.top, width: 320 }}
+      onClick={(e) => e.stopPropagation()}
+    >
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+        <span style={{ fontSize: "var(--fs-xs)", fontWeight: 600, color: "var(--ink)" }}>
+          此处重叠 {items.length} 条批注，选择要聚焦的片段
+        </span>
+        <button type="button" className="micro-btn" onClick={onClose}>
+          关闭
+        </button>
+      </div>
+      <div style={{ display: "flex", flexDirection: "column", gap: 4, maxHeight: 210, overflowY: "auto" }}>
+        {items.map(({ quotation, coding }) => {
+          const excerpt =
+            quotation.target.kind === "text_span"
+              ? quotation.target.exact.slice(0, 44)
+              : quotation.quotation_id;
+          return (
+            <button
+              key={quotation.quotation_id}
+              type="button"
+              data-testid={`overlap-pick-${quotation.quotation_id}`}
+              style={{
+                textAlign: "left",
+                padding: "6px 8px",
+                borderRadius: 4,
+                border: "1px solid var(--hairline)",
+                background: "var(--canvas)",
+                display: "flex",
+                flexDirection: "column",
+                gap: 3,
+              }}
+              onClick={() => {
+                onSelect(quotation.quotation_id);
+                onClose();
+              }}
+            >
+              <div style={{ fontSize: "var(--fs-sm)", color: "var(--ink)", fontWeight: 500 }}>
+                「{excerpt}」
+              </div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 4, alignItems: "center" }}>
+                {coding.code_ids.length === 0 ? (
+                  <span className="uncoded-pill">未编码短注</span>
+                ) : (
+                  coding.code_ids.map((cid) => {
+                    const node = codeMap.get(cid);
+                    return (
+                      <span key={cid} className="chip" style={{ pointerEvents: "none" }}>
+                        <span className="code-dot" style={{ background: node?.color || "var(--steel)" }} />
+                        <span>{node?.name ?? cid}</span>
+                      </span>
+                    );
+                  })
+                )}
+              </div>
+              {coding.memo && (
+                <div style={{ fontSize: "var(--fs-xs)", color: "var(--text-2)" }}>
+                  {coding.memo.slice(0, 60)}
+                </div>
+              )}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+};
+
+/* ==================== 9. IMPORT / CONTINUED-SESSION CONFLICT MODAL ==================== */
+
+export interface ImportConflictState {
+  code:
+    | "REVIEWED_APPEND_CONFIRM"
+    | "HISTORY_DIVERGED"
+    | "TRASHED_DUPLICATE"
+    | "AMBIGUOUS_IMPORT_TARGET";
+  message: string;
+  importPath: string;
+  title?: string;
+  importMarks?: boolean;
+  archiveRaw?: boolean;
+  details: Record<string, unknown>;
+}
+
+interface ImportConflictModalProps {
+  conflict: ImportConflictState;
+  busy?: boolean;
+  onResolve: (opts: {
+    target_source_id?: string;
+    update_policy?: SourceUpdatePolicy;
+    trashed_policy?: TrashedSourcePolicy;
+    as_new?: boolean;
+  }) => Promise<void>;
+  onClose: () => void;
+}
+
+export const ImportConflictModal: React.FC<ImportConflictModalProps> = ({
+  conflict,
+  busy,
+  onResolve,
+  onClose,
+}) => {
+  const candidates = Array.isArray(conflict.details.candidates)
+    ? (conflict.details.candidates as Array<{
+        source_id: string;
+        title: string;
+        imported_at: string;
+        review_state: string;
+        block_count: number;
+      }>)
+    : [];
+
+  return (
+    <div className="modal-bg" onClick={onClose}>
+      <div
+        className="modal-card"
+        data-testid="import-conflict-modal"
+        style={{ width: 460, maxWidth: "92vw" }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="m-head">
+          <span>
+            {conflict.code === "REVIEWED_APPEND_CONFIRM"
+              ? "已审完会话出现新增轮次"
+              : conflict.code === "HISTORY_DIVERGED"
+                ? "原对话历史已分叉 / 回溯"
+                : conflict.code === "TRASHED_DUPLICATE"
+                  ? "回收站中已存在同一会话"
+                  : "检测到多份相同来源会话"}
+          </span>
+          <button type="button" className="micro-btn" onClick={onClose}>
+            取消
+          </button>
+        </div>
+
+        <div style={{ padding: 14, display: "flex", flexDirection: "column", gap: 10 }}>
+          <div style={{ fontSize: "var(--fs-sm)", color: "var(--ink)", lineHeight: 1.55 }}>
+            {conflict.code === "REVIEWED_APPEND_CONFIRM" && (
+              <>
+                该会话已标记为「已看」，原文件新增了{" "}
+                <strong>{String(conflict.details.added_blocks ?? "若干")}</strong> 个片段。请选择处理方式：
+              </>
+            )}
+            {conflict.code === "HISTORY_DIVERGED" && (
+              <>
+                原对话从第{" "}
+                <strong>
+                  {String(
+                    (conflict.details.first_divergence as { block_index?: number } | undefined)
+                      ?.block_index ?? "?",
+                  )}
+                </strong>{" "}
+                个片段起发生回溯、编辑或压缩，直接追加会破坏既有锚点。可另存为分叉新会话以保留原标注。
+              </>
+            )}
+            {conflict.code === "TRASHED_DUPLICATE" && (
+              <>
+                同一原始会话正位于回收站（含{" "}
+                <strong>{String(conflict.details.coding_count ?? 0)}</strong> 条历史标注）。你想恢复旧记录并检查新轮，还是当作全新会话重导？
+              </>
+            )}
+            {conflict.code === "AMBIGUOUS_IMPORT_TARGET" && (
+              <>项目中存在多份来自同一原始文件的会话副本，请选择要更新哪一份：</>
+            )}
+          </div>
+
+          {conflict.code === "REVIEWED_APPEND_CONFIRM" && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+              <button
+                type="button"
+                className="flat-btn primary"
+                disabled={busy}
+                data-testid="conflict-append-in-progress"
+                onClick={() =>
+                  void onResolve({
+                    target_source_id:
+                      typeof conflict.details.existing_source_id === "string"
+                        ? conflict.details.existing_source_id
+                        : undefined,
+                    update_policy: "append_in_progress",
+                  })
+                }
+              >
+                原地追加新轮，并切回「审阅中」
+              </button>
+              <button
+                type="button"
+                className="flat-btn"
+                disabled={busy}
+                data-testid="conflict-fork-new"
+                onClick={() =>
+                  void onResolve({
+                    target_source_id:
+                      typeof conflict.details.existing_source_id === "string"
+                        ? conflict.details.existing_source_id
+                        : undefined,
+                    update_policy: "fork_new",
+                  })
+                }
+              >
+                另存为新会话副本（不动已审完版本）
+              </button>
+              <button type="button" className="flat-btn" disabled={busy} onClick={onClose}>
+                跳过本次更新
+              </button>
+            </div>
+          )}
+
+          {conflict.code === "HISTORY_DIVERGED" && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+              <button
+                type="button"
+                className="flat-btn primary"
+                disabled={busy}
+                data-testid="conflict-fork-new"
+                onClick={() =>
+                  void onResolve({
+                    target_source_id:
+                      typeof conflict.details.existing_source_id === "string"
+                        ? conflict.details.existing_source_id
+                        : undefined,
+                    update_policy: "fork_new",
+                  })
+                }
+              >
+                作为分叉新会话另存（原会话与标注完好保留）
+              </button>
+              <button type="button" className="flat-btn" disabled={busy} onClick={onClose}>
+                跳过
+              </button>
+            </div>
+          )}
+
+          {conflict.code === "TRASHED_DUPLICATE" && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+              <button
+                type="button"
+                className="flat-btn primary"
+                disabled={busy}
+                data-testid="conflict-restore-trashed"
+                onClick={() => void onResolve({ trashed_policy: "restore" })}
+              >
+                恢复回收站旧记录（保留历史标注与防复活记录）
+              </button>
+              <button
+                type="button"
+                className="flat-btn"
+                disabled={busy}
+                data-testid="conflict-import-new-from-trash"
+                onClick={() => void onResolve({ trashed_policy: "import_new" })}
+              >
+                当作全新会话重导（不继承旧标注）
+              </button>
+              <button type="button" className="flat-btn" disabled={busy} onClick={onClose}>
+                取消
+              </button>
+            </div>
+          )}
+
+          {conflict.code === "AMBIGUOUS_IMPORT_TARGET" && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+              {candidates.map((cand) => (
+                <button
+                  key={cand.source_id}
+                  type="button"
+                  className="flat-btn"
+                  style={{ justifyContent: "space-between", height: "auto", padding: "6px 10px" }}
+                  disabled={busy}
+                  onClick={() => void onResolve({ target_source_id: cand.source_id })}
+                >
+                  <span>
+                    {cand.title} ({cand.block_count} 块 · {cand.review_state})
+                  </span>
+                  <span style={{ fontSize: "var(--fs-xs)", color: "var(--text-3)" }}>更新此份</span>
+                </button>
+              ))}
+              <button
+                type="button"
+                className="flat-btn"
+                disabled={busy}
+                onClick={() => void onResolve({ as_new: true })}
+              >
+                另建全新独立副本
+              </button>
+            </div>
           )}
         </div>
       </div>
