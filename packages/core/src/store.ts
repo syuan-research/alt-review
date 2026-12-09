@@ -119,6 +119,7 @@ export interface SaveImportedSourceInput {
   fields?: OpenFields;
   /** Create a separate Source even when dedupe_key matches an existing source. */
   as_new?: boolean;
+  target_source_id?: string;
   update_policy?: SourceUpdatePolicy;
   trashed_policy?: TrashedSourcePolicy;
 }
@@ -494,20 +495,39 @@ export class WorkspaceStore {
         : `${input.harness}:sha256:${contentHash}`;
 
       const turnIndices = new Set(input.blocks.map((b) => b.turn_idx));
-      const matches = this.listSourceMetas(slug, { include_trashed: true })
+      const target = input.target_source_id === undefined ? undefined : this.getSourceMeta(slug, input.target_source_id);
+      if (target) {
+        if (input.as_new) throw new StoreError("INVALID_INPUT", "Choose an import target or as_new to create a separate Source.");
+        const isFork = target.native_session_id === input.native_session_id &&
+          target.dedupe_key.startsWith(`${dedupeKey}:fork:`);
+        if (target.dedupe_key !== dedupeKey && !isFork) {
+          throw new StoreError("INVALID_INPUT", "The import does not belong to the selected Source.", {
+            target_source_id: target.source_id,
+          });
+        }
+      }
+      const matches = target ? [target] : this.listSourceMetas(slug, { include_trashed: true })
         .filter((m) => m.dedupe_key === dedupeKey);
-      const active = matches.find((m) => !m.trashed_at);
-      const trashed = matches.find((m) => m.trashed_at);
-      if (!active && trashed && !input.trashed_policy) {
+      const active = matches.filter((m) => !m.trashed_at);
+      const trashed = matches.filter((m) => m.trashed_at);
+      if (active.length === 0 && trashed.length > 0 && !input.trashed_policy) {
+        const match = trashed[0];
         throw new StoreError("TRASHED_DUPLICATE", "This Source is in the trash. Restore it or import a new Source.", {
-          existing_source_id: trashed.source_id,
-          trashed_at: trashed.trashed_at,
-          coding_count: this.listCodings(slug, trashed.source_id).length,
+          existing_source_id: match.source_id,
+          trashed_at: match.trashed_at,
+          coding_count: this.listCodings(slug, match.source_id).length,
         });
       }
-      const existing = trashed && input.trashed_policy === "restore"
+      const candidates = trashed.length > 0 && input.trashed_policy === "restore"
         ? trashed
-        : input.as_new || (trashed && input.trashed_policy === "import_new") ? undefined : active;
+        : input.as_new || (trashed.length > 0 && input.trashed_policy === "import_new") ? [] : active;
+      if (candidates.length > 1) {
+        throw new StoreError("AMBIGUOUS_IMPORT_TARGET", "Several Sources match this import. Choose a Source to update.", {
+          candidates: candidates.map(({ source_id, title, imported_at, review_state, block_count }) =>
+            ({ source_id, title, imported_at, review_state, block_count })),
+        });
+      }
+      const existing = candidates[0];
       const now = nowIso();
       let forkParent: SourceMeta | undefined;
       if (existing) {

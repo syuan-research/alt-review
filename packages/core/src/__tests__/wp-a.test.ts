@@ -35,6 +35,7 @@ const trimTarget: QuotationTarget = { kind: "text_span", block_id: "b1", exact: 
 const mark = { origin_mark_id: "bookmark-1", target: whole, tags: ["evidence"], memo: "Imported observation" };
 
 function imported(id: string, blocks: NormalizedBlock[], opts: {
+  target_source_id?: string;
   update_policy?: "auto" | "append_in_progress" | "fork_new" | "skip";
   trashed_policy?: "restore" | "import_new";
 } = {}) {
@@ -98,6 +99,20 @@ it("keeps Source trash, dedupe, imported mark anti-revival and snapshot recovery
     .toMatchObject({ trashed_referenced_sources: [], deleted_referenced_sources: [] });
   expect(store.getSourceBlocks(project, old)).toEqual(originalBlocks);
   expect(store.resolveMemoLinks(project, markdown)).toMatchObject([{ status: "active" }]);
+  await expect(imported("annotated", [first, second])).rejects.toMatchObject({
+    code: "AMBIGUOUS_IMPORT_TARGET",
+    details: { candidates: expect.arrayContaining([
+      expect.objectContaining({ source_id: old }), expect.objectContaining({ source_id: fresh }),
+    ]) },
+  });
+  expect(store.getSourceBlocks(project, fresh)).toEqual([first]);
+  expect(store.getSourceBlocks(project, old)).toEqual([first]);
+  await expect(imported("different-session", [first, second], { target_source_id: fresh }))
+    .rejects.toMatchObject({ code: "INVALID_INPUT", details: { target_source_id: fresh } });
+  expect(await imported("annotated", [first, second], { target_source_id: fresh }))
+    .toMatchObject({ action: "appended", meta: { source_id: fresh } });
+  expect(store.getSourceBlocks(project, fresh)).toEqual([first, second]);
+  expect(store.getSourceBlocks(project, old)).toEqual([first]);
   await expect(store.purgeSource(project, old, { confirm: true })).rejects.toMatchObject({ code: "CONFLICT" });
 
   await store.trashSource(project, old);
@@ -144,6 +159,9 @@ it("persists append markers, blocks silent reviewed updates and forks divergent 
   const appendFork = await imported("reviewed-session", [first, second], { update_policy: "fork_new" });
   expect(appendFork.meta).toMatchObject({ review_state: "unreviewed", lineage: { parent_session_id: "reviewed-session" } });
   expect(appendFork.meta.dedupe_key).not.toBe(reviewed.dedupe_key);
+  expect(await imported("reviewed-session", [first, second, third], { target_source_id: appendFork.meta.source_id }))
+    .toMatchObject({ action: "appended", meta: { source_id: appendFork.meta.source_id } });
+  expect(store.getSourceBlocks(project, sourceId)).toEqual([first]);
   expect(await imported("reviewed-session", [first, second], { update_policy: "append_in_progress" }))
     .toMatchObject({ meta: { source_id: sourceId, review_state: "in_progress", reviewed_at: null } });
   await imported("reviewed-session", [first, second, third]);

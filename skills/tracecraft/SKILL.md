@@ -27,6 +27,8 @@ When locating a session on behalf of the user, confirm the matched title/timesta
 
 **Import conflicts.** Read the error `code`. For `TRASHED_DUPLICATE`, use `--trashed-policy restore` to reuse existing annotations and mark history, or `--trashed-policy import_new` for a fresh Source. For `REVIEWED_APPEND_CONFIRM`, use `--update-policy append_in_progress` to append and reopen review. For a reviewed append or `HISTORY_DIVERGED`, `--update-policy fork_new` keeps a separate Source and `--update-policy skip` leaves the import unchanged. Use the user's choice when the import needs a decision.
 
+**Refresh a Source.** Pass `--target-source <id>` when refreshing an identified Source or saved fork. If import returns `AMBIGUOUS_IMPORT_TARGET`, use its `candidates` to identify which copy the user wants to update.
+
 ## Read the Source
 
 Use `tracecraft list --project <slug>` to locate a Source or `tracecraft search <query> --project <slug>` to find matching turns and block IDs. Check `tracecraft outline <source-id>` when you need to orient yourself in the Source. Read the relevant turns with `tracecraft show <source-id> --turns <range>`. Add preceding turns, thinking, or tool results when they could change the interpretation. Use `tracecraft code list --project <slug>` for Code IDs and definitions.

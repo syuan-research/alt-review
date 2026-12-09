@@ -34,9 +34,10 @@ For QDA version checkpoints, use `tracecraft snapshot list | save <name> | resto
 | `stage add --kind exemplar_proposal --source <id> --quotation <qid> --code <id> --role <role> --rationale <text>`, `stage decide <id> approve\|reassign\|dismiss [--code <id>]`, `stage retract <id>` | Propose and approve Key Cases through Staging. A proposal may also use `--target` in place of `--quotation`. Approval records an Exemplar and a Calibration event. |
 | `code judge-slice <code-id>` | Export examples grouped by role, with the Code definition, Source context and warnings. A fourfold role skew can emit `IMBALANCED_ROLES`. An absent close counterexample emits `MISSING_CLOSE_BUT_NO`. |
 
-For `import`, the new policy options are `--trashed-policy restore|import_new` and `--update-policy auto|append_in_progress|fork_new|skip`. Use the same names with underscores in REST JSON. Import conflicts surface as JSON with a machine-readable `code` and exit status 1, or HTTP 409.
+For `import`, the policy options are `--trashed-policy restore|import_new` and `--update-policy auto|append_in_progress|fork_new|skip`. Use `--target-source <id>` or REST `target_source_id` when refreshing a specific Source, including a saved fork. Import conflicts surface as JSON with a machine-readable `code` and exit status 1, or HTTP 409.
 
 - **`TRASHED_DUPLICATE`** includes `existing_source_id`, `trashed_at` and `coding_count` when the only match is in the trash. Choose `restore` to reuse the existing Source and its mark history, or `import_new` to create a fresh Source. Add `--import-marks` to bring in external marks.
+- **`AMBIGUOUS_IMPORT_TARGET`** returns `candidates` with Source IDs, import dates, review states, and block counts when several Sources match. Choose one with `--target-source` or `target_source_id`; the normal trash and review policies still apply to the chosen Source.
 - **`REVIEWED_APPEND_CONFIRM`** includes `existing_source_id`, `before_block_id` and `added_blocks`. Choose `append_in_progress` to append and reopen review, `fork_new` to create a separate Source, or `skip` to keep the current Source and annotations. Eligible non-reviewed Sources append automatically. `append_markers[].before_block_id` identifies the first new block.
 - **`HISTORY_DIVERGED`** includes `existing_source_id` and `first_divergence` (1-based `block_index`, `existing_block_id` and `incoming_block_id`). A fork has its own dedupe key and records `lineage.parent_session_id`. `skip` returns `action: "skipped"` and avoids mark import.
 
@@ -52,11 +53,11 @@ Project routes below are relative to `/api/projects/<project-slug>`. The global 
 | `PATCH /` | `{name?, description?, fields?}` → `ProjectConfig` (e.g. `fields.working_doc`, `fields.archive_raw`, `fields.raw_library_dir`) |
 | `GET /working-doc` | Read-only text/Markdown preview for the file configured in `project.fields.working_doc` |
 | `GET /sources?include_trashed=true` | `SourceListItemDto[]`; omit the parameter for active Sources |
-| `POST /import` | `{path, adapter?, as_new?, import_marks?, archive_raw?, raw_library_dir?, trashed_policy?, update_policy?}` → import result (automatically strips wrapping quotes on `path`) |
+| `POST /import` | `{path, adapter?, as_new?, target_source_id?, import_marks?, archive_raw?, raw_library_dir?, trashed_policy?, update_policy?}` → import result (automatically strips wrapping quotes on `path`) |
 | `GET /import/discover?limit=…` | Auto-discovers local Alt Theory, Codex, Antigravity (`agy`), and ZCode conversations (`{harnesses, sessions}` with `already_imported`) |
 | `GET /import/preview?target=…` | Decodes up to 16 turns of a discovered/local target for right-pane preview (`ImportPreviewDto`) |
 | `POST /import/scan-folder` | `{path}` → scans a local folder (single Alt Theory session or folder of notes/sessions) and returns `{folder, sessions}` |
-| `POST /import/upload` | `{files: [{relative_path, content_base64}], import_marks?, archive_raw?, trashed_policy?, update_policy?}` → browser upload. Structured conflicts appear in each affected `errors` entry. |
+| `POST /import/upload` | `{files: [{relative_path, content_base64}], target_source_id?, import_marks?, archive_raw?, trashed_policy?, update_policy?}` → browser upload. Structured conflicts appear in each affected `errors` entry. |
 | `GET /sources/<id>` | `WorkbenchSourceDetailDto`; long tool results include a preview and full UTF-8 byte `content_length` |
 | `GET /sources/<id>/annotations` | `SourceAnnotationsDto` for annotation and review refreshes |
 | `GET /sources/<id>/blocks/<block-id>` | Full normalized block text; URL-encode the block ID |

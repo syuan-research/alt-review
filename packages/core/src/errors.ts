@@ -1,5 +1,5 @@
 export type StoreErrorCode = "INVALID_INPUT" | "NOT_FOUND" | "CONFLICT"
-  | "TRASHED_DUPLICATE" | "REVIEWED_APPEND_CONFIRM" | "HISTORY_DIVERGED";
+  | "TRASHED_DUPLICATE" | "REVIEWED_APPEND_CONFIRM" | "HISTORY_DIVERGED" | "AMBIGUOUS_IMPORT_TARGET";
 
 /**
  * Typed domain/storage error so CLI and HTTP layers map status codes directly

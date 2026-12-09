@@ -57,6 +57,7 @@ function hasBody(req: IncomingMessage): boolean {
 
 function importPolicies(input: OpenFields) {
   return {
+    target_source_id: input.target_source_id === undefined ? undefined : sourceId(required(input.target_source_id, "Target Source ID")),
     update_policy: input.update_policy === undefined ? undefined : choice(input.update_policy, sourceUpdatePolicies, "Update policy"),
     trashed_policy: input.trashed_policy === undefined ? undefined : choice(input.trashed_policy, trashedSourcePolicies, "Trash policy"),
   };

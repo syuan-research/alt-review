@@ -82,7 +82,16 @@ it("uses the CLI for reviewed imports, trim, Memos, Key Cases, merge Undo and tr
     expect(await cli("trash", "preview", source)).toMatchObject({ broken_memo_refs: [{ memo_id: memo.memo_id, count: 1 }] });
     expect(await cli("memo", "links", memo.memo_id)).toMatchObject([{ status: "trashed" }]);
     await expect(cli("import", file, ...flags)).rejects.toMatchObject({ stderr: expect.stringContaining('"code":"TRASHED_DUPLICATE"') });
+    const fresh = (await cli("import", file, ...flags, "--trashed-policy", "import_new")).meta.source_id;
     expect(await cli("import", file, ...flags, "--trashed-policy", "restore")).toMatchObject({ meta: { source_id: source, trashed_at: null } });
+    codexFile(file, "A synthetic observation", "Another synthetic turn", "One more synthetic turn");
+    await expect(cli("import", file, ...flags)).rejects.toMatchObject({
+      code: 1, stderr: expect.stringContaining('"code":"AMBIGUOUS_IMPORT_TARGET"'),
+    });
+    expect(await cli("import", file, ...flags, "--target-source", fresh)).toMatchObject({
+      action: "appended", meta: { source_id: fresh, turn_count: 3 },
+    });
+    expect(await cli("show", source)).toMatchObject({ meta: { turn_count: 2 } });
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -118,7 +127,7 @@ it("exposes REST conflict details, in-place trim, Key Case approval and recovera
     await api(sourcePath, 200, { review_state: "reviewed" }, "PATCH");
     codexFile(file, "A first observation", "A later observation");
     expect(await api("/import", 409, { path: file })).toMatchObject({ code: "REVIEWED_APPEND_CONFIRM", existing_source_id: source });
-    expect(await api("/import", 200, { path: file, update_policy: "append_in_progress" })).toMatchObject({
+    expect(await api("/import", 200, { path: file, target_source_id: source, update_policy: "append_in_progress" })).toMatchObject({
       action: "appended", meta: { source_id: source, review_state: "in_progress" },
     });
     codexFile(file, "Rewound starting point");
