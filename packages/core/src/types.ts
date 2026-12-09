@@ -7,7 +7,10 @@ export type OpenFields = Record<string, unknown>;
 
 export type SourceIdentityKind = "native" | "location" | "content" | "synthetic";
 
-export type ReviewState = "unreviewed" | "reviewed" | "deferred";
+export type ReviewState = "unreviewed" | "in_progress" | "reviewed" | "deferred";
+
+export type SourceUpdatePolicy = "auto" | "append_in_progress" | "fork_new" | "skip";
+export type TrashedSourcePolicy = "restore" | "import_new";
 
 export type BinaryVerdict = "pass" | "fail";
 
@@ -78,6 +81,8 @@ export interface SourceMeta {
   };
   review_state: ReviewState;
   reviewed_at?: string | null;
+  trashed_at?: string | null;
+  append_markers?: Array<{ before_block_id: string; added_at: string; added_blocks: number }>;
   /** Optional whole-trajectory pass/fail verdict for EvalGen 2x2 alignment stats. */
   verdict?: BinaryVerdict | null;
   /** Set true if upstream source file was already truncated (e.g., agy transcript.jsonl without transcript_full). */
@@ -172,6 +177,30 @@ export interface Coding {
   fields: OpenFields;
 }
 
+export interface AnalyticalMemo {
+  memo_id: string;
+  scope: "code" | "free";
+  code_id?: string | null;
+  title: string;
+  created_at: string;
+  updated_at: string;
+  markdown: string;
+}
+
+export type ExemplarRole = "typical" | "atypical" | "close_but_no";
+
+export interface CodeExemplar {
+  exemplar_id: string;
+  code_id: string;
+  quotation_id: string;
+  source_id: string;
+  role: ExemplarRole;
+  rationale: string;
+  created_at: string;
+  updated_at: string;
+  fields: OpenFields;
+}
+
 /* ==================== IMMUTABLE AI STAGING & CALIBRATION ==================== */
 
 export type StagingTarget =
@@ -193,6 +222,8 @@ export interface StagingItem {
   target?: StagingTarget | null;
   suggested_code_id?: string | null;
   suggested_code_name?: string | null;
+  code_id?: string;
+  role?: ExemplarRole;
   rationale: string;
   created_at: string;
   fields: OpenFields;
@@ -217,6 +248,9 @@ export interface CalibrationEvent {
   confirmed_code_id?: string | null;
   /** Created or updated coding_id when approved/reassigned (used for Undo). */
   applied_coding_id?: string | null;
+  applied_exemplar_id?: string | null;
+  previous_exemplar?: CodeExemplar | null;
+  applied_exemplar?: CodeExemplar;
   rationale?: string | null;
   created_at: string;
 }

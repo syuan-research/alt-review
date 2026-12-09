@@ -6,16 +6,17 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   discoverLocalSessions,
-  importPathIntoStore,
   previewImportTarget,
   scanFolderForImportables,
   type DiscoveredSession,
 } from "@tracecraft/adapters";
 import { StoreError, type Coding, type OpenFields, type Quotation, type WorkspaceStore } from "@tracecraft/core";
 import {
-  choice, codeIds, evalMethods, findCriterion, InputError, integer, object, projectSlug, quotation, required,
-  reviewStates, sourceBlocks, stagingStates, verdicts,
+  choice, codeIds, errorPayload, evalMethods, exemplarRoles, findCriterion, InputError, integer, memoScopes,
+  object, projectSlug, quotation, required, reviewStates, sourceBlocks, sourceUpdatePolicies, stagingStates,
+  trashedSourcePolicies, verdicts,
 } from "./inputs.js";
+import { importSource } from "./import-source.js";
 import { pickLocalFiles, pickLocalFolder } from "./native-picker.js";
 import { workbenchSource } from "./views.js";
 
@@ -48,6 +49,17 @@ async function body(req: IncomingMessage): Promise<OpenFields> {
     if (error instanceof InputError) throw error;
     throw new InputError("Invalid JSON request body.");
   }
+}
+
+function hasBody(req: IncomingMessage): boolean {
+  return Number(req.headers["content-length"] ?? 0) > 0 || req.headers["transfer-encoding"] !== undefined;
+}
+
+function importPolicies(input: OpenFields) {
+  return {
+    update_policy: input.update_policy === undefined ? undefined : choice(input.update_policy, sourceUpdatePolicies, "Update policy"),
+    trashed_policy: input.trashed_policy === undefined ? undefined : choice(input.trashed_policy, trashedSourcePolicies, "Trash policy"),
+  };
 }
 
 function text(value: unknown): string | undefined {
@@ -254,7 +266,7 @@ async function api(
         return;
       }
       case "sources":
-        json(res, 200, store.getProjectSummary(project).sources);
+        json(res, 200, store.listSources(project, { include_trashed: query.get("include_trashed") === "true" }));
         return;
       case "poll": {
         const focused = query.get("source_id");
@@ -296,11 +308,12 @@ async function api(
     if (!id && method === "POST") {
       const input = await body(req);
       const cleanPath = stripWrappingQuotes(required(input.path, "Source path"));
-      json(res, 200, await importPathIntoStore(store, cleanPath, {
+      json(res, 200, await importSource(store, cleanPath, {
         project_slug: project, adapter: text(input.adapter),
         as_new: input.as_new === true, import_marks: input.import_marks === true,
         archive_raw: input.archive_raw === undefined ? undefined : input.archive_raw === true,
         raw_library_dir: text(input.raw_library_dir),
+        ...importPolicies(input),
       }));
       return;
     }
@@ -336,6 +349,7 @@ async function api(
       }
       const importMarks = input.import_marks === true;
       const archiveRaw = input.archive_raw !== false;
+      const policies = importPolicies(input);
       const batchId = `${Date.now()}-${randomBytes(4).toString("hex")}`;
       const hasNestedPaths = input.files.some((rawFile) => {
         const rel = safeRelativeUploadPath(required(object(rawFile, "Uploaded file").relative_path, "File relative_path"));
@@ -364,7 +378,7 @@ async function api(
         }
 
         const imported: unknown[] = [];
-        const errors: Array<{ file: string; error: string }> = [];
+        const errors: Array<{ file: string; error: string; code?: string }> = [];
 
         if (hasNestedPaths) {
           const candidates = scanFolderForImportables(stageRoot);
@@ -374,16 +388,17 @@ async function api(
           for (const cand of candidates) {
             try {
               imported.push(
-                await importPathIntoStore(store, cand.import_target, {
+                await importSource(store, cand.import_target, {
                   project_slug: project,
                   import_marks: importMarks,
                   archive_raw: false,
+                  ...policies,
                 }),
               );
             } catch (err) {
               errors.push({
                 file: cand.title,
-                error: err instanceof Error ? err.message : String(err),
+                ...errorPayload(err),
               });
             }
           }
@@ -391,16 +406,17 @@ async function api(
           for (const filePath of writtenFiles) {
             try {
               imported.push(
-                await importPathIntoStore(store, filePath, {
+                await importSource(store, filePath, {
                   project_slug: project,
                   import_marks: importMarks,
                   archive_raw: archiveRaw,
+                  ...policies,
                 }),
               );
             } catch (err) {
               errors.push({
                 file: path.basename(filePath),
-                error: err instanceof Error ? err.message : String(err),
+                ...errorPayload(err),
               });
             }
           }
@@ -448,8 +464,53 @@ async function api(
       }));
       return;
     }
+    if (method === "POST" && operation === "trash") {
+      json(res, 200, await store.trashSource(project, source));
+      return;
+    }
+    if (method === "POST" && operation === "restore") {
+      json(res, 200, await store.restoreSource(project, source));
+      return;
+    }
+    if (method === "GET" && operation === "purge-preview") {
+      json(res, 200, store.previewPurgeSource(project, source));
+      return;
+    }
+    if (method === "POST" && operation === "purge") {
+      const input = await body(req);
+      json(res, 200, await store.purgeSource(project, source, { confirm: input.confirm === true }));
+      return;
+    }
+  }
+  if (resource === "quotations" && id && operation === "target" && method === "PATCH") {
+    const input = await body(req);
+    const quote = store.listQuotations(project).find((q) => q.quotation_id === id);
+    if (!quote) throw new InputError("Quotation not found.", 404);
+    const target = quotation(input.target ?? input, sourceBlocks(store, project, quote.source_id));
+    json(res, 200, await store.updateQuotationTarget(project, id, target));
+    return;
   }
   if (resource === "codes") {
+    if (method === "GET" && id === "stats" && !operation) {
+      json(res, 200, store.getCodebookStats(project));
+      return;
+    }
+    if (method === "POST" && id === "merge" && operation === "preview") {
+      const input = await body(req);
+      json(res, 200, store.previewMergeCode(
+        project, required(input.from_code_id, "Source Code ID"), required(input.to_code_id, "Destination Code ID"),
+      ));
+      return;
+    }
+    if (method === "POST" && id === "undo" && !operation) {
+      const input = await body(req);
+      json(res, 200, await store.undoCodebookOp(project, required(input.op_id, "Codebook operation ID")));
+      return;
+    }
+    if (method === "GET" && id && operation === "judge-slice") {
+      json(res, 200, store.exportCodeJudgeSlice(project, id));
+      return;
+    }
     if (method === "POST" && !operation) {
       const input = await body(req);
       if (!id) {
@@ -491,6 +552,75 @@ async function api(
       const input = await body(req);
       const parent = input.parent_id === null ? null : required(input.parent_id, "Parent Code ID");
       json(res, 200, await store.moveCode(project, id, parent));
+      return;
+    }
+  }
+  if (resource === "memos" && !operation) {
+    if (!id && method === "GET") {
+      const q = query.get("q");
+      if (q !== null) {
+        const limit = query.get("limit");
+        json(res, 200, store.searchMemos(project, q, limit === null ? undefined : integer(limit, "Limit", 1)));
+      } else {
+        const scope = query.get("scope");
+        json(res, 200, store.listMemos(project, {
+          scope: scope === null ? undefined : choice(scope, memoScopes, "Memo scope"), code_id: query.get("code_id") ?? undefined,
+        }));
+      }
+      return;
+    }
+    if (method === "POST" && id === "resolve-links") {
+      const input = await body(req);
+      json(res, 200, store.resolveMemoLinks(project, text(input.markdown) ?? ""));
+      return;
+    }
+    if (method === "GET" && id) {
+      json(res, 200, store.getMemo(project, id));
+      return;
+    }
+    if (!id && method === "POST") {
+      const input = await body(req);
+      json(res, 201, await store.createMemo(project, {
+        title: required(input.title, "Memo title"), markdown: text(input.markdown) ?? "",
+        scope: choice(input.scope ?? "free", memoScopes, "Memo scope"),
+        code_id: input.code_id === null ? null : text(input.code_id),
+      }));
+      return;
+    }
+    if (id && method === "PATCH") {
+      const input = await body(req);
+      json(res, 200, await store.updateMemo(project, id, {
+        title: text(input.title), markdown: text(input.markdown), expected_updated_at: text(input.expected_updated_at),
+        scope: input.scope === undefined ? undefined : choice(input.scope, memoScopes, "Memo scope"),
+        code_id: input.code_id === null ? null : text(input.code_id),
+      }));
+      return;
+    }
+    if (id && method === "DELETE") {
+      if (!await store.deleteMemo(project, id)) throw new InputError("Memo not found.", 404);
+      json(res, 200, { deleted: true, memo_id: id });
+      return;
+    }
+  }
+  if (resource === "exemplars" && !operation) {
+    if (!id && method === "GET") {
+      json(res, 200, store.listExemplars(project, {
+        code_id: query.get("code_id") ?? undefined, include_trashed: query.get("include_trashed") === "true",
+      }));
+      return;
+    }
+    if (!id && (method === "POST" || method === "PUT")) {
+      const input = await body(req);
+      json(res, 200, await store.upsertExemplar(project, {
+        code_id: required(input.code_id, "Code ID"), quotation_id: required(input.quotation_id, "Quotation ID"),
+        role: choice(input.role, exemplarRoles, "Exemplar role"), rationale: text(input.rationale),
+        fields: openFields(input.fields),
+      }));
+      return;
+    }
+    if (id && method === "DELETE") {
+      if (!await store.deleteExemplar(project, id)) throw new InputError("Exemplar not found.", 404);
+      json(res, 200, { deleted: true, exemplar_id: id });
       return;
     }
   }
@@ -551,6 +681,22 @@ async function api(
       return;
     }
   }
+  if (resource === "staging" && !id && method === "POST") {
+    const input = await body(req);
+    const source = sourceId(text(input.source_id));
+    const target = object(input.target, "Exemplar proposal target");
+    json(res, 201, store.addStagingItem({
+      project_slug: project, source_id: source,
+      kind: choice(input.kind, ["exemplar_proposal"], "Staging kind"),
+      agent: text(input.agent) ?? "coding-agent",
+      target: target.quotation_id
+        ? { quotation_id: required(target.quotation_id, "Quotation ID") }
+        : { inline_target: quotation(target.inline_target, sourceBlocks(store, project, source)) },
+      code_id: required(input.code_id, "Code ID"), role: choice(input.role, exemplarRoles, "Exemplar role"),
+      rationale: required(input.rationale, "Rationale"), fields: openFields(input.fields), force: input.force === true,
+    }));
+    return;
+  }
   if (resource === "staging" && id && method === "POST") {
     if (operation === "decide") {
       const input = await body(req);
@@ -558,10 +704,10 @@ async function api(
       const item = store.listStagingItems(project).find((proposal) => proposal.staging_id === id);
       if (!item) throw new InputError("Staging item not found.", 404);
       const selected = text(input.confirmed_code_id ?? undefined);
-      const confirmed = action === "approve" ? selected ?? item.suggested_code_id ?? undefined
+      const confirmed = action === "approve" ? selected ?? item.code_id ?? item.suggested_code_id ?? undefined
         : action === "reassign" ? selected : undefined;
       const isMergeConflictApprove = item.kind === "merge_conflict" && action === "approve";
-      const appliesCoding = action !== "dismiss" && !isMergeConflictApprove &&
+      const appliesCoding = action !== "dismiss" && item.kind !== "exemplar_proposal" && !isMergeConflictApprove &&
         (action === "reassign" || item.kind === "code_suggestion" || confirmed || (item.target && item.suggested_code_name));
       if (appliesCoding) {
         if (!confirmed) throw new InputError("Select or create a Code and supply its confirmed_code_id.", 409);
@@ -639,7 +785,10 @@ async function api(
       return;
     }
     if (id && operation === "restore" && method === "POST") {
-      json(res, 200, await store.restoreSnapshot(project, id));
+      const input = hasBody(req) ? await body(req) : {};
+      json(res, 200, await store.restoreSnapshot(project, id, {
+        also_restore_trashed_sources: texts(input.also_restore_trashed_sources, "Source IDs"),
+      }));
       return;
     }
     if (id && operation === "diff" && method === "GET") {
@@ -687,13 +836,13 @@ export function createTracecraftServer(store: WorkspaceStore, webRoot = webDist)
         error instanceof InputError
           ? error.status
           : error instanceof StoreError
-            ? (error.code === "NOT_FOUND" ? 404 : error.code === "CONFLICT" ? 409 : 400)
+            ? (error.code === "NOT_FOUND" ? 404 : error.code === "INVALID_INPUT" ? 400 : 409)
             : error instanceof URIError || /^(No adapter recognizes|Unknown adapter)/.test(message)
               ? 400
               : /not found/i.test(message)
                 ? 404
                 : 500;
-      json(res, status, { error: message });
+      json(res, status, errorPayload(error));
     }
   });
 }

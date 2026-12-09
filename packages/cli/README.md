@@ -16,7 +16,29 @@ For `show`, `--turns` accepts `3` or `3..6` and returns `shown_turns`, `total_tu
 
 `tracecraft annotate --quotation <id>` updates an existing Quotation's Coding. Omitting `--codes` in that mode keeps its current Code IDs. To propose a new Code, use `tracecraft stage add --code-name <name>`. A `--kind criteria_proposal` may be submitted at Source level with no target.
 
-For QDA version checkpoints and partial reuse across versions without duplicating `sources/`, use `tracecraft snapshot list | save <name> | restore <id> | diff <from-id> [to-id|current] | import <id> [--sources ...] [--codes ...] [--on-conflict stage|skip|overwrite]`. Restores and imports automatically save a safety backup snapshot first; conflicting edits on the same Quotation default to staging a `merge_conflict` item for human review.
+For QDA version checkpoints, use `tracecraft snapshot list | save <name> | restore <id> | diff <from-id> [to-id|current] | import <id> [--sources ...] [--codes ...] [--on-conflict stage|skip|overwrite]`. Snapshots hold the annotation layer, including Quotation targets, Memos and Exemplars. Restores and imports save a safety backup first. Snapshot import stages conflicting Codings by default. Restore reports references to Sources still in the trash and Sources that have been permanently deleted. Pass `--also-restore-trashed-sources id1,id2` to bring selected Sources back in the same operation. Restoring a snapshot preserves its annotations for deleted Sources and leaves Source blocks alone.
+
+## Source lifecycle and analysis commands
+
+| Command | Behavior |
+|---|---|
+| `source state <id> --status unreviewed\|in_progress\|reviewed\|deferred` | Set the Source review state. Use the same states with `list --status`. |
+| `trash list\|add <id>\|restore <id>\|preview <id>\|purge <id> --confirm` | Preview affected Codings, Exemplars and the count of link occurrences per Memo before permanent purge. Purge removes the Source directory, its Quotations, Codings, Exemplars, Staging and mark import records. Calibration and grade events are retained as history. The main list, search and exports omit trashed Sources. Use `list --include-trashed` to include them. |
+| `quotation trim <qid> --target <target>` | Set new boundaries with the same target syntax as `annotate`. The Quotation ID and all references survive. |
+| `code stats` | Count distinct Quotations directly assigned to each Code and across each subtree. Return unused leaves, Codes without definitions, and similar names. |
+| `code merge-preview <from> <to>`, `code merge <from> <to>`, `code undo <op-id>` | Preview distinct and overlapping Quotations and affected records. Merge returns an `op_id`. Undo restores the original assignments and rejects a conflicting later edit to an affected record. If both Codes have an Exemplar for the same quotation, the destination Exemplar wins during the merge and Undo recovers the original pair. |
+| `memo list [--scope code\|free] [--code <id>]`, `memo show <id>`, `memo delete <id>` | Read and delete Markdown Memos. |
+| `memo add <title> [--scope code\|free] [--code <id>]`, `memo edit <id> [--title <title>] [--scope ...] [--code <id>] [--expected-updated-at <timestamp>]` | Supply the Markdown via `--markdown <text>` or `--markdown-file <path>`. Pass the last received `updated_at` when saving a draft. A conflict returns the current on-disk Memo in `current`. |
+| `memo search <query> [--limit <n>]`, `memo links <id>` | Search Memo titles and Markdown in the local index. Resolve each distinct `[[quote:<qid>]]` link as `active`, `trashed` or `purged`. Purge leaves the Markdown link text intact. |
+| `exemplar list [--code <id>] [--include-trashed]`, `exemplar set <code-id> <qid> --role typical\|atypical\|close_but_no [--rationale <text>]`, `exemplar delete <id>` | Manage one Key Case per Code–Quotation pair. |
+| `stage add --kind exemplar_proposal --source <id> --quotation <qid> --code <id> --role <role> --rationale <text>`, `stage decide <id> approve\|reassign\|dismiss [--code <id>]`, `stage retract <id>` | Propose and approve Key Cases through Staging. A proposal may also use `--target` in place of `--quotation`. Approval records an Exemplar and a Calibration event. |
+| `code judge-slice <code-id>` | Export examples grouped by role, with the Code definition, Source context and warnings. A fourfold role skew can emit `IMBALANCED_ROLES`. An absent close counterexample emits `MISSING_CLOSE_BUT_NO`. |
+
+For `import`, the new policy options are `--trashed-policy restore|import_new` and `--update-policy auto|append_in_progress|fork_new|skip`. Use the same names with underscores in REST JSON. Import conflicts surface as JSON with a machine-readable `code` and exit status 1, or HTTP 409.
+
+- **`TRASHED_DUPLICATE`** includes `existing_source_id`, `trashed_at` and `coding_count` when the only match is in the trash. Choose `restore` to reuse the existing Source and its mark history, or `import_new` to create a fresh Source. Add `--import-marks` to bring in external marks.
+- **`REVIEWED_APPEND_CONFIRM`** includes `existing_source_id`, `before_block_id` and `added_blocks`. Choose `append_in_progress` to append and reopen review, `fork_new` to create a separate Source, or `skip` to keep the current Source and annotations. Eligible non-reviewed Sources append automatically. `append_markers[].before_block_id` identifies the first new block.
+- **`HISTORY_DIVERGED`** includes `existing_source_id` and `first_divergence` (1-based `block_index`, `existing_block_id` and `incoming_block_id`). A fork has its own dedupe key and records `lineage.parent_session_id`. `skip` returns `action: "skipped"` and avoids mark import.
 
 ## Workbench API
 
@@ -29,28 +51,42 @@ Project routes below are relative to `/api/projects/<project-slug>`. The global 
 | `GET /summary` | `ProjectSummaryDto` |
 | `PATCH /` | `{name?, description?, fields?}` → `ProjectConfig` (e.g. `fields.working_doc`, `fields.archive_raw`, `fields.raw_library_dir`) |
 | `GET /working-doc` | Read-only text/Markdown preview for the file configured in `project.fields.working_doc` |
-| `GET /sources` | `SourceListItemDto[]` |
-| `POST /import` | `{path, adapter?, as_new?, import_marks?, archive_raw?, raw_library_dir?}` → import result (automatically strips wrapping quotes on `path`) |
+| `GET /sources?include_trashed=true` | `SourceListItemDto[]`; omit the parameter for active Sources |
+| `POST /import` | `{path, adapter?, as_new?, import_marks?, archive_raw?, raw_library_dir?, trashed_policy?, update_policy?}` → import result (automatically strips wrapping quotes on `path`) |
 | `GET /import/discover?limit=…` | Auto-discovers local Alt Theory, Codex, Antigravity (`agy`), and ZCode conversations (`{harnesses, sessions}` with `already_imported`) |
 | `GET /import/preview?target=…` | Decodes up to 16 turns of a discovered/local target for right-pane preview (`ImportPreviewDto`) |
 | `POST /import/scan-folder` | `{path}` → scans a local folder (single Alt Theory session or folder of notes/sessions) and returns `{folder, sessions}` |
-| `POST /import/upload` | `{files: [{relative_path, content_base64}], import_marks?, archive_raw?}` → direct browser drag-and-drop / file-picker upload import |
+| `POST /import/upload` | `{files: [{relative_path, content_base64}], import_marks?, archive_raw?, trashed_policy?, update_policy?}` → browser upload. Structured conflicts appear in each affected `errors` entry. |
 | `GET /sources/<id>` | `WorkbenchSourceDetailDto`; long tool results include a preview and full UTF-8 byte `content_length` |
 | `GET /sources/<id>/annotations` | `SourceAnnotationsDto` for annotation and review refreshes |
 | `GET /sources/<id>/blocks/<block-id>` | Full normalized block text; URL-encode the block ID |
 | `GET /sources/<id>/outline` | `{meta, turn_outline, outlier_flags}` |
 | `PATCH /sources/<id>` | `UpdateSourceStateRequest` → `SourceMeta` |
+| `POST /sources/<id>/trash`, `POST /sources/<id>/restore` | `SourceMeta` |
+| `GET /sources/<id>/purge-preview`, `POST /sources/<id>/purge` | `PurgeSourcePreview`. The POST accepts `{confirm: true}` and requires a trashed Source. |
 | `GET /poll?source_id=…` | `PollCursorDto` (`etag`, `blocks_etag`, `watched_files`) and `ETag` |
 | `GET /codes` | `CodebookFile` |
 | `POST /codes` | `{name, parent_id?, color?, definition?, templates?, eval_method?}` → `CodeNode` |
 | `PATCH /codes/<id>` | `{name?, color?, definition?, templates?, eval_method?, needs_review?}` → `CodeNode` |
 | `POST /codes/<id>/move` | `{parent_id}` (`null` for root) → `CodeNode` |
-| `POST /codes/merge` | `MergeCodeRequest` → `{migrated_codings}` |
+| `GET /codes/stats` | `CodebookStatsDto` |
+| `POST /codes/merge/preview` | `MergeCodeRequest` → `MergeCodePreview` |
+| `POST /codes/merge` | `MergeCodeRequest` → `{migrated_codings, op_id}` |
+| `POST /codes/undo` | `{op_id}` → `{op_id, undone: true}` |
+| `GET /codes/<id>/judge-slice` | `CodeJudgeSliceDto` |
 | `POST /codes/split` | `SplitCodeRequest` → `CodeNode[]` |
 | `POST /codings` | `UpsertCodingRequest` → `{coding, quotation}` |
 | `DELETE /codings/<id>` | Returns removed `Coding` for Undo |
 | `POST /codings/restore` | `RestoreCodingRequest` → `Coding` |
+| `PATCH /quotations/<qid>/target` | `{target: QuotationTarget}` → `Quotation` |
+| `GET /memos?scope=…&code_id=…`, `GET /memos/<id>` | `AnalyticalMemo[]` or `AnalyticalMemo` |
+| `GET /memos?q=…&limit=…` | `MemoSearchHitDto[]` |
+| `POST /memos`, `PATCH /memos/<id>`, `DELETE /memos/<id>` | `CreateMemoRequest`, `UpdateMemoRequest`, or deletion. A stale `expected_updated_at` returns HTTP 409 with `current`. |
+| `POST /memos/resolve-links` | `{markdown}` → `MemoLinkDto[]` |
+| `GET /exemplars?code_id=…&include_trashed=true` | `CodeExemplar[]`; both filters optional |
+| `POST /exemplars`, `DELETE /exemplars/<id>` | `UpsertExemplarRequest` → `CodeExemplar`, or delete an Exemplar |
 | `GET /staging?source_id=…&status=…` | `ResolvedStagingItem[]` (filters optional) |
+| `POST /staging` | `{kind: "exemplar_proposal", source_id, target, code_id, role, rationale, agent?, fields?, force?}` → `StagingItem` |
 | `POST /staging/<id>/decide` | `DecideStagingRequest` → `DecideStagingResponse`, including `previous_coding` for Undo |
 | `POST /staging/<id>/retract` | Appends an Undo `CalibrationEvent` |
 | `GET /calibration` | `CalibrationStatsDto` |
@@ -62,7 +98,7 @@ Project routes below are relative to `/api/projects/<project-slug>`. The global 
 | `POST /criteria/<id>/grade` | `{source_id, grade, note?}` (`grade: null` clears) → `CriterionGradeEvent` |
 | `GET /snapshots` | `SnapshotMeta[]` |
 | `POST /snapshots` | `{name, note?}` → `SnapshotMeta` |
-| `POST /snapshots/<id>/restore` | Restores snapshot (saves an automatic backup first) → `{restored, backup}` |
+| `POST /snapshots/<id>/restore` | Optional `{also_restore_trashed_sources: string[]}` → `RestoreSnapshotResult` |
 | `GET /snapshots/<id>/diff?to=…` | Semantic diff against `current` (default) or another snapshot → `SnapshotDiffDto` |
 | `POST /snapshots/<id>/import` | `{source_ids?, code_ids?, conflict_policy?}` → `ImportSnapshotResult` |
 

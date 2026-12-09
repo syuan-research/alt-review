@@ -133,8 +133,43 @@ export function writeJsonlAtomicSync<T>(
   items: readonly T[],
   opts?: AtomicWriteOptions,
 ): void {
-  const content = items.map((item) => JSON.stringify(item)).join("\n") + (items.length ? "\n" : "");
-  atomicWriteTextSync(filePath, content, opts);
+  atomicWriteTextSync(filePath, jsonlText(items), opts);
+}
+
+export function jsonlText(items: readonly unknown[]): string {
+  return items.map((item) => JSON.stringify(item)).join("\n") + (items.length ? "\n" : "");
+}
+
+/** Used inside the project queue for operations that must roll back together on a write error. */
+export function writeFileBatchSync<T>(
+  files: ReadonlyMap<string, string | null>,
+  finish: () => T,
+): T {
+  const undo: Array<[string, string | null]> = [];
+  const replace = (file: string, content: string | null) => {
+    if (content !== null) atomicWriteTextSync(file, content);
+    else if (fs.existsSync(file)) fs.unlinkSync(file);
+  };
+  try {
+    for (const [file, content] of files) {
+      const before = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null;
+      if (before === content) continue;
+      replace(file, content);
+      undo.push([file, before]);
+    }
+    return finish();
+  } catch (error) {
+    const failures: unknown[] = [];
+    for (const [file, content] of undo.reverse()) {
+      try {
+        replace(file, content);
+      } catch (rollbackError) {
+        failures.push(rollbackError);
+      }
+    }
+    if (failures.length) throw new AggregateError([error, ...failures], "File batch rollback failed.");
+    throw error;
+  }
 }
 
 /**

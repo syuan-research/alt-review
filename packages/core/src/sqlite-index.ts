@@ -2,13 +2,17 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { SourceMetricTotals } from "./calibration.js";
-import type { SearchHitDto } from "./dto.js";
-import type { NormalizedBlock, SourceMeta } from "./types.js";
+import type { MemoSearchHitDto, SearchHitDto } from "./dto.js";
+import type { AnalyticalMemo, NormalizedBlock, SourceMeta } from "./types.js";
 
 const FTS_MAX_CHARS_PER_BLOCK = 32_768;
 const BASE64_DATA_URI_RE = /data:[a-z0-9/+.-]+;base64,[a-z0-9+/=\s]{128,}/gi;
 const LONG_BASE64_RE = /[A-Za-z0-9+/]{512,}={0,2}/g;
 const SEARCHABLE_META_KINDS = new Set(["compaction", "context_edit", "frontmatter"]);
+
+function ftsTerms(query: string): string {
+  return query.trim().split(/\s+/).filter(Boolean).map((term) => '"' + term.replace(/"/g, '""') + '"').join(" AND ");
+}
 
 /**
  * Strip huge base64 blobs and cap indexed text at 32KB per block so FTS5 stays fast and compact.
@@ -91,12 +95,80 @@ export class LocalSqliteIndex {
         role UNINDEXED,
         content
       );
+      CREATE VIRTUAL TABLE IF NOT EXISTS memos_fts USING fts5(
+        project_slug UNINDEXED,
+        memo_id UNINDEXED,
+        updated_at UNINDEXED,
+        title,
+        markdown
+      );
     `);
   }
 
   clearAll(): void {
     this.db.exec("DELETE FROM sources_idx;");
     this.db.exec("DELETE FROM blocks_fts;");
+    this.db.exec("DELETE FROM memos_fts;");
+  }
+
+  deleteMemo(projectSlug: string, memoId: string): void {
+    this.db.prepare("DELETE FROM memos_fts WHERE project_slug = ? AND memo_id = ?").run(projectSlug, memoId);
+  }
+
+  private insertMemo(projectSlug: string, memo: AnalyticalMemo): void {
+    this.db.prepare("INSERT INTO memos_fts(project_slug, memo_id, updated_at, title, markdown) VALUES (?, ?, ?, ?, ?)")
+      .run(projectSlug, memo.memo_id, memo.updated_at, memo.title, memo.markdown);
+  }
+
+  indexMemo(projectSlug: string, memo: AnalyticalMemo, inTransaction = false): void {
+    const write = () => {
+      this.deleteMemo(projectSlug, memo.memo_id);
+      this.insertMemo(projectSlug, memo);
+    };
+    if (inTransaction) write();
+    else this.runInTransaction(write);
+  }
+
+  replaceProjectMemos(projectSlug: string, memos: readonly AnalyticalMemo[], inTransaction = false): void {
+    const write = () => {
+      this.db.prepare("DELETE FROM memos_fts WHERE project_slug = ?").run(projectSlug);
+      for (const memo of memos) this.insertMemo(projectSlug, memo);
+    };
+    if (inTransaction) write();
+    else this.runInTransaction(write);
+  }
+
+  syncProjectMemos(projectSlug: string, memos: readonly AnalyticalMemo[]): void {
+    const indexed = this.db.prepare("SELECT memo_id, updated_at FROM memos_fts WHERE project_slug = ?")
+      .all(projectSlug) as Array<{ memo_id: string; updated_at: string }>;
+    const versions = new Map(indexed.map((row) => [row.memo_id, row.updated_at]));
+    const removed = new Set(versions.keys());
+    const changed = memos.filter((memo) => {
+      removed.delete(memo.memo_id);
+      return versions.get(memo.memo_id) !== memo.updated_at;
+    });
+    if (!removed.size && !changed.length) return;
+    this.runInTransaction(() => {
+      for (const id of removed) this.deleteMemo(projectSlug, id);
+      for (const memo of changed) this.indexMemo(projectSlug, memo, true);
+    });
+  }
+
+  searchMemos(projectSlug: string, query: string, limit = 50): MemoSearchHitDto[] {
+    const trimmed = query.trim();
+    if (!trimmed) return [];
+    const max = Math.max(1, Math.min(200, limit));
+    const hits = this.db.prepare(`
+      SELECT project_slug, memo_id, title, snippet(memos_fts, -1, '[', ']', '…', 18) AS snippet
+      FROM memos_fts WHERE memos_fts MATCH ? AND project_slug = ? ORDER BY rank LIMIT ?
+    `).all(ftsTerms(trimmed), projectSlug, max) as unknown as MemoSearchHitDto[];
+    if (hits.length) return hits;
+    return this.db.prepare(`
+      SELECT project_slug, memo_id, title,
+        substr(markdown, MAX(1, instr(lower(markdown), lower(?)) - 24), 120) AS snippet
+      FROM memos_fts WHERE project_slug = ? AND (instr(lower(markdown), lower(?)) > 0 OR instr(lower(title), lower(?)) > 0)
+      LIMIT ?
+    `).all(trimmed, projectSlug, trimmed, trimmed, max) as unknown as MemoSearchHitDto[];
   }
 
   deleteSource(projectSlug: string, sourceId: string): void {
@@ -143,8 +215,9 @@ export class LocalSqliteIndex {
 
   indexSource(meta: SourceMeta, blocks: readonly NormalizedBlock[], inTransaction = false): void {
     const write = () => {
-      const totals = computeBlockTotals(blocks);
       this.deleteSource(meta.project_slug, meta.source_id);
+      if (meta.trashed_at) return;
+      const totals = computeBlockTotals(blocks);
 
       this.db
         .prepare(
@@ -220,12 +293,7 @@ export class LocalSqliteIndex {
     const limit = Math.max(1, Math.min(200, opts.limit ?? 50));
 
     // Escape raw FTS5 query into quoted phrase/token prefix terms so punctuation never crashes MATCH
-    const tokens = trimmed
-      .split(/\s+/)
-      .filter(Boolean)
-      .map((t) => `"${t.replace(/"/g, '""')}"`);
-    if (tokens.length === 0) return [];
-    const ftsQuery = tokens.join(" AND ");
+    const ftsQuery = ftsTerms(trimmed);
 
     const clauses = ["blocks_fts MATCH ?"];
     const params: Array<string | number> = [ftsQuery];

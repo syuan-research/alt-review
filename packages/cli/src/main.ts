@@ -4,12 +4,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { importPathIntoStore } from "@tracecraft/adapters";
 import { resolveDefaultIndexPath, WorkspaceStore, type OpenFields, type StagingTarget } from "@tracecraft/core";
 import {
-  choice, cliTarget, codeIds, evalMethods, findCriterion, InputError, integer, projectSlug, range, required,
-  reviewStates, sourceBlocks, stagingStates, verdicts,
+  choice, cliTarget, codeIds, errorPayload, evalMethods, exemplarRoles, findCriterion, InputError, integer,
+  memoScopes, projectSlug, range, required, reviewStates, sourceBlocks, sourceUpdatePolicies, stagingStates,
+  trashedSourcePolicies, verdicts,
 } from "./inputs.js";
+import { importSource } from "./import-source.js";
 import { createTracecraftServer } from "./server.js";
 import { windowAnnotations } from "./views.js";
 
@@ -23,6 +24,10 @@ const options = {
   description: { type: "string" },
   adapter: { type: "string" },
   "as-new": { type: "boolean" },
+  "update-policy": { type: "string" },
+  "trashed-policy": { type: "string" },
+  "include-trashed": { type: "boolean" },
+  "confirm": { type: "boolean" },
   "import-marks": { type: "boolean" },
   "archive-raw": { type: "boolean" },
   "raw-library": { type: "string" },
@@ -49,6 +54,10 @@ const options = {
   quotation: { type: "string" },
   codes: { type: "string", multiple: true },
   memo: { type: "string" },
+  scope: { type: "string" },
+  markdown: { type: "string" },
+  "markdown-file": { type: "string" },
+  "expected-updated-at": { type: "string" },
   field: { type: "string", multiple: true },
   rationale: { type: "string" },
   agent: { type: "string" },
@@ -58,6 +67,7 @@ const options = {
   title: { type: "string" },
   sources: { type: "string", multiple: true },
   "on-conflict": { type: "string" },
+  "also-restore-trashed-sources": { type: "string", multiple: true },
   "clear-review": { type: "boolean" },
   port: { type: "string" },
 } as const;
@@ -72,17 +82,26 @@ const usage = {
   workspace: ["--project <slug>", "--data-dir <path>", "--index-path <file>", "--pretty"],
   commands: [
     "init <project> [--slug <slug>] [--description <text>]",
-    "import <path> [--adapter auto|alt-theory|codex|agy|markdown|jsonl|zcode] [--as-new] [--import-marks] [--archive-raw] [--raw-library <dir>]",
-    "list [--status unreviewed|reviewed|deferred] [--code <id>] [--q <text>]",
+    "import <path> [--adapter auto|alt-theory|codex|agy|markdown|jsonl|zcode] [--as-new] [--import-marks] [--archive-raw] [--raw-library <dir>] [--update-policy auto|append_in_progress|fork_new|skip] [--trashed-policy restore|import_new]",
+    "list [--status unreviewed|in_progress|reviewed|deferred] [--include-trashed] [--code <id>] [--q <text>]",
+    "source state <source-id> --status unreviewed|in_progress|reviewed|deferred",
+    "trash list | add <source-id> | restore <source-id> | preview <source-id> | purge <source-id> --confirm",
     "search <query> [--project <slug>] [--role all|user|assistant|tool|system] [--limit <n>]",
     "show <source-id> [--turns 3..6] [--before <turns>] [--after <turns>] [--include-tools] [--include-thinking] [--include-meta]",
     "outline <source-id>",
     "code list | add <name> | rename <id> [name] [--clear-review] | move <id> <parent-id|root> | merge <from-id> <to-id> | split <id> <name>... [--as-children]",
+    "code stats | merge-preview <from-id> <to-id> | undo <op-id> | judge-slice <code-id>",
     "criteria list | add <title> | edit <criterion-id> [--title <text>] [--description <text>] [--eval-method code|llm_judge] [--code <id|none>] | delete <criterion-id> | grade <criterion-id> <source-id> <pass|fail|clear> [--note <text>]",
     "annotate <source-id> [--target source|turns:3..6|blocks:4..6|span:<block-id>:<quote> | --quotation <id>] [--codes <id,...>] [--memo <text>] [--field k=v]",
-    "stage add --source <id> [--target <target> | --quotation <id>] [--code <id> | --code-name <name>] --rationale <text> [--agent <name>] [--kind <kind>] [--field k=v] [--force]",
+    "quotation trim <quotation-id> --target <target>",
+    "memo list [--scope code|free] [--code <id>] | show <memo-id> | links <memo-id> | search <query> [--limit <n>] | delete <memo-id>",
+    "memo add <title> [--scope code|free] [--code <id>] [--markdown <text> | --markdown-file <file>]",
+    "memo edit <memo-id> [--title <text>] [--scope code|free] [--code <id>] [--markdown <text> | --markdown-file <file>] [--expected-updated-at <timestamp>]",
+    "exemplar list [--code <id>] [--include-trashed] | set <code-id> <quotation-id> --role typical|atypical|close_but_no [--rationale <text>] | delete <exemplar-id>",
+    "stage add --source <id> [--target <target> | --quotation <id>] [--code <id> | --code-name <name>] --rationale <text> [--agent <name>] [--kind <kind>] [--role <exemplar-role>] [--field k=v] [--force]",
     "stage list [--source <id>] [--status pending|approved|reassigned|dismissed]",
-    "snapshot list | save <name> [--note <text>] | restore <snapshot-id> | diff <from-id> [to-id|current] | import <snapshot-id> [--sources id1,id2] [--codes c1,c2] [--on-conflict stage|skip|overwrite]",
+    "stage decide <staging-id> <approve|reassign|dismiss> [--code <id>] [--rationale <text>] | retract <staging-id>",
+    "snapshot list | save <name> [--note <text>] | restore <snapshot-id> [--also-restore-trashed-sources id1,id2] | diff <from-id> [to-id|current] | import <snapshot-id> [--sources id1,id2] [--codes c1,c2] [--on-conflict stage|skip|overwrite]",
     "calibrate stats",
     "drift-context <code-id>",
     "reindex",
@@ -103,6 +122,10 @@ function fields(values: string[] = []): OpenFields {
     }
     return [item.slice(0, separator), value];
   }));
+}
+
+function splitCsv(values?: string[]): string[] | undefined {
+  return values?.flatMap((value) => value.split(",").map((item) => item.trim())).filter(Boolean);
 }
 
 function openStore(values: Args["values"]): WorkspaceStore {
@@ -133,17 +156,19 @@ async function command(store: WorkspaceStore, args: Args): Promise<unknown> {
     case "init":
       return store.initProject(required(action, "Project name"), { slug: v.slug ?? v.project, description: v.description });
     case "import":
-      return importPathIntoStore(store, required(action, "Source path"), {
+      return importSource(store, required(action, "Source path"), {
         project_slug: project(),
         adapter: v.adapter,
         as_new: v["as-new"],
         import_marks: v["import-marks"],
         archive_raw: v["archive-raw"],
         raw_library_dir: v["raw-library"],
+        update_policy: v["update-policy"] === undefined ? undefined : choice(v["update-policy"], sourceUpdatePolicies, "Update policy"),
+        trashed_policy: v["trashed-policy"] === undefined ? undefined : choice(v["trashed-policy"], trashedSourcePolicies, "Trash policy"),
       });
     case "list": {
       const slug = project();
-      const summary = store.getProjectSummary(slug);
+      const summary = store.getProjectSummary(slug, { include_trashed: v["include-trashed"] });
       const status = v.status && choice(v.status, reviewStates, "Review status");
       const sourcesWithCode = v.code && new Set(store.listCodings(slug)
         .filter((coding) => coding.code_ids.includes(v.code!)).map((coding) => coding.source_id));
@@ -156,6 +181,25 @@ async function command(store: WorkspaceStore, args: Args): Promise<unknown> {
           (!hits || hits.has(source.source_id) || source.title.toLowerCase().includes(v.q!.toLowerCase())),
         ),
       };
+    }
+    case "source": {
+      if (action === "state") {
+        const source = required(first, "Source ID");
+        return store.updateSourceState(project(source), source, { review_state: choice(v.status, reviewStates, "Review state") });
+      }
+      break;
+    }
+    case "trash": {
+      if (action === "list") return store.listSources(project(), { include_trashed: true }).filter((source) => source.trashed_at);
+      const source = required(first, "Source ID");
+      const slug = project(source);
+      switch (action) {
+        case "add": return store.trashSource(slug, source);
+        case "restore": return store.restoreSource(slug, source);
+        case "preview": return store.previewPurgeSource(slug, source);
+        case "purge": return store.purgeSource(slug, source, { confirm: v.confirm });
+      }
+      break;
     }
     case "search":
       return store.search(required(action, "Search query"), {
@@ -199,6 +243,14 @@ async function command(store: WorkspaceStore, args: Args): Promise<unknown> {
       switch (action) {
         case "list":
           return store.getCodebook(slug);
+        case "stats":
+          return store.getCodebookStats(slug);
+        case "merge-preview":
+          return store.previewMergeCode(slug, required(first, "Source Code ID"), required(second, "Destination Code ID"));
+        case "undo":
+          return store.undoCodebookOp(slug, required(first, "Codebook operation ID"));
+        case "judge-slice":
+          return store.exportCodeJudgeSlice(slug, required(first, "Code ID"));
         case "add":
           return store.addCode(slug, { ...codeOptions(), name: required(first, "Code name"), parent_id: v.parent });
         case "rename":
@@ -280,7 +332,69 @@ async function command(store: WorkspaceStore, args: Args): Promise<unknown> {
         memo: v.memo, fields: v.field ? fields(v.field) : undefined,
       });
     }
+    case "quotation": {
+      if (action === "trim") {
+        const slug = project(v.source);
+        const id = required(first, "Quotation ID");
+        const quote = store.listQuotations(slug, v.source).find((item) => item.quotation_id === id);
+        if (!quote) throw new InputError("Quotation not found.", 404);
+        return store.updateQuotationTarget(slug, id,
+          cliTarget(required(v.target, "--target"), sourceBlocks(store, slug, quote.source_id)));
+      }
+      break;
+    }
+    case "memo": {
+      const slug = project();
+      const scope = v.scope === undefined ? undefined : choice(v.scope, memoScopes, "Memo scope");
+      const markdown = () => v["markdown-file"] === undefined ? v.markdown : fs.readFileSync(v["markdown-file"], "utf8");
+      switch (action) {
+        case "list": return store.listMemos(slug, { scope, code_id: v.code });
+        case "show": return store.getMemo(slug, required(first, "Memo ID"));
+        case "links": {
+          const memo = store.getMemo(slug, required(first, "Memo ID"));
+          return store.resolveMemoLinks(slug, memo.markdown);
+        }
+        case "search":
+          return store.searchMemos(slug, required(first, "Memo search query"), v.limit === undefined ? undefined : integer(v.limit, "Limit", 1));
+        case "add":
+          return store.createMemo(slug, {
+            title: required(first, "Memo title"), scope: scope ?? (v.code ? "code" : "free"), code_id: v.code, markdown: markdown() ?? "",
+          });
+        case "edit":
+          return store.updateMemo(slug, required(first, "Memo ID"), {
+            title: v.title, scope, code_id: v.code, markdown: markdown(), expected_updated_at: v["expected-updated-at"],
+          });
+        case "delete": {
+          const id = required(first, "Memo ID");
+          if (!await store.deleteMemo(slug, id)) throw new InputError("Memo not found.", 404);
+          return { deleted: true, memo_id: id };
+        }
+      }
+      break;
+    }
+    case "exemplar": {
+      const slug = project();
+      switch (action) {
+        case "list": return store.listExemplars(slug, { code_id: v.code, include_trashed: v["include-trashed"] });
+        case "set":
+          return store.upsertExemplar(slug, {
+            code_id: required(first, "Code ID"), quotation_id: required(second, "Quotation ID"),
+            role: choice(v.role, exemplarRoles, "Exemplar role"), rationale: v.rationale, fields: v.field ? fields(v.field) : undefined,
+          });
+        case "delete": {
+          const id = required(first, "Exemplar ID");
+          if (!await store.deleteExemplar(slug, id)) throw new InputError("Exemplar not found.", 404);
+          return { deleted: true, exemplar_id: id };
+        }
+      }
+      break;
+    }
     case "stage": {
+      if (action === "decide") return store.decideStagingItem(project(), required(first, "Staging ID"), {
+        action: choice(second, ["approve", "reassign", "dismiss"], "Staging decision"),
+        confirmed_code_id: v.code, rationale: v.rationale,
+      });
+      if (action === "retract") return store.retractCalibration(project(), required(first, "Staging ID"));
       if (action === "list") {
         const status = v.status ? choice(v.status, stagingStates, "Staging status") : undefined;
         return store.listStagingItems(project(v.source), { status, source_id: v.source });
@@ -306,6 +420,7 @@ async function command(store: WorkspaceStore, args: Args): Promise<unknown> {
           project_slug: slug, source_id: source, kind, agent: v.agent ?? "coding-agent", target,
           suggested_code_id: v.code ? codeIds(store, slug, [v.code])[0] : null,
           suggested_code_name: codeName,
+          ...(kind === "exemplar_proposal" && { code_id: v.code, role: choice(v.role, exemplarRoles, "Exemplar role") }),
           rationale: required(v.rationale, "--rationale"), fields: fields(v.field), force: v.force,
         });
       }
@@ -319,15 +434,15 @@ async function command(store: WorkspaceStore, args: Args): Promise<unknown> {
         case "save":
           return store.saveSnapshot(slug, { name: required(first, "Snapshot name"), note: v.note });
         case "restore":
-          return store.restoreSnapshot(slug, required(first, "Snapshot ID"));
+          return store.restoreSnapshot(slug, required(first, "Snapshot ID"), {
+            also_restore_trashed_sources: splitCsv(v["also-restore-trashed-sources"]),
+          });
         case "diff":
           return store.diffSnapshots(slug, required(first, "Snapshot ID"), second ?? "current");
         case "import": {
           const policy = v["on-conflict"] === undefined
             ? undefined
             : choice(v["on-conflict"], ["stage", "skip", "overwrite"] as const, "Conflict policy");
-          const splitCsv = (vals?: string[]) =>
-            vals ? vals.flatMap((item) => item.split(",").map((s) => s.trim())).filter(Boolean) : undefined;
           return store.importFromSnapshot(slug, {
             snapshot_id: required(first, "Snapshot ID"),
             source_ids: splitCsv(v.sources),
@@ -390,6 +505,6 @@ async function main(): Promise<void> {
 }
 
 main().catch((error: unknown) => {
-  output(process.stderr, { error: error instanceof Error ? error.message : String(error) });
+  output(process.stderr, errorPayload(error));
   process.exitCode = 1;
 });

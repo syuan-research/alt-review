@@ -1,6 +1,6 @@
 ---
 name: tracecraft
-description: Import local agent sessions/notes into Tracecraft, read Sources and project working docs, compare QDA snapshots, and propose qualitative Coding in Staging. Use when asked to import a conversation into Tracecraft, find evidence in a project, apply or critique its Codebook, or review earlier Sources after a Code changes.
+description: Import local agent sessions or notes into Tracecraft, find evidence in Sources, write analytical Memos, compare QDA snapshots, and propose Coding or Key Cases through Staging. Use when asked to work in a Tracecraft project or review earlier Sources after a Code changes.
 ---
 
 # Tracecraft
@@ -25,6 +25,8 @@ Common local session locations when the user asks to import a recent conversatio
 
 When locating a session on behalf of the user, confirm the matched title/timestamp before importing if multiple candidates look plausible.
 
+**Import conflicts.** Read the error `code`. For `TRASHED_DUPLICATE`, use `--trashed-policy restore` to reuse existing annotations and mark history, or `--trashed-policy import_new` for a fresh Source. For `REVIEWED_APPEND_CONFIRM`, use `--update-policy append_in_progress` to append and reopen review. For a reviewed append or `HISTORY_DIVERGED`, `--update-policy fork_new` keeps a separate Source and `--update-policy skip` leaves the import unchanged. Use the user's choice when the import needs a decision.
+
 ## Read the Source
 
 Use `tracecraft list --project <slug>` to locate a Source or `tracecraft search <query> --project <slug>` to find matching turns and block IDs. Check `tracecraft outline <source-id>` when you need to orient yourself in the Source. Read the relevant turns with `tracecraft show <source-id> --turns <range>`. Add preceding turns, thinking, or tool results when they could change the interpretation. Use `tracecraft code list --project <slug>` for Code IDs and definitions.
@@ -48,3 +50,15 @@ tracecraft stage add --project "project-slug" --source "source-id" --target "tur
 ```
 
 Report each `staging_id`. If the Source offers no consequential evidence you can support, submit zero proposals and tell the user what you found.
+
+**Key Cases.** Propose a case for one Code with `stage add --kind exemplar_proposal --source <id> --quotation <qid> --code <id> --role typical|atypical|close_but_no --rationale <text>`. Review the Code's cases with `exemplar list --code <id>`. Run `code judge-slice <id>` and report any role-distribution warnings when preparing an evaluation slice.
+
+## Maintain the Analysis
+
+**Memo.** Use `memo add` or `memo edit` with `--markdown-file <path>` for multi-line Markdown. Link evidence with `[[quote:<qid>]]`. Use `memo search` to find Memos and `memo links <id>` to check whether each Quotation is active, trashed, or purged. Pass `--expected-updated-at` with the last-read timestamp when editing an existing Memo. If the save conflicts, read the disk version from `current` before reconciling the draft.
+
+**Quotation and Codebook.** Use `quotation trim <qid> --target <target>` to change boundaries while retaining links. Use `code stats` and `code merge-preview <from> <to>` before a requested merge. Keep the returned `op_id` for `code undo <op-id>`.
+
+**Trash and snapshots.** Use `trash list`, `trash add <id>`, and `trash restore <id>` to manage Sources. Run `trash preview <id>` before a requested permanent purge and show the affected Memo links before using `trash purge <id> --confirm`. Use `snapshot restore <id> --also-restore-trashed-sources <ids>` when the user also wants selected Sources back. Report the returned trashed and deleted Source references.
+
+For HTTP clients, see the workbench API table for `/sources/<id>/trash`, `/sources/<id>/restore`, `/sources/<id>/purge-preview`, `/sources/<id>/purge`, `/quotations/<qid>/target`, `/codes/stats`, `/codes/merge/preview`, `/codes/undo`, `/codes/<id>/judge-slice`, `/memos`, `/memos/resolve-links`, `/exemplars`, `/staging/<id>/decide` and `/snapshots/<id>/restore`. [CLI and local API reference](../../packages/cli/README.md)

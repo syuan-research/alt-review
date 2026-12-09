@@ -1,5 +1,23 @@
-import type { SnapshotDiffDto } from "./dto.js";
-import type { CodeNode, Coding, SourceMeta } from "./types.js";
+import { isDeepStrictEqual } from "node:util";
+import type { EntityDiff, SnapshotDiffDto } from "./dto.js";
+import type { AnalyticalMemo, CodeExemplar, CodeNode, Coding, Quotation, SourceMeta } from "./types.js";
+
+function diffEntities<T>(
+  before: readonly T[], after: readonly T[], id: keyof T, equal: (a: T, b: T) => boolean,
+): EntityDiff<T> {
+  const old = new Map(before.map((record) => [record[id], record]));
+  const current = new Map(after.map((record) => [record[id], record]));
+  const result: EntityDiff<T> = { added: [], removed: [], modified: [] };
+  for (const [key, record] of current) {
+    const prior = old.get(key);
+    if (!prior) result.added.push(record);
+    else if (!equal(prior, record)) result.modified.push({ before: prior, after: record });
+  }
+  for (const [key, record] of old) {
+    if (!current.has(key)) result.removed.push(record);
+  }
+  return result;
+}
 
 function sameStringSet(a: readonly string[], b: readonly string[]): boolean {
   if (a.length !== b.length) return false;
@@ -23,6 +41,12 @@ export function computeSnapshotDiff(args: {
   to_codes: readonly CodeNode[];
   from_codings: readonly Coding[];
   to_codings: readonly Coding[];
+  from_quotations?: readonly Quotation[];
+  to_quotations?: readonly Quotation[];
+  from_memos?: readonly AnalyticalMemo[];
+  to_memos?: readonly AnalyticalMemo[];
+  from_exemplars?: readonly CodeExemplar[];
+  to_exemplars?: readonly CodeExemplar[];
   source_metas: readonly SourceMeta[];
 }): SnapshotDiffDto {
   const fromCodeMap = new Map(args.from_codes.map((c) => [c.code_id, c]));
@@ -123,5 +147,12 @@ export function computeSnapshotDiff(args: {
       modified: totalModified,
       by_source,
     },
+    quotations: diffEntities(args.from_quotations ?? [], args.to_quotations ?? [], "quotation_id", (a, b) =>
+      isDeepStrictEqual(a.target, b.target)),
+    memos: diffEntities(args.from_memos ?? [], args.to_memos ?? [], "memo_id", (a, b) =>
+      a.scope === b.scope && (a.code_id ?? null) === (b.code_id ?? null) && a.title === b.title && a.markdown === b.markdown),
+    exemplars: diffEntities(args.from_exemplars ?? [], args.to_exemplars ?? [], "exemplar_id", (a, b) =>
+      a.code_id === b.code_id && a.quotation_id === b.quotation_id && a.source_id === b.source_id &&
+      a.role === b.role && a.rationale === b.rationale && isDeepStrictEqual(a.fields, b.fields)),
   };
 }

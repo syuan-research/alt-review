@@ -1,4 +1,4 @@
-import type { NormalizedBlock, OpenFields, QuotationTarget, WorkspaceStore } from "@tracecraft/core";
+import { StoreError, type NormalizedBlock, type OpenFields, type QuotationTarget, type WorkspaceStore } from "@tracecraft/core";
 
 export class InputError extends Error {
   constructor(message: string, readonly status = 400) {
@@ -37,7 +37,7 @@ export function projectSlug(store: WorkspaceStore, slug?: string, sourceId?: str
   if (slug && !projects.length) throw new InputError(`Project not found: ${slug}`, 404);
   if (sourceId) {
     const matches = projects.filter((project) =>
-      store.listSourceMetas(project.slug).some((source) => source.source_id === sourceId),
+      store.listSourceMetas(project.slug, { include_trashed: true }).some((source) => source.source_id === sourceId),
     );
     if (matches.length === 1) return matches[0].slug;
     if (!matches.length) throw new InputError(`Source not found: ${sourceId}`, 404);
@@ -147,7 +147,16 @@ export function codeIds(store: WorkspaceStore, project: string, input: unknown):
   return input;
 }
 
-export const reviewStates = ["unreviewed", "reviewed", "deferred"] as const;
+export function errorPayload(error: unknown) {
+  const message = error instanceof Error ? error.message : String(error);
+  return error instanceof StoreError ? { error: message, code: error.code, ...error.details } : { error: message };
+}
+
+export const reviewStates = ["unreviewed", "in_progress", "reviewed", "deferred"] as const;
 export const verdicts = ["pass", "fail"] as const;
 export const evalMethods = ["code", "llm_judge"] as const;
 export const stagingStates = ["pending", "approved", "reassigned", "dismissed"] as const;
+export const sourceUpdatePolicies = ["auto", "append_in_progress", "fork_new", "skip"] as const;
+export const trashedSourcePolicies = ["restore", "import_new"] as const;
+export const memoScopes = ["code", "free"] as const;
+export const exemplarRoles = ["typical", "atypical", "close_but_no"] as const;
