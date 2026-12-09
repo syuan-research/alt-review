@@ -906,12 +906,16 @@ export const App: React.FC = () => {
   const handleJumpFromSheet = useCallback(
     async (sourceId: string, opts?: { turnIdx?: number; quotationId?: string }) => {
       if (!activeSlug) return;
-      if (opts?.turnIdx !== undefined) pendingJumpTurnRef.current = opts.turnIdx;
       setCenterMode("reader");
       if (sourceId !== activeSourceId) {
+        if (opts?.turnIdx !== undefined) pendingJumpTurnRef.current = opts.turnIdx;
         await loadFullSource(activeSlug, sourceId);
-      } else if (opts?.turnIdx !== undefined) {
-        jumpToTurn(opts.turnIdx);
+      } else {
+        pendingJumpTurnRef.current = null;
+        if (opts?.turnIdx !== undefined) {
+          const targetTurn = opts.turnIdx;
+          window.setTimeout(() => jumpToTurn(targetTurn), 50);
+        }
       }
       if (opts?.quotationId) {
         setActiveQuotationId(opts.quotationId);
@@ -951,10 +955,26 @@ export const App: React.FC = () => {
       memo: string,
       fields?: OpenFields,
       overrideSourceId?: string,
+      prevSnapshot?: { code_ids: string[]; memo: string },
     ) => {
       const targetSrcId = overrideSourceId ?? activeSourceId;
       if (!activeSlug || !targetSrcId) return;
-      const prevCoding = existingQuotationId ? codingByQuotation.get(existingQuotationId) : undefined;
+      const localPrev = existingQuotationId ? codingByQuotation.get(existingQuotationId) : undefined;
+      const prevForUndo = localPrev
+        ? {
+            quotation_id: localPrev.quotation_id,
+            code_ids: localPrev.code_ids,
+            memo: localPrev.memo,
+            fields: localPrev.fields,
+          }
+        : existingQuotationId && prevSnapshot
+          ? {
+              quotation_id: existingQuotationId,
+              code_ids: prevSnapshot.code_ids,
+              memo: prevSnapshot.memo,
+              fields: undefined,
+            }
+          : null;
       try {
         const res = await api.upsertCoding(activeSlug, {
           source_id: targetSrcId,
@@ -967,15 +987,15 @@ export const App: React.FC = () => {
         const slug = activeSlug;
         const srcId = targetSrcId;
         pushUndo({
-          label: prevCoding ? "更新批注" : "新增批注",
+          label: prevForUndo ? "更新批注" : "新增批注",
           undo: async () => {
-            if (prevCoding) {
+            if (prevForUndo) {
               await api.upsertCoding(slug, {
                 source_id: srcId,
-                quotation_id: prevCoding.quotation_id,
-                code_ids: prevCoding.code_ids,
-                memo: prevCoding.memo,
-                fields: prevCoding.fields,
+                quotation_id: prevForUndo.quotation_id,
+                code_ids: prevForUndo.code_ids,
+                memo: prevForUndo.memo,
+                fields: prevForUndo.fields,
               });
             } else {
               await api.deleteCoding(slug, res.coding.coding_id);
@@ -1913,10 +1933,21 @@ export const App: React.FC = () => {
         {/* Center Workspace: Multi-View Analysis Sheet OR Reader Stage */}
         {centerMode === "sheet" && activeSlug ? (
           <AnalysisSheet
+            key={activeSlug}
             projectSlug={activeSlug}
             sources={summary?.sources ?? []}
             codes={codes}
             dataVersion={dataVersion}
+            shortcutsDisabled={Boolean(
+              trashOpen ||
+                snapshotRestoreReport ||
+                importDialogOpen ||
+                importConflict ||
+                searchOpen ||
+                helpOpen ||
+                workingDocOpen ||
+                codePicker,
+            )}
             initialFocusCodeId={filterCodeId}
             onJumpToReader={(srcId, opts) => void handleJumpFromSheet(srcId, opts)}
             onDataMutated={() => refreshLight(activeSlug, activeSourceId)}
@@ -2257,6 +2288,9 @@ export const App: React.FC = () => {
               memo,
               undefined,
               codePicker.sourceId,
+              codePicker.existingQuotationId
+                ? { code_ids: codePicker.existingCodeIds, memo: codePicker.existingMemo }
+                : undefined,
             )
           }
           onQuickAddCode={handleQuickAddCode}

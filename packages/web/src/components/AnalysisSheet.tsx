@@ -21,6 +21,7 @@ interface AnalysisSheetProps {
   sources: SourceListItemDto[];
   codes: CodeNode[];
   dataVersion: number;
+  shortcutsDisabled?: boolean;
   initialFocusCodeId?: string | null;
   onJumpToReader: (sourceId: string, opts?: { turnIdx?: number; quotationId?: string }) => void;
   onDataMutated: () => Promise<void>;
@@ -75,6 +76,7 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
   sources,
   codes,
   dataVersion,
+  shortcutsDisabled = false,
   initialFocusCodeId,
   onJumpToReader,
   onDataMutated,
@@ -154,11 +156,10 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
     };
   }, [projectSlug, dataVersion]);
 
-  // Clear cached source details when project changes
+  // Clear cached source details when project or underlying data changes
   useEffect(() => {
     detailCacheRef.current.clear();
-    setPreviewDetail(null);
-  }, [projectSlug]);
+  }, [projectSlug, dataVersion]);
 
   const quotationMap = useMemo(
     () => new Map(quotations.map((q) => [q.quotation_id, q])),
@@ -297,11 +298,11 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [projectSlug, showDetailPane, activePreviewSourceId]);
+  }, [projectSlug, showDetailPane, activePreviewSourceId, dataVersion]);
 
   // Keyboard j/k + Enter stepping for Triage view (scoped cleanly inside AnalysisSheet!)
   useEffect(() => {
-    if (view !== "triage") return;
+    if (view !== "triage" || shortcutsDisabled) return;
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (
@@ -309,6 +310,8 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
         (target.tagName === "INPUT" ||
           target.tagName === "TEXTAREA" ||
           target.tagName === "SELECT" ||
+          target.tagName === "BUTTON" ||
+          target.tagName === "A" ||
           target.isContentEditable)
       ) {
         return;
@@ -332,19 +335,25 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
           setSelectedQuotationId(null);
           setSelectedCodingId(null);
         }
-      } else if (e.key === "Enter" && selectedSourceId) {
+      } else if (e.key === "Enter" && selectedSourceId && curIdx >= 0) {
         e.preventDefault();
         onJumpToReader(selectedSourceId);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [view, filteredSources, selectedSourceId, onJumpToReader]);
+  }, [view, shortcutsDisabled, filteredSources, selectedSourceId, onJumpToReader]);
 
   const handleSaveMemoInline = useCallback(
     async (c: Coding) => {
       const draft = memoDrafts[c.coding_id];
-      if (draft === undefined || draft === c.memo) return;
+      if (draft === undefined) return;
+      setMemoDrafts((prev) => {
+        const next = { ...prev };
+        delete next[c.coding_id];
+        return next;
+      });
+      if (draft === c.memo) return;
       await api.upsertCoding(projectSlug, {
         source_id: c.source_id,
         quotation_id: c.quotation_id,
@@ -379,12 +388,14 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
     if (layoutMode === "peek") setPeekOpen(true);
   };
 
-  // Compute preview turns for Side-Peek / Split-Screen synced reader
+  // Compute preview turns for Side-Peek / Split-Screen synced reader (use fresh quotationMap!)
   const previewTurns = useMemo(() => {
     if (!previewDetail) return [];
     const all = groupBlocksByTurn(previewDetail.blocks);
     if (!selectedQuotationId) return all.slice(0, 12);
-    const quote = previewDetail.quotations.find((q) => q.quotation_id === selectedQuotationId);
+    const quote =
+      quotationMap.get(selectedQuotationId) ??
+      previewDetail.quotations.find((q) => q.quotation_id === selectedQuotationId);
     if (!quote || quote.target.kind === "whole_source") return all.slice(0, 12);
     const b2t = new Map(previewDetail.blocks.map((b) => [b.block_id, b.turn_idx]));
     const hitIdx = all.findIndex((t) => targetTouchesTurn(quote.target, t.turn_idx, b2t));
@@ -392,18 +403,20 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
     const lo = Math.max(0, hitIdx - 2);
     const hi = Math.min(all.length, hitIdx + 4);
     return all.slice(lo, hi);
-  }, [previewDetail, selectedQuotationId]);
+  }, [previewDetail, selectedQuotationId, quotationMap]);
 
   const previewTargetTurnIdx = useMemo(() => {
     if (!previewDetail || !selectedQuotationId) return null;
-    const quote = previewDetail.quotations.find((q) => q.quotation_id === selectedQuotationId);
+    const quote =
+      quotationMap.get(selectedQuotationId) ??
+      previewDetail.quotations.find((q) => q.quotation_id === selectedQuotationId);
     if (!quote || quote.target.kind === "whole_source") return null;
     const b2t = new Map(previewDetail.blocks.map((b) => [b.block_id, b.turn_idx]));
     const hit = groupBlocksByTurn(previewDetail.blocks).find((t) =>
       targetTouchesTurn(quote.target, t.turn_idx, b2t),
     );
     return hit?.turn_idx ?? null;
-  }, [previewDetail, selectedQuotationId]);
+  }, [previewDetail, selectedQuotationId, quotationMap]);
 
   const renderDetailPane = () => {
     if (!showDetailPane) return null;
