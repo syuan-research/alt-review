@@ -1,0 +1,283 @@
+/* WP-C scoped styles: Multi-View Analysis Sheet (Side-Peek + Split-Screen) & Graded Trash Drawer.
+   Strictly references DESIGN.md :root tokens (zero hardcoded stray colors). */
+
+.sheet-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--canvas);
+}
+
+.sheet-head {
+  padding: 44px 18px 10px;
+  border-bottom: 1px solid var(--hairline-soft);
+  background: var(--canvas);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.sheet-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.sheet-view-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px;
+  background: var(--panel);
+  border-radius: 6px;
+}
+
+.sheet-view-tab {
+  padding: 4px 10px;
+  border-radius: 4px;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.sheet-view-tab:hover {
+  color: var(--ink);
+}
+
+.sheet-view-tab.active {
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 550;
+  box-shadow: var(--shadow-card);
+}
+
+.sheet-filters {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.sheet-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  position: relative;
+  overflow: hidden;
+}
+
+.sheet-table-wrap {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  padding: 0 18px 24px;
+}
+
+.sheet-body.split-mode .sheet-table-wrap {
+  flex: 1 1 52%;
+  border-right: 1px solid var(--hairline);
+}
+
+.sheet-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-sm);
+}
+
+.sheet-table th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--canvas);
+  text-align: left;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--text-3);
+  padding: 8px 8px 6px;
+  border-bottom: 1px solid var(--hairline);
+  white-space: nowrap;
+}
+
+.sheet-table td {
+  padding: 8px;
+  border-bottom: 1px solid var(--hairline-soft);
+  vertical-align: top;
+  color: var(--ink-soft);
+}
+
+.sheet-table tbody tr {
+  cursor: pointer;
+}
+
+.sheet-table tbody tr:hover {
+  background: var(--hover-soft);
+}
+
+.sheet-table tbody tr.selected {
+  background: var(--steel-soft);
+}
+
+.sheet-excerpt {
+  max-width: 340px;
+  color: var(--ink);
+  line-height: 1.45;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.sheet-memo-input {
+  width: 100%;
+  min-width: 140px;
+  padding: 3px 6px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  font-size: var(--fs-sm);
+  color: var(--ink-soft);
+  outline: none;
+}
+
+.sheet-memo-input:hover {
+  border-color: var(--hairline);
+  background: var(--surface);
+}
+
+.sheet-memo-input:focus {
+  border-color: var(--steel);
+  background: var(--surface);
+}
+
+.sheet-section-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 14px 0 6px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--hairline);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.role-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 3px;
+  font-size: var(--fs-xs);
+  font-weight: 550;
+  white-space: nowrap;
+}
+
+.role-badge.typical {
+  background: rgba(63, 125, 82, 0.12);
+  color: var(--c-green);
+}
+
+.role-badge.atypical {
+  background: rgba(168, 122, 40, 0.14);
+  color: var(--c-ochre);
+}
+
+.role-badge.close_but_no {
+  background: rgba(168, 74, 66, 0.12);
+  color: var(--c-red);
+}
+
+/* Side-Peek Drawer (default) & Split-Screen Synced Reader */
+.sheet-peek-drawer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(460px, 48%);
+  background: var(--surface);
+  border-left: 1px solid var(--hairline-strong);
+  box-shadow: var(--shadow-pop);
+  display: flex;
+  flex-direction: column;
+  z-index: 12;
+}
+
+.sheet-split-pane {
+  flex: 1 1 48%;
+  min-width: 320px;
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.sheet-detail-head {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--hairline-soft);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.sheet-detail-scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px 14px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sheet-turn-ctx {
+  padding: 8px 10px;
+  border-radius: 5px;
+  border: 1px solid var(--hairline-soft);
+  background: var(--canvas);
+  font-size: var(--fs-sm);
+  line-height: 1.55;
+}
+
+.sheet-turn-ctx.is-user {
+  background: var(--user-ground);
+}
+
+.sheet-turn-ctx.is-target {
+  border-color: var(--steel);
+  box-shadow: inset 2px 0 0 var(--steel);
+}
+
+.sheet-turn-ctx-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+  margin-bottom: 4px;
+}
+
+/* Graded Trash Drawer */
+.trash-row {
+  padding: 10px 12px;
+  border: 1px solid var(--hairline-soft);
+  border-radius: 6px;
+  background: var(--canvas);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.trash-purge-box {
+  padding: 8px 10px;
+  border-radius: 5px;
+  border: 1px solid rgba(168, 74, 66, 0.35);
+  background: rgba(168, 74, 66, 0.06);
+  font-size: var(--fs-xs);
+  color: var(--ink);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}

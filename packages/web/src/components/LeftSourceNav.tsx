@@ -4,7 +4,7 @@ import { ChevronIcon } from "./Icons.js";
 import { ResizableRail } from "./ResizableRail.js";
 import { roleLabel } from "../utils.js";
 
-export type SourceFilter = "all" | "unreviewed" | "reviewed" | "deferred" | "drift";
+export type SourceFilter = "all" | "unreviewed" | "in_progress" | "reviewed" | "deferred" | "drift";
 
 interface LeftSourceNavProps {
   folded: boolean;
@@ -16,6 +16,8 @@ interface LeftSourceNavProps {
   onSelectProject: (slug: string) => void;
   onCreateProject: (name: string) => Promise<void>;
   onOpenImport: () => void;
+  onOpenTrash?: () => void;
+  onTrashSource?: (source: SourceListItemDto) => Promise<void>;
   sources: SourceListItemDto[];
   activeSourceId: string | null;
   onSelectSource: (sourceId: string) => void;
@@ -36,6 +38,8 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
     onSelectProject,
     onCreateProject,
     onOpenImport,
+    onOpenTrash,
+    onTrashSource,
     sources,
     activeSourceId,
     onSelectSource,
@@ -56,6 +60,7 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
 
     const filteredSources = sources.filter((s) => {
       if (filter === "unreviewed" && s.review_state !== "unreviewed") return false;
+      if (filter === "in_progress" && s.review_state !== "in_progress") return false;
       if (filter === "reviewed" && s.review_state !== "reviewed") return false;
       if (filter === "deferred" && s.review_state !== "deferred") return false;
       if (filter === "drift" && !s.needs_drift_rereview) return false;
@@ -116,6 +121,18 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
               >
                 导入
               </button>
+              {onOpenTrash && (
+                <button
+                  type="button"
+                  className="micro-btn"
+                  data-testid="open-trash-btn"
+                  disabled={!activeSlug}
+                  onClick={onOpenTrash}
+                  title="查看回收站中的会话（可恢复或二次确认清空）"
+                >
+                  回收站
+                </button>
+              )}
               <button
                 type="button"
                 className="micro-btn"
@@ -181,6 +198,7 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
                 [
                   ["all", "全部"],
                   ["unreviewed", "未看"],
+                  ["in_progress", "审阅中"],
                   ["reviewed", "已看"],
                   ["deferred", "暂缓"],
                   ["drift", "复核"],
@@ -206,15 +224,19 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
                 const statusGlyph =
                   src.review_state === "reviewed"
                     ? "✓"
-                    : src.review_state === "deferred"
-                      ? "⏸"
-                      : "○";
+                    : src.review_state === "in_progress"
+                      ? "◐"
+                      : src.review_state === "deferred"
+                        ? "⏸"
+                        : "○";
                 const statusColor =
                   src.review_state === "reviewed"
                     ? "var(--c-green)"
-                    : src.review_state === "deferred"
-                      ? "var(--c-ochre)"
-                      : "var(--text-3)";
+                    : src.review_state === "in_progress"
+                      ? "var(--steel)"
+                      : src.review_state === "deferred"
+                        ? "var(--c-ochre)"
+                        : "var(--text-3)";
                 return (
                   <div
                     key={src.source_id}
@@ -254,10 +276,23 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
                         {src.pending_ai_count}
                       </span>
                     )}
-                    <span className="meta">
+                    <span className="meta hide-hover">
                       {src.verdict === "pass" ? "✓ " : src.verdict === "fail" ? "✗ " : ""}
                       {src.coding_count > 0 ? src.coding_count : `${src.turn_count}t`}
                     </span>
+                    {onTrashSource && (
+                      <div className="hover-ops" onClick={(e) => e.stopPropagation()}>
+                        <button
+                          type="button"
+                          className="micro-btn"
+                          data-testid={`nav-trash-${src.source_id}`}
+                          title="移入回收站（可随时恢复）"
+                          onClick={() => void onTrashSource(src)}
+                        >
+                          删
+                        </button>
+                      </div>
+                    )}
                   </div>
                 );
               })

@@ -486,11 +486,75 @@ try {
   await page.reload({ waitUntil: "networkidle" });
   await page.locator('[data-testid^="append-divider-turn-"]').waitFor();
 
+  // 18. WP-C: Multi-view Analysis Sheet (Codings / Triage / Single-Code Focus with Close-but-no + Side-Peek & Split-Screen)
+  // Seed a close_but_no exemplar so View 3's boundary section is populated
+  await page.evaluate(async ({ slug, codeId, qid }) => {
+    await fetch(`/api/projects/${encodeURIComponent(slug)}/exemplars`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        code_id: codeId,
+        quotation_id: qid,
+        role: "close_but_no",
+        rationale: "看似在讲分歧，其实没有真正点出时间先在性。",
+      }),
+    });
+  }, { slug: project.slug, codeId: code2.code_id, qid: outerQid });
+
+  await page.getByTestId("mode-sheet-btn").click();
+  await page.getByTestId("analysis-sheet").waitFor();
+  await page.getByTestId("sheet-codings-table").waitFor();
+  // Default Side-Peek drawer opens on row click
+  await page.locator('[data-testid^="sheet-coding-row-"]').first().click();
+  await page.getByTestId("sheet-detail-peek").waitFor();
+  // Toggle to Split-Screen synced reader
+  await page.getByTestId("sheet-layout-split").click();
+  await page.getByTestId("sheet-detail-split").waitFor();
+  // Switch to View 2: Triage table
+  await page.getByTestId("sheet-view-triage").click();
+  await page.getByTestId("sheet-triage-table").waitFor();
+  // Switch to View 3: Single-Code Focus and verify Close-but-no section renders
+  await page.getByTestId("sheet-view-code-focus").click();
+  await page.getByTestId("sheet-focus-code-select").selectOption(code2.code_id);
+  await page.getByTestId("sheet-close-but-no-table").getByText("看似在讲分歧").waitFor();
+  // Jump back to Reader from Analysis Sheet
+  await page.getByTestId("sheet-open-in-reader-btn").click();
+  await page.waitForSelector("#turn-2");
+
+  // 19. WP-C: Graded Trash (Move to trash -> Purge 2nd-confirmation preview -> Snapshot restore prompt -> Restore)
+  await page.getByTestId("snapshot-btn").click();
+  await page.getByTestId("snapshot-popover").locator("input").first().fill("回收站测试快照");
+  await page.getByTestId("snapshot-popover").getByRole("button", { name: "保存快照" }).click();
+  await page.getByTestId("snapshot-popover").getByText("回收站测试快照").waitFor();
+  await page.keyboard.press("Escape");
+
+  // Move social-theory-trace to trash via Triage table
+  await page.getByTestId("mode-sheet-btn").click();
+  await page.getByTestId("sheet-view-triage").click();
+  await page.getByTestId(`triage-trash-${importedTrace.meta.source_id}`).click();
+  await page.waitForFunction((sid) => !document.querySelector(`[data-testid="sheet-triage-row-${sid}"]`), importedTrace.meta.source_id);
+
+  // Open Trash drawer -> verify 2nd-confirmation purge preview -> cancel
+  await page.getByTestId("open-trash-btn").click();
+  await page.getByTestId("trash-drawer").waitFor();
+  await page.getByTestId(`trash-purge-init-${importedTrace.meta.source_id}`).click();
+  await page.getByTestId(`trash-purge-confirm-box-${importedTrace.meta.source_id}`).waitFor();
+  await page.keyboard.press("Escape");
+
+  // Restore snapshot -> verify SnapshotRestoreReportModal surfaces trashed referenced source -> restore it in 1 click!
+  await page.getByTestId("snapshot-btn").click();
+  await page.getByTestId("snapshot-popover").getByRole("button", { name: "恢复", exact: true }).first().click();
+  await page.getByTestId("snapshot-popover").getByRole("button", { name: "确认恢复", exact: true }).click();
+  await page.getByTestId("snapshot-restore-report-modal").waitFor();
+  await page.getByTestId("snapshot-report-restore-trashed").click();
+  await page.getByTestId("snapshot-restore-report-modal").waitFor({ state: "detached" });
+  await page.getByTestId(`sheet-triage-row-${importedTrace.meta.source_id}`).waitFor();
+
   assert.equal(consoleErrors.length, 0, `Console errors: ${consoleErrors.join("; ")}`);
   assert.equal(pageErrors.length, 0, `Page errors: ${pageErrors.join("; ")}`);
   assert.equal(dialogEvents.length, 0, `Browser dialogs triggered: ${dialogEvents.join("; ")}`);
 
-  console.log("WP4 + WP-B Playwright E2E: ALL 17 ASSERTION GROUPS PASSED (0 console/page/dialog errors).");
+  console.log("WP4 + WP-B + WP-C Playwright E2E: ALL 19 ASSERTION GROUPS PASSED (0 console/page/dialog errors).");
 } finally {
   await browser.close();
   server.close();

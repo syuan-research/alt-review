@@ -13,10 +13,12 @@ import type {
   ProjectSummaryDto,
   QuotationTarget,
   ResolvedStagingItem,
+  RestoreSnapshotResult,
   ReviewState,
   SearchHitDto,
   SnapshotMeta,
   SourceBlockPreviewDto,
+  SourceListItemDto,
   SourceMeta,
   SourceUpdatePolicy,
   TextSpanTarget,
@@ -24,6 +26,8 @@ import type {
   TurnOutlineEntry,
 } from "@tracecraft/core";
 import { api, isImportConflictError } from "./api.js";
+import { AnalysisSheet } from "./components/AnalysisSheet.js";
+import { SnapshotRestoreReportModal, TrashDrawer } from "./components/TrashDrawer.js";
 import { useReadingPosition } from "./hooks/useReadingPosition.js";
 import {
   CoupledNavPair,
@@ -77,6 +81,7 @@ interface PendingSelectionState {
 
 interface CodePickerState {
   rect: DOMRect;
+  sourceId?: string;
   target: QuotationTarget;
   existingQuotationId: string | null;
   existingCodeIds: string[];
@@ -103,6 +108,9 @@ export const App: React.FC = () => {
   const [rightFolded, setRightFolded] = useState(false);
   const [rightWidth, setRightWidth] = useState(314);
   const [rightTab, setRightTab] = useState<RightTab>("focus");
+  const [centerMode, setCenterMode] = useState<"reader" | "sheet">("reader");
+  const [trashOpen, setTrashOpen] = useState(false);
+  const [snapshotRestoreReport, setSnapshotRestoreReport] = useState<RestoreSnapshotResult | null>(null);
 
   const [scanAllMargin, setScanAllMargin] = useState(false);
   // AI layer OFF by default -> zero AI visual presence when off!
@@ -857,6 +865,84 @@ export const App: React.FC = () => {
   );
 
   // ---- Coding Mutations + Undo ----
+  const handleTrashSource = useCallback(
+    async (source: SourceListItemDto) => {
+      if (!activeSlug) return;
+      const slug = activeSlug;
+      try {
+        await api.trashSource(slug, source.source_id);
+        pushUndo({
+          label: `移入回收站：${source.title}`,
+          undo: async () => {
+            await api.restoreSource(slug, source.source_id);
+            await loadProjectMeta(slug);
+            setDataVersion((v) => v + 1);
+          },
+        });
+        const nextSum = await loadProjectMeta(slug);
+        setDataVersion((v) => v + 1);
+        if (source.source_id === activeSourceId) {
+          const nextActive = nextSum.sources[0]?.source_id ?? null;
+          if (nextActive) {
+            await loadFullSource(slug, nextActive);
+          } else {
+            setActiveSourceId(null);
+            setSourceMeta(null);
+            setBlocks([]);
+            setTurnOutline([]);
+            setQuotations([]);
+            setCodings([]);
+            setStaging([]);
+          }
+        }
+        showToast(`已将「${source.title}」移入回收站（可随时恢复）`);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "移入回收站失败", true);
+      }
+    },
+    [activeSlug, activeSourceId, loadProjectMeta, loadFullSource, pushUndo, showToast],
+  );
+
+  const handleJumpFromSheet = useCallback(
+    async (sourceId: string, opts?: { turnIdx?: number; quotationId?: string }) => {
+      if (!activeSlug) return;
+      if (opts?.turnIdx !== undefined) pendingJumpTurnRef.current = opts.turnIdx;
+      setCenterMode("reader");
+      if (sourceId !== activeSourceId) {
+        await loadFullSource(activeSlug, sourceId);
+      } else if (opts?.turnIdx !== undefined) {
+        jumpToTurn(opts.turnIdx);
+      }
+      if (opts?.quotationId) {
+        setActiveQuotationId(opts.quotationId);
+        setRightTab("focus");
+        setRightFolded(false);
+      }
+    },
+    [activeSlug, activeSourceId, loadFullSource, jumpToTurn],
+  );
+
+  const handleOpenSheetCodePicker = useCallback(
+    (
+      sourceId: string,
+      target: QuotationTarget,
+      existingQuotationId: string,
+      existingCodeIds: string[],
+      existingMemo: string,
+      anchorRect: DOMRect,
+    ) => {
+      setCodePicker({
+        rect: anchorRect,
+        sourceId,
+        target,
+        existingQuotationId,
+        existingCodeIds,
+        existingMemo,
+      });
+    },
+    [],
+  );
+
   const handleUpsertCoding = useCallback(
     async (
       target: QuotationTarget,
@@ -864,12 +950,14 @@ export const App: React.FC = () => {
       codeIds: string[],
       memo: string,
       fields?: OpenFields,
+      overrideSourceId?: string,
     ) => {
-      if (!activeSlug || !activeSourceId) return;
+      const targetSrcId = overrideSourceId ?? activeSourceId;
+      if (!activeSlug || !targetSrcId) return;
       const prevCoding = existingQuotationId ? codingByQuotation.get(existingQuotationId) : undefined;
       try {
         const res = await api.upsertCoding(activeSlug, {
-          source_id: activeSourceId,
+          source_id: targetSrcId,
           quotation_id: existingQuotationId ?? undefined,
           target: existingQuotationId ? undefined : target,
           code_ids: codeIds,
@@ -877,7 +965,7 @@ export const App: React.FC = () => {
           fields,
         });
         const slug = activeSlug;
-        const srcId = activeSourceId;
+        const srcId = targetSrcId;
         pushUndo({
           label: prevCoding ? "更新批注" : "新增批注",
           undo: async () => {
@@ -892,10 +980,12 @@ export const App: React.FC = () => {
             } else {
               await api.deleteCoding(slug, res.coding.coding_id);
             }
-            await refreshLight(slug, srcId);
+            await refreshLight(slug, activeSourceId);
           },
         });
-        setActiveQuotationId(res.quotation.quotation_id);
+        if (srcId === activeSourceId) {
+          setActiveQuotationId(res.quotation.quotation_id);
+        }
         await refreshLight(activeSlug, activeSourceId);
       } catch (err) {
         showToast(err instanceof Error ? err.message : "保存批注失败", true);
@@ -1490,11 +1580,24 @@ export const App: React.FC = () => {
         setSearchOpen(false);
         setHelpOpen(false);
         setImportDialogOpen(false);
+        setTrashOpen(false);
+        setSnapshotRestoreReport(null);
         return;
       }
       if (isTyping || e.ctrlKey || e.metaKey || e.altKey) return;
-      // Guard reader single-key shortcuts when any modal/dialog overlay is open
-      if (importDialogOpen || importConflict || searchOpen || helpOpen || workingDocOpen) return;
+      // Guard reader single-key shortcuts when not in Reader or any modal/drawer overlay is open
+      if (
+        centerMode !== "reader" ||
+        trashOpen ||
+        snapshotRestoreReport ||
+        importDialogOpen ||
+        importConflict ||
+        searchOpen ||
+        helpOpen ||
+        workingDocOpen
+      ) {
+        return;
+      }
 
       if (e.key === "j") {
         e.preventDefault();
@@ -1570,6 +1673,9 @@ export const App: React.FC = () => {
     openCodePicker,
     handleUpdateSourceState,
     handleUndo,
+    centerMode,
+    trashOpen,
+    snapshotRestoreReport,
     importDialogOpen,
     importConflict,
     searchOpen,
@@ -1628,9 +1734,14 @@ export const App: React.FC = () => {
         onSelectProject={(s) => void handleSelectProject(s)}
         onCreateProject={handleCreateProject}
         onOpenImport={() => setImportDialogOpen(true)}
+        onOpenTrash={() => setTrashOpen(true)}
+        onTrashSource={handleTrashSource}
         sources={summary?.sources ?? []}
         activeSourceId={activeSourceId}
-        onSelectSource={(id) => void handleSelectSource(id)}
+        onSelectSource={(id) => {
+          setCenterMode("reader");
+          void handleSelectSource(id);
+        }}
         turnOutline={liveTurnOutline}
         focusedTurn={focusedTurn}
         onJumpTurn={jumpToTurn}
@@ -1669,6 +1780,28 @@ export const App: React.FC = () => {
             </span>
           )}
           <span className="w-sep" />
+          {activeSlug && (
+            <>
+              <button
+                type="button"
+                className={`w-pill${centerMode === "reader" ? " on" : ""}`}
+                onClick={() => setCenterMode("reader")}
+                data-testid="mode-reader-btn"
+              >
+                阅读器
+              </button>
+              <button
+                type="button"
+                className={`w-pill${centerMode === "sheet" ? " on" : ""}`}
+                onClick={() => setCenterMode("sheet")}
+                data-testid="mode-sheet-btn"
+                title="打开多视图分析总表（片段表 / 会话 Triage / 单 Code 聚焦）"
+              >
+                分析总表
+              </button>
+              <span className="w-sep" />
+            </>
+          )}
           <button
             type="button"
             className="w-pill"
@@ -1777,6 +1910,21 @@ export const App: React.FC = () => {
           </button>
         </div>
 
+        {/* Center Workspace: Multi-View Analysis Sheet OR Reader Stage */}
+        {centerMode === "sheet" && activeSlug ? (
+          <AnalysisSheet
+            projectSlug={activeSlug}
+            sources={summary?.sources ?? []}
+            codes={codes}
+            dataVersion={dataVersion}
+            initialFocusCodeId={filterCodeId}
+            onJumpToReader={(srcId, opts) => void handleJumpFromSheet(srcId, opts)}
+            onDataMutated={() => refreshLight(activeSlug, activeSourceId)}
+            onTrashSource={handleTrashSource}
+            onOpenCodePicker={handleOpenSheetCodePicker}
+          />
+        ) : (
+        <>
         {/* Optional horizontal DSH strip ONLY when user pops it to Top */}
         {dshDock === "top" && liveTurnOutline.length > 0 && (
           <TopDshDock
@@ -1981,6 +2129,8 @@ export const App: React.FC = () => {
             onSetRangeFilter={setRangeFilter}
           />
         </div>
+        </>
+        )}
       </main>
 
       {/* Right Unified Rail: Margin Focus / EvalGen Per-Criteria / All & Batch Inbox */}
@@ -2105,6 +2255,8 @@ export const App: React.FC = () => {
               codePicker.existingQuotationId,
               codeIds,
               memo,
+              undefined,
+              codePicker.sourceId,
             )
           }
           onQuickAddCode={handleQuickAddCode}
@@ -2166,8 +2318,16 @@ export const App: React.FC = () => {
           }}
           onRestoreSnapshot={async (snapshotId) => {
             const res = await api.restoreSnapshot(activeSlug, snapshotId);
+            setSnapshotPopRect(null);
             await refreshLight(activeSlug, activeSourceId);
-            showToast(`已恢复快照「${res.restored.name}」（已自动备份当前状态）`);
+            if (
+              res.trashed_referenced_sources.length > 0 ||
+              res.deleted_referenced_sources.length > 0
+            ) {
+              setSnapshotRestoreReport(res);
+            } else {
+              showToast(`已恢复快照「${res.restored.name}」（已自动备份当前状态）`);
+            }
           }}
           onDiffSnapshot={(snapshotId) => api.diffSnapshot(activeSlug, snapshotId)}
         />
@@ -2260,6 +2420,33 @@ export const App: React.FC = () => {
             松开鼠标即可导入到「{activeProjectConfig?.name ?? activeSlug}」
           </div>
         </div>
+      )}
+
+      {/* Graded Trash Drawer (Q1-A) */}
+      {trashOpen && activeSlug && (
+        <TrashDrawer
+          projectSlug={activeSlug}
+          onClose={() => setTrashOpen(false)}
+          onChanged={async (msg) => {
+            await loadProjectMeta(activeSlug);
+            setDataVersion((v) => v + 1);
+            showToast(msg);
+          }}
+        />
+      )}
+
+      {/* Snapshot Restore Referenced-Source Report Modal (Q3-A) */}
+      {snapshotRestoreReport && activeSlug && (
+        <SnapshotRestoreReportModal
+          projectSlug={activeSlug}
+          result={snapshotRestoreReport}
+          onClose={() => setSnapshotRestoreReport(null)}
+          onRestoredSources={async (count) => {
+            await loadProjectMeta(activeSlug);
+            setDataVersion((v) => v + 1);
+            showToast(`已顺带从回收站恢复 ${count} 条会话`);
+          }}
+        />
       )}
 
       {/* Quiet Toast */}
