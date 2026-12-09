@@ -130,7 +130,9 @@ export async function importPathIntoStore(
   }
 > {
   const { imported_marks, ...decoded } = decodeSource(inputPath, opts.adapter);
-  const reference = decoded.blocks[0]?.raw_ref?.path ?? path.resolve(inputPath);
+  // A Codex fork can start with blocks inherited from another rollout.
+  const reference = decoded.harness === "codex" ? path.resolve(inputPath)
+    : decoded.blocks[0]?.raw_ref?.path ?? path.resolve(inputPath);
   const projectFields = store.getProject(opts.project_slug).fields ?? {};
   const shouldArchive =
     opts.archive_raw !== undefined ? opts.archive_raw : projectFields.archive_raw === true;
@@ -181,5 +183,11 @@ export {
   type DiscoveredSession,
   type DiscoveryResult,
   type ImportPreviewDto,
+  type LocalHarness,
   type PreviewTurnDto,
 } from "./discover.js";
+export {
+  discoveryExclusionPredicate, importedDiscoveryKeys, searchLocalSessions,
+  type LocalSessionSearchHit, type LocalSessionSearchOptions,
+} from "./discovery-search.js";
+export { checkSourceUpdates, type SourceUpdateCheck } from "./source-updates.js";

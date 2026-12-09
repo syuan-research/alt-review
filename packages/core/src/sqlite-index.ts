@@ -59,6 +59,57 @@ export function computeBlockTotals(blocks: readonly NormalizedBlock[]): SourceMe
 export class LocalSqliteIndex {
   private db: DatabaseSync;
   public readonly dbPath: string;
+  private discoveryReady?: boolean;
+
+  private ensureDiscoveryCache(): boolean {
+    if (this.discoveryReady !== undefined) return this.discoveryReady;
+    const configured = path.resolve(this.dbPath);
+    const location = fs.existsSync(configured) ? fs.realpathSync.native(configured) : configured;
+    const normalized = process.platform === "win32" ? location.toLowerCase() : location;
+    const syncRoots = Object.entries(process.env).filter(([key, value]) =>
+      /^onedrive(?:consumer|commercial)?$/i.test(key) && value);
+    const oneDrivePath = /(?:^|[\\/])OneDrive(?:[- ][^\\/]*)?(?:[\\/]|$)/i;
+    if (oneDrivePath.test(configured) || oneDrivePath.test(location) ||
+        syncRoots.some(([, root]) => {
+          const resolved = path.resolve(root!);
+          const base = process.platform === "win32" ? resolved.toLowerCase() : resolved;
+          const relative = path.relative(base, normalized);
+          return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+        })) return (this.discoveryReady = false);
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS discovery_cache_v1 (
+        file_path TEXT PRIMARY KEY,
+        fingerprint TEXT NOT NULL,
+        payload TEXT NOT NULL
+      );
+    `);
+    this.discoveryReady = true;
+    return true;
+  }
+
+  readDiscoveryCache(filePath: string, fingerprint: string): unknown {
+    try {
+      if (!this.ensureDiscoveryCache()) return undefined;
+      const row = this.db.prepare(
+        "SELECT payload FROM discovery_cache_v1 WHERE file_path = ? AND fingerprint = ?",
+      ).get(filePath, fingerprint) as { payload: string } | undefined;
+      return row ? JSON.parse(row.payload) : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  writeDiscoveryCache(filePath: string, fingerprint: string, value: unknown): void {
+    try {
+      if (!this.ensureDiscoveryCache()) return;
+      this.db.prepare(`
+        INSERT INTO discovery_cache_v1 (file_path, fingerprint, payload) VALUES (?, ?, ?)
+        ON CONFLICT(file_path) DO UPDATE SET fingerprint = excluded.fingerprint, payload = excluded.payload
+      `).run(filePath, fingerprint, JSON.stringify(value));
+    } catch {
+      // A cache write must not interrupt discovery.
+    }
+  }
 
   constructor(dbPath: string) {
     this.dbPath = dbPath;

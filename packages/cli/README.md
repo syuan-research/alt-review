@@ -12,6 +12,8 @@ Pass `--archive-raw` (and optionally `--raw-library <dir>`, or configure `fields
 
 `tracecraft search <query>` returns matching block IDs, turn numbers and snippets. Use `--project`, `--role` and `--limit` to narrow the results.
 
+`tracecraft source check-updates --project <slug>` checks the original files of active Sources and returns `{sources}`. Each row reports `unchanged`, `updated`, or `inaccessible`. Updated rows include the current turn count and a content-based `change` hint. Use the returned `import_target` with `tracecraft import --target-source <id>` to apply the existing append or fork policies. An archived copy does not stand in for an inaccessible original.
+
 For `show`, `--turns` accepts `3` or `3..6` and returns `shown_turns`, `total_turns`, and annotations that intersect the window or describe the whole Source. The Source metadata includes any import gap. Use `--before` and `--after` for adjacent context and `--include-tools`, `--include-thinking`, or `--include-meta` for the corresponding data. `block_index` is 1-based across the entire Source. Targets accept `source`, `turns:3..6`, `blocks:4..6`, and `span:<block-id>:<quote>`. For repeated text, pass `span:{"block_id":"…","exact":"…","prefix":"…","suffix":"…","occurrence":0}` as one argument.
 
 `tracecraft annotate --quotation <id>` updates an existing Quotation's Coding. Omitting `--codes` in that mode keeps its current Code IDs. To propose a new Code, use `tracecraft stage add --code-name <name>`. A `--kind criteria_proposal` may be submitted at Source level with no target.
@@ -55,10 +57,12 @@ Project routes below are relative to `/api/projects/<project-slug>`. The global 
 | `GET /sources?include_trashed=true` | `SourceListItemDto[]`; omit the parameter for active Sources |
 | `POST /import` | `{path, adapter?, as_new?, target_source_id?, import_marks?, archive_raw?, raw_library_dir?, trashed_policy?, update_policy?}` → import result (automatically strips wrapping quotes on `path`) |
 | `GET /import/discover?limit=…` | Auto-discovers local Alt Theory, Codex, Antigravity (`agy`), and ZCode conversations (`{harnesses, sessions}` with `already_imported`) |
+| `GET /import/search?q=…&harness=…&cwd=…&limit=…` | Case-insensitive substring search across decoded local sessions, returning `{sessions}` with one `match` (block ID, turn, snippet) per hit. The URL's project determines which already-imported Sources to exclude, including trashed Sources. Optional `cwd` restricts results to a workspace directory and its subdirectories. The default limit is 25, capped at 200. Aborting the HTTP request stops the search worker. |
 | `GET /import/preview?target=…` | Decodes up to 16 turns of a discovered/local target for right-pane preview (`ImportPreviewDto`) |
 | `POST /import/scan-folder` | `{path}` → scans a local folder (single Alt Theory session or folder of notes/sessions) and returns `{folder, sessions}` |
 | `POST /import/upload` | `{files: [{relative_path, content_base64}], target_source_id?, import_marks?, archive_raw?, trashed_policy?, update_policy?}` → browser upload. Structured conflicts appear in each affected `errors` entry. |
 | `GET /sources/<id>` | `WorkbenchSourceDetailDto`; long tool results include a preview and full UTF-8 byte `content_length` |
+| `GET /sources/check-updates` | Read-only check of active Sources, same `{sources}` payload as `source check-updates` |
 | `GET /sources/<id>/annotations` | `SourceAnnotationsDto` for annotation and review refreshes |
 | `GET /sources/<id>/blocks/<block-id>` | Full normalized block text; URL-encode the block ID |
 | `GET /sources/<id>/outline` | `{meta, turn_outline, outlier_flags}` |
@@ -105,5 +109,7 @@ Project routes below are relative to `/api/projects/<project-slug>`. The global 
 | `POST /snapshots/<id>/import` | `{source_ids?, code_ids?, conflict_policy?}` → `ImportSnapshotResult` |
 
 Poll `/poll?source_id=<id>` every two seconds with `If-None-Match` set to the previous `ETag`. A `304` leaves the current view in place. On a new `ETag`, compare `blocks_etag`: if unchanged, light-refresh `/sources/<id>/annotations` and the summary; if `blocks_etag` changed (the Source grew), fetch `/sources/<id>`. For a preview marked `content_truncated`, fetch the block route before anchoring quotations in the full tool result.
+
+Discovery caches session summaries in the local SQLite index. File metadata invalidates stale summaries, including changes to Alt Theory sidecars and ZCode's WAL. Full-text search reads the session content on demand and stops at the requested number of session hits.
 
 For a Staging suggestion with a Code ID, `approve` can use that Code. For a suggestion with only a Code name, the reviewer chooses an existing Code or explicitly creates one with `POST /codes`. Send its ID as `confirmed_code_id` to the decision endpoint. Successful Coding decisions append the confirmed Code while preserving prior Codes and the memo. For Undo, restore the returned `previous_coding`, or delete `applied_coding` if the decision created it, then retract the Staging decision.

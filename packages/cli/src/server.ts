@@ -5,7 +5,11 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  checkSourceUpdates,
   discoverLocalSessions,
+  discoveryExclusionPredicate,
+  importedDiscoveryKeys,
+  searchLocalSessions,
   previewImportTarget,
   scanFolderForImportables,
   type DiscoveredSession,
@@ -108,38 +112,13 @@ function stripWrappingQuotes(raw: string): string {
   return trimmed;
 }
 
-function normalizePathKey(p: string): string {
-  const resolved = path.resolve(p);
-  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
-}
-
 function annotateAlreadyImported(
   store: WorkspaceStore,
   project: string,
   sessions: DiscoveredSession[],
 ): Array<DiscoveredSession & { already_imported: boolean }> {
-  const existing = store.getProjectSummary(project).sources;
-  const nativeKeys = new Set<string>();
-  const pathKeys = new Set<string>();
-  for (const s of existing) {
-    try {
-      const meta = store.getSourceMeta(project, s.source_id);
-      if (meta.native_session_id) nativeKeys.add(`${meta.harness}:${meta.native_session_id}`);
-      if (meta.raw_ref?.path) pathKeys.add(normalizePathKey(meta.raw_ref.path));
-      if (meta.raw_ref?.original_path) pathKeys.add(normalizePathKey(meta.raw_ref.original_path));
-    } catch {
-      // ignore missing meta
-    }
-  }
-  return sessions.map((item) => {
-    const byNative = item.native_session_id
-      ? nativeKeys.has(`${item.harness}:${item.native_session_id}`)
-      : false;
-    const byPath = !item.import_target.includes("::")
-      ? pathKeys.has(normalizePathKey(item.import_target))
-      : false;
-    return { ...item, already_imported: byNative || byPath };
-  });
+  const imported = discoveryExclusionPredicate(importedDiscoveryKeys(store.listSourceMetas(project)));
+  return sessions.map((item) => ({ ...item, already_imported: imported(item) }));
 }
 
 function safeRelativeUploadPath(raw: string): string {
@@ -331,11 +310,35 @@ async function api(
     if (id === "discover" && !operation && method === "GET") {
       const limitParam = query.get("limit");
       const limit = limitParam === null ? undefined : integer(limitParam, "Limit", 1);
-      const result = discoverLocalSessions({ limitPerHarness: limit });
+      const result = discoverLocalSessions({ limitPerHarness: limit, cache: store.index });
       json(res, 200, {
         harnesses: result.harnesses,
         sessions: annotateAlreadyImported(store, project, result.sessions),
       });
+      return;
+    }
+    if (id === "search" && !operation && method === "GET") {
+      const q = required(query.get("q"), "Search query");
+      const harnessParam = query.get("harness");
+      const harness = harnessParam === null || harnessParam === "all" ? undefined
+        : choice(harnessParam, ["alt-theory", "codex", "agy", "zcode"], "Harness");
+      const limitParam = query.get("limit");
+      const limit = limitParam === null ? undefined : integer(limitParam, "Limit", 1);
+      const controller = new AbortController();
+      const cancel = () => controller.abort();
+      res.once("close", cancel);
+      try {
+        const sessions = await searchLocalSessions({
+          query: q, harness, limit, cwd: query.get("cwd") || undefined, signal: controller.signal,
+          indexPath: store.index.dbPath,
+          excluded: importedDiscoveryKeys(store.listSourceMetas(project, { include_trashed: true })),
+        });
+        if (!controller.signal.aborted) json(res, 200, { sessions });
+      } catch (error) {
+        if (!controller.signal.aborted) throw error;
+      } finally {
+        res.off("close", cancel);
+      }
       return;
     }
     if (id === "preview" && !operation && method === "GET") {
@@ -445,6 +448,10 @@ async function api(
       }
       return;
     }
+  }
+  if (resource === "sources" && id === "check-updates" && !operation && method === "GET") {
+    json(res, 200, { sources: checkSourceUpdates(store.listSourceMetas(project), store.dataRoot) });
+    return;
   }
   if (resource === "sources" && id) {
     const source = sourceId(id);

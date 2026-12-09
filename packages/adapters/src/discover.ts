@@ -58,12 +58,50 @@ export interface ImportPreviewDto {
   turns: PreviewTurnDto[];
 }
 
-interface CacheEntry<T> {
-  sig: string;
-  value: T;
+export type LocalHarness = DiscoveredHarnessSummary["harness"];
+
+export interface DiscoveryCache {
+  readDiscoveryCache(key: string, stamp: string): unknown;
+  writeDiscoveryCache(key: string, stamp: string, value: unknown): void;
 }
 
-const metaCache = new Map<string, CacheEntry<DiscoveredSession>>();
+export interface DiscoveryOptions {
+  limitPerHarness?: number;
+  cache?: DiscoveryCache;
+  /** Explicit locations replace the default locations for the named harness. ZCode takes DB files. */
+  roots?: Partial<Record<LocalHarness, string[]>>;
+}
+
+function stamp(stat: fs.Stats | null): string {
+  return stat ? stat.mtimeMs + ":" + stat.size : "-";
+}
+
+function isCachedSession(value: unknown): value is DiscoveredSession {
+  if (!value || typeof value !== "object") return false;
+  const item = value as Partial<DiscoveredSession>;
+  return typeof item.import_target === "string" && typeof item.harness === "string" &&
+    typeof item.title === "string" && typeof item.preview === "string" && typeof item.updated_at === "string" &&
+    (item.native_session_id === null || typeof item.native_session_id === "string") &&
+    (item.cwd === null || typeof item.cwd === "string") && (item.model === null || typeof item.model === "string") &&
+    (item.message_count === null || typeof item.message_count === "number") &&
+    typeof item.has_marks === "boolean" && typeof item.size_bytes === "number";
+}
+
+function cachedFile(
+  cache: DiscoveryCache | undefined, file: string, signature: string, harness: LocalHarness,
+  read: () => DiscoveredSession | null,
+): DiscoveredSession | null {
+  const prior = cache?.readDiscoveryCache(file, signature);
+  if (isCachedSession(prior) && prior.import_target === file && prior.harness === harness) return prior;
+  let item: DiscoveredSession | null;
+  try {
+    item = read();
+  } catch {
+    return null;
+  }
+  if (item) cache?.writeDiscoveryCache(file, signature, item);
+  return item;
+}
 
 function cleanSnippet(raw: string | undefined | null, max = 140): string {
   if (!raw) return "";
@@ -135,27 +173,37 @@ function getAltTheoryRoots(): string[] {
   return uniqueExistingDirs(candidates);
 }
 
-function inspectAltTheoryDir(sessionDir: string): DiscoveredSession | null {
+function inspectAltTheoryDir(sessionDir: string, cache?: DiscoveryCache): DiscoveredSession | null {
   const stat = safeStat(sessionDir);
   if (!stat?.isDirectory()) return null;
   const manifestPath = path.join(sessionDir, "manifest.json");
   const sessionJsonPath = path.join(sessionDir, "records", "session.json");
   const runsPath = path.join(sessionDir, "records", "runs.jsonl");
   const historyDir = path.join(sessionDir, "history");
-  if (!safeStat(manifestPath) && !safeStat(sessionJsonPath) && !safeStat(historyDir)) {
-    return null;
-  }
+  const manifest = safeStat(manifestPath);
+  const sessionJson = safeStat(sessionJsonPath);
+  const runs = safeStat(runsPath);
+  const history = safeStat(historyDir);
+  if (!manifest && !sessionJson && !history) return null;
 
-  let updatedMs = stat.mtimeMs;
-  for (const p of [sessionJsonPath, runsPath, manifestPath]) {
-    const st = safeStat(p);
-    if (st && st.mtimeMs > updatedMs) updatedMs = st.mtimeMs;
-  }
+  const head = history?.isDirectory()
+    ? collectFilesRecursive(historyDir, (name) => /\.jsonl$/i.test(name)).sort((a, b) => b.mtime - a.mtime)[0]
+    : undefined;
+  const marks = safeStat(path.join(sessionDir, "records", "marks.json"));
+  const legacyMarks = safeStat(path.join(sessionDir, "marks.json"));
+  const signature = JSON.stringify([
+    ...[stat, manifest, sessionJson, runs, history, marks, legacyMarks].map(stamp), head,
+  ]);
+  return cachedFile(cache, sessionDir, signature, "alt-theory", () =>
+    readAltTheoryMetadata(sessionDir, sessionJsonPath, manifestPath, head,
+      Math.max(stat.mtimeMs, manifest?.mtimeMs ?? 0, sessionJson?.mtimeMs ?? 0, runs?.mtimeMs ?? 0, head?.mtime ?? 0),
+      !!(marks?.isFile() || legacyMarks?.isFile())));
+}
 
-  const sig = `at:${sessionDir}:${updatedMs}`;
-  const cached = metaCache.get(sig);
-  if (cached) return cached.value;
-
+function readAltTheoryMetadata(
+  sessionDir: string, sessionJsonPath: string, manifestPath: string,
+  history: { file: string; size: number } | undefined, updatedMs: number, hasMarks: boolean,
+): DiscoveredSession {
   let title = "";
   let preview = "";
   let cwd: string | null = null;
@@ -187,59 +235,38 @@ function inspectAltTheoryDir(sessionDir: string): DiscoveredSession | null {
     }
   }
 
-  // Grab quick first-user-message preview from history jsonl
-  let sizeBytes = 0;
-  if (safeStat(historyDir)?.isDirectory()) {
-    try {
-      const files = fs
-        .readdirSync(historyDir)
-        .filter((f) => f.endsWith(".jsonl"))
-        .map((f) => path.join(historyDir, f))
-        .map((f) => ({ f, st: safeStat(f) }))
-        .filter((x) => x.st?.isFile())
-        .sort((a, b) => (b.st!.mtimeMs ?? 0) - (a.st!.mtimeMs ?? 0));
-      if (files[0]) {
-        sizeBytes = files[0].st!.size;
-        if (files[0].st!.mtimeMs > updatedMs) updatedMs = files[0].st!.mtimeMs;
-        const head = readHeadUtf8(files[0].f, 64 * 1024);
-        for (const line of head.split(/\r?\n/)) {
-          if (!line.trim()) continue;
-          try {
-            const row = JSON.parse(line) as Record<string, unknown>;
-            if (row.type === "message") {
-              const msg = row.message as Record<string, unknown> | undefined;
-              if (msg?.role === "user") {
-                const content = msg.content;
-                const txt =
-                  typeof content === "string"
-                    ? content
-                    : Array.isArray(content)
-                      ? content
-                          .map((p) => (p && typeof p === "object" && typeof (p as Record<string, unknown>).text === "string" ? (p as Record<string, unknown>).text : ""))
-                          .join(" ")
-                      : "";
-                if (txt.trim()) {
-                  preview = cleanSnippet(txt);
-                  if (!title) title = cleanSnippet(txt, 64);
-                  break;
-                }
-              }
+  if (history) {
+    const head = readHeadUtf8(history.file, 64 * 1024);
+    for (const line of head.split(/\r?\n/)) {
+      if (!line.trim()) continue;
+      try {
+        const row = JSON.parse(line) as Record<string, unknown>;
+        if (row.type === "message") {
+          const msg = row.message as Record<string, unknown> | undefined;
+          if (msg?.role === "user") {
+            const content = msg.content;
+            const txt =
+              typeof content === "string"
+                ? content
+                : Array.isArray(content)
+                  ? content
+                      .map((p) => (p && typeof p === "object" && typeof (p as Record<string, unknown>).text === "string" ? (p as Record<string, unknown>).text : ""))
+                      .join(" ")
+                  : "";
+            if (txt.trim()) {
+              preview = cleanSnippet(txt);
+              if (!title) title = cleanSnippet(txt, 64);
+              break;
             }
-          } catch {
-            // partial final line
           }
         }
+      } catch {
+        // partial final line
       }
-    } catch {
-      // ignore
     }
   }
 
-  const hasMarks =
-    Boolean(safeStat(path.join(sessionDir, "records", "marks.json"))?.isFile()) ||
-    Boolean(safeStat(path.join(sessionDir, "marks.json"))?.isFile());
-
-  const item: DiscoveredSession = {
+  return {
     import_target: sessionDir,
     harness: "alt-theory",
     native_session_id: nativeId,
@@ -250,14 +277,11 @@ function inspectAltTheoryDir(sessionDir: string): DiscoveredSession | null {
     model,
     message_count: null,
     has_marks: hasMarks,
-    size_bytes: sizeBytes,
+    size_bytes: history?.size ?? 0,
   };
-  metaCache.set(sig, { sig, value: item });
-  return item;
 }
 
-function discoverAltTheory(limit: number): { roots: string[]; sessions: DiscoveredSession[] } {
-  const roots = getAltTheoryRoots();
+function* discoverAltTheory(roots: string[], cache?: DiscoveryCache): Generator<DiscoveredSession> {
   const candidates: Array<{ dir: string; mtime: number }> = [];
   for (const root of roots) {
     try {
@@ -272,13 +296,10 @@ function discoverAltTheory(limit: number): { roots: string[]; sessions: Discover
     }
   }
   candidates.sort((a, b) => b.mtime - a.mtime);
-  const sessions: DiscoveredSession[] = [];
   for (const c of candidates) {
-    if (sessions.length >= limit) break;
-    const item = inspectAltTheoryDir(c.dir);
-    if (item) sessions.push(item);
+    const item = inspectAltTheoryDir(c.dir, cache);
+    if (item) yield item;
   }
-  return { roots, sessions };
 }
 
 /* ==================== 2. CODEX DISCOVERY ==================== */
@@ -343,10 +364,6 @@ function isBoilerplateCodexUser(text: string): boolean {
 }
 
 function inspectCodexFile(file: string, mtime: number, size: number): DiscoveredSession | null {
-  const sig = `codex:${file}:${mtime}:${size}`;
-  const cached = metaCache.get(sig);
-  if (cached) return cached.value;
-
   let head = "";
   try {
     head = readJsonlHeadText(file, 160 * 1024);
@@ -413,12 +430,10 @@ function inspectCodexFile(file: string, mtime: number, size: number): Discovered
     has_marks: false,
     size_bytes: size,
   };
-  metaCache.set(sig, { sig, value: item });
   return item;
 }
 
-function discoverCodex(limit: number): { roots: string[]; sessions: DiscoveredSession[] } {
-  const roots = getCodexRoots();
+function* discoverCodex(roots: string[], cache?: DiscoveryCache): Generator<DiscoveredSession> {
   const files: Array<{ file: string; mtime: number; size: number }> = [];
   for (const r of roots) {
     files.push(
@@ -430,12 +445,10 @@ function discoverCodex(limit: number): { roots: string[]; sessions: DiscoveredSe
     );
   }
   files.sort((a, b) => b.mtime - a.mtime);
-  const sessions: DiscoveredSession[] = [];
-  for (const f of files.slice(0, limit)) {
-    const item = inspectCodexFile(f.file, f.mtime, f.size);
-    if (item) sessions.push(item);
+  for (const f of files) {
+    const item = cachedFile(cache, f.file, f.mtime + ":" + f.size, "codex", () => inspectCodexFile(f.file, f.mtime, f.size));
+    if (item) yield item;
   }
-  return { roots, sessions };
 }
 
 /* ==================== 3. ANTIGRAVITY (AGY) DISCOVERY ==================== */
@@ -457,10 +470,6 @@ function stripAgyWrappers(raw: string): string {
 }
 
 function inspectAgyFile(file: string, convId: string, mtime: number, size: number): DiscoveredSession | null {
-  const sig = `agy:${file}:${mtime}:${size}`;
-  const cached = metaCache.get(sig);
-  if (cached) return cached.value;
-
   let head = "";
   try {
     head = readHeadUtf8(file, 96 * 1024);
@@ -509,12 +518,10 @@ function inspectAgyFile(file: string, convId: string, mtime: number, size: numbe
     has_marks: false,
     size_bytes: size,
   };
-  metaCache.set(sig, { sig, value: item });
   return item;
 }
 
-function discoverAgy(limit: number): { roots: string[]; sessions: DiscoveredSession[] } {
-  const roots = getAgyRoots();
+function* discoverAgy(roots: string[], cache?: DiscoveryCache): Generator<DiscoveredSession> {
   const candidates: Array<{ file: string; convId: string; mtime: number; size: number }> = [];
   for (const root of roots) {
     let entries: fs.Dirent[];
@@ -538,12 +545,10 @@ function discoverAgy(limit: number): { roots: string[]; sessions: DiscoveredSess
     }
   }
   candidates.sort((a, b) => b.mtime - a.mtime);
-  const sessions: DiscoveredSession[] = [];
-  for (const c of candidates.slice(0, limit)) {
-    const item = inspectAgyFile(c.file, c.convId, c.mtime, c.size);
-    if (item) sessions.push(item);
+  for (const c of candidates) {
+    const item = cachedFile(cache, c.file, c.mtime + ":" + c.size, "agy", () => inspectAgyFile(c.file, c.convId, c.mtime, c.size));
+    if (item) yield item;
   }
-  return { roots, sessions };
 }
 
 /* ==================== 4. ZCODE DISCOVERY ==================== */
@@ -570,11 +575,29 @@ function getZcodeDbs(): string[] {
   return out;
 }
 
-function discoverZcodeFromDb(dbPath: string, limit: number): DiscoveredSession[] {
+function discoverZcodeFromDb(dbPath: string, limit: number, cache?: DiscoveryCache): DiscoveredSession[] {
   const st = safeStat(dbPath);
   if (!st?.isFile()) return [];
-  const db = new DatabaseSync(dbPath, { readOnly: true, timeout: 5000 });
+  // WAL writes can change sessions while the main DB file keeps the same stat.
+  const signature = stamp(st) + ":" + stamp(safeStat(dbPath + "-wal"));
+  const key = dbPath + "::discovery:" + limit;
+  const prior = cache?.readDiscoveryCache(key, signature);
+  if (Array.isArray(prior) && prior.every((item) => isCachedSession(item) &&
+    item.harness === "zcode" && item.import_target.startsWith(dbPath + "::"))) return prior;
   try {
+    const sessions = readZcodeMetadata(dbPath, st.mtimeMs, limit);
+    cache?.writeDiscoveryCache(key, signature, sessions);
+    return sessions;
+  } catch {
+    return [];
+  }
+}
+
+function readZcodeMetadata(dbPath: string, mtimeMs: number, limit: number): DiscoveredSession[] {
+  const db = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    db.exec("PRAGMA busy_timeout = 5000");
+    db.exec("BEGIN");
     const tables = new Set(
       (db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table'").all() as Array<{ name: string }>).map(
         (r) => r.name,
@@ -616,7 +639,7 @@ function discoverZcodeFromDb(dbPath: string, limit: number): DiscoveredSession[]
           ? row.time_updated > 1e12
             ? row.time_updated
             : row.time_updated * 1000
-          : st.mtimeMs;
+          : mtimeMs;
       const title = cleanSnippet(row.title, 72) || `ZCode ${row.id.slice(0, 10)}`;
       return {
         import_target: `${dbPath}::${row.id}`,
@@ -632,44 +655,65 @@ function discoverZcodeFromDb(dbPath: string, limit: number): DiscoveredSession[]
         size_bytes: 0,
       };
     });
-  } catch {
-    return [];
   } finally {
     db.close();
   }
 }
 
-function discoverZcode(limit: number): { roots: string[]; sessions: DiscoveredSession[] } {
-  const dbs = getZcodeDbs();
-  const sessions: DiscoveredSession[] = [];
-  for (const dbPath of dbs) {
-    sessions.push(...discoverZcodeFromDb(dbPath, limit));
+const harnessLabels = {
+  "alt-theory": "Alt Theory", codex: "Codex", agy: "Antigravity", zcode: "ZCode",
+} satisfies Record<LocalHarness, string>;
+
+function localRoots(harness: LocalHarness, overrides: DiscoveryOptions["roots"]): string[] {
+  const roots = overrides?.[harness];
+  if (roots) return harness === "zcode" ? roots.map((file) => path.resolve(file)) : uniqueExistingDirs(roots);
+  switch (harness) {
+    case "alt-theory": return getAltTheoryRoots();
+    case "codex": return getCodexRoots();
+    case "agy": return getAgyRoots();
+    case "zcode": return getZcodeDbs();
   }
-  return { roots: dbs.map((d) => path.dirname(d)), sessions: sessions.slice(0, limit) };
 }
 
-/* ==================== PUBLIC DISCOVERY, FOLDER SCAN & PREVIEW ==================== */
+function* harnessSessions(
+  harness: LocalHarness, roots: string[], cache?: DiscoveryCache, limit = -1,
+): Generator<DiscoveredSession> {
+  switch (harness) {
+    case "alt-theory": yield* discoverAltTheory(roots, cache); break;
+    case "codex": yield* discoverCodex(roots, cache); break;
+    case "agy": yield* discoverAgy(roots, cache); break;
+    case "zcode":
+      yield* roots.flatMap((db) => discoverZcodeFromDb(db, limit, cache))
+        .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+      break;
+  }
+}
 
-export function discoverLocalSessions(opts?: { limitPerHarness?: number }): DiscoveryResult {
-  const limit = opts?.limitPerHarness ?? 60;
-  const at = discoverAltTheory(limit);
-  const cx = discoverCodex(limit);
-  const ag = discoverAgy(limit);
-  const zc = discoverZcode(limit);
+export function* iterateLocalSessions(opts: DiscoveryOptions & { harness?: LocalHarness } = {}): Generator<DiscoveredSession> {
+  for (const harness of opts.harness ? [opts.harness] : Object.keys(harnessLabels) as LocalHarness[]) {
+    yield* harnessSessions(harness, localRoots(harness, opts.roots), opts.cache);
+  }
+}
 
-  const sessions = [...at.sessions, ...cx.sessions, ...ag.sessions, ...zc.sessions].sort((a, b) =>
-    b.updated_at.localeCompare(a.updated_at),
-  );
-
-  return {
-    harnesses: [
-      { harness: "alt-theory", label: "Alt Theory", count: at.sessions.length, roots: at.roots },
-      { harness: "codex", label: "Codex", count: cx.sessions.length, roots: cx.roots },
-      { harness: "agy", label: "Antigravity", count: ag.sessions.length, roots: ag.roots },
-      { harness: "zcode", label: "ZCode", count: zc.sessions.length, roots: zc.roots },
-    ],
-    sessions,
-  };
+export function discoverLocalSessions(opts: DiscoveryOptions = {}): DiscoveryResult {
+  const result: DiscoveryResult = { harnesses: [], sessions: [] };
+  const limit = opts.limitPerHarness ?? 60;
+  for (const harness of Object.keys(harnessLabels) as LocalHarness[]) {
+    const roots = localRoots(harness, opts.roots);
+    let count = 0;
+    if (limit > 0) {
+      for (const item of harnessSessions(harness, roots, opts.cache, limit)) {
+        result.sessions.push(item);
+        if (++count >= limit) break;
+      }
+    }
+    result.harnesses.push({
+      harness, label: harnessLabels[harness], count,
+      roots: harness === "zcode" ? roots.map((file) => path.dirname(file)) : roots,
+    });
+  }
+  result.sessions.sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+  return result;
 }
 
 /**

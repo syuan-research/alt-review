@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { zstdCompressSync } from "node:zlib";
 import { WorkspaceStore } from "@tracecraft/core";
 import { afterEach, describe, expect, it } from "vitest";
-import { buildTurnOutline, decodeSource, detectAdapter, importPathIntoStore } from "../index.js";
+import { buildTurnOutline, checkSourceUpdates, decodeSource, detectAdapter, importPathIntoStore } from "../index.js";
 
 const fixtures = fileURLToPath(new URL("../../fixtures/", import.meta.url));
 const dirs: string[] = [];
@@ -160,7 +160,7 @@ describe("trajectory and note adapters", () => {
     }
   });
 
-  it("joins the recorded byte prefix of inherited Codex rollouts and reports a missing earlier segment", () => {
+  it("joins the recorded byte prefix of inherited Codex rollouts and reports a missing earlier segment", async () => {
     const root = tempDir();
     const sessions = path.join(root, "sessions");
     const archives = path.join(root, "archived_sessions");
@@ -194,6 +194,16 @@ describe("trajectory and note adapters", () => {
     const messages = complete.blocks.filter((block) => block.kind === "message");
     expect(messages.map((block) => block.content)).toEqual(["Earlier question.", "前史回答。", "Current question."]);
     expect(new Set(messages.map((block) => block.block_id)).size).toBe(3);
+    const store = new WorkspaceStore({ dataRoot: path.join(root, "workspace"), indexPath: ":memory:" });
+    try {
+      await store.initProject("Study");
+      const saved = await importPathIntoStore(store, current, { project_slug: "study" });
+      expect(checkSourceUpdates([saved.meta], store.dataRoot)).toMatchObject([
+        { import_target: current, status: "unchanged" },
+      ]);
+    } finally {
+      store.close();
+    }
     fs.unlinkSync(oldestFile);
     const incomplete = decodeSource(current);
     expect(incomplete).toMatchObject({

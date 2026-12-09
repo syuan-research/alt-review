@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
+import { checkSourceUpdates } from "@tracecraft/adapters";
 import { resolveDefaultIndexPath, WorkspaceStore, type OpenFields, type StagingTarget } from "@tracecraft/core";
 import {
   choice, cliTarget, codeIds, errorPayload, evalMethods, exemplarRoles, findCriterion, InputError, integer,
@@ -85,6 +86,7 @@ const usage = {
     "init <project> [--slug <slug>] [--description <text>]",
     "import <path> [--adapter auto|alt-theory|codex|agy|markdown|jsonl|zcode] [--as-new | --target-source <id>] [--import-marks] [--archive-raw] [--raw-library <dir>] [--update-policy auto|append_in_progress|fork_new|skip] [--trashed-policy restore|import_new]",
     "list [--status unreviewed|in_progress|reviewed|deferred] [--include-trashed] [--code <id>] [--q <text>]",
+    "source check-updates",
     "source state <source-id> --status unreviewed|in_progress|reviewed|deferred",
     "trash list | add <source-id> | restore <source-id> | preview <source-id> | purge <source-id> --confirm",
     "search <query> [--project <slug>] [--role all|user|assistant|tool|system] [--limit <n>]",
@@ -185,6 +187,9 @@ async function command(store: WorkspaceStore, args: Args): Promise<unknown> {
       };
     }
     case "source": {
+      if (action === "check-updates") {
+        return { sources: checkSourceUpdates(store.listSourceMetas(project()), store.dataRoot) };
+      }
       if (action === "state") {
         const source = required(first, "Source ID");
         return store.updateSourceState(project(source), source, { review_state: choice(v.status, reviewStates, "Review state") });
