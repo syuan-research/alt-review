@@ -2180,6 +2180,9 @@ export class WorkspaceStore {
       { label: "sources", filePath: this.sourcesDir(projectSlug) },
       { label: "snapshots", filePath: this.snapshotsDir(projectSlug) },
     ];
+    for (const memoFile of memoFiles(this.memosDir(projectSlug))) {
+      watched.push({ label: `memos/${path.basename(memoFile)}`, filePath: memoFile });
+    }
     if (sourceId) {
       watched.push(
         { label: `sources/${sourceId}/meta.json`, filePath: this.sourceMetaPath(projectSlug, sourceId) },

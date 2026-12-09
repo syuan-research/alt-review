@@ -269,6 +269,16 @@ async function api(
       case "sources":
         json(res, 200, store.listSources(project, { include_trashed: query.get("include_trashed") === "true" }));
         return;
+      case "annotations": {
+        const includeTrashed = query.get("include_trashed") === "true";
+        const allowed = new Set(store.listSources(project, { include_trashed: includeTrashed }).map((s) => s.source_id));
+        json(res, 200, {
+          quotations: store.listQuotations(project).filter((q) => allowed.has(q.source_id)),
+          codings: store.listCodings(project).filter((c) => allowed.has(c.source_id)),
+          exemplars: store.listExemplars(project, { include_trashed: includeTrashed }),
+        });
+        return;
+      }
       case "poll": {
         const focused = query.get("source_id");
         const cursor = store.getPollCursor(project, focused === null ? undefined : sourceId(focused));

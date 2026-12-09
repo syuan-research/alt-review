@@ -141,7 +141,10 @@ it("exposes REST conflict details, in-place trim, Key Case approval and recovera
       target: { kind: "text_span", block_id: block.block_id, exact: "first" },
     }, "PATCH")).toMatchObject({ quotation_id: qid, target: { exact: "first" } });
     const memo = await api("/memos", 201, { title: "First finding", markdown: "Observation [[quote:" + qid + "]]" });
+    const pollBefore = await api("/poll");
     await api("/memos/" + memo.memo_id, 200, { title: "Edited finding", expected_updated_at: memo.updated_at }, "PATCH");
+    const pollAfter = await api("/poll");
+    expect(pollAfter.etag).not.toBe(pollBefore.etag);
     expect(await api("/memos/" + memo.memo_id, 409, { title: "Stale", expected_updated_at: memo.updated_at }, "PATCH"))
       .toMatchObject({ code: "CONFLICT", current: { title: "Edited finding" } });
     expect(await api("/memos?q=observation")).toMatchObject([{ memo_id: memo.memo_id }]);
@@ -152,8 +155,15 @@ it("exposes REST conflict details, in-place trim, Key Case approval and recovera
     expect(await api("/staging/" + proposal.staging_id + "/decide", 200, { action: "approve" })).toMatchObject({
       applied_exemplar: { role: "typical", quotation_id: qid },
     });
+    expect(await api("/annotations")).toMatchObject({
+      quotations: [{ quotation_id: qid }],
+      codings: [{ quotation_id: qid }],
+      exemplars: [{ quotation_id: qid, role: "typical" }],
+    });
     const snapshot = await api("/snapshots", 201, { name: "Checkpoint" });
     await api(sourcePath + "/trash", 200, {});
+    expect(await api("/annotations")).toEqual({ quotations: [], codings: [], exemplars: [] });
+    expect((await api("/annotations?include_trashed=true")).quotations).toHaveLength(1);
     expect((await api("/sources")).map((item: { source_id: string }) => item.source_id)).toEqual([fork.meta.source_id]);
     expect(await api("/sources?include_trashed=true")).toHaveLength(2);
     expect(await api(sourcePath + "/purge-preview")).toMatchObject({ broken_memo_refs: [{ memo_id: memo.memo_id, count: 1 }] });

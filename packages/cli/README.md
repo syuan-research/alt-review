@@ -77,6 +77,7 @@ Project routes below are relative to `/api/projects/<project-slug>`. The global 
 | `GET /codes/<id>/judge-slice` | `CodeJudgeSliceDto` |
 | `POST /codes/split` | `SplitCodeRequest` → `CodeNode[]` |
 | `POST /codings` | `UpsertCodingRequest` → `{coding, quotation}` |
+| `GET /annotations?include_trashed=true` | Project-wide `{quotations, codings, exemplars}` (active sources by default) |
 | `DELETE /codings/<id>` | Returns removed `Coding` for Undo |
 | `POST /codings/restore` | `RestoreCodingRequest` → `Coding` |
 | `PATCH /quotations/<qid>/target` | `{target: QuotationTarget}` → `Quotation` |
