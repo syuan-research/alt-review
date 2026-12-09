@@ -201,6 +201,7 @@ export const App: React.FC = () => {
   const pollEtagRef = useRef<string | null>(null);
   const pollBlocksEtagRef = useRef<string | null>(null);
   const pendingJumpTurnRef = useRef<number | null>(null);
+  const pendingJumpQuotationRef = useRef<{ quotationId?: string; blockId?: string } | null>(null);
   const justSelectedAtRef = useRef<number>(0);
 
   const showToast = useCallback((msg: string, isError = false) => {
@@ -402,8 +403,23 @@ export const App: React.FC = () => {
     setRangeFilter(null);
     const validTurns = new Set(detail.turn_outline.map((t) => t.turn_idx));
     const fallbackTurn = detail.turn_outline[0]?.turn_idx ?? 1;
-    const forced = pendingJumpTurnRef.current;
+    let forced = pendingJumpTurnRef.current;
     pendingJumpTurnRef.current = null;
+    const pendingQuotation = pendingJumpQuotationRef.current;
+    pendingJumpQuotationRef.current = null;
+    if (forced == null && pendingQuotation) {
+      const b2t = new Map(detail.blocks.map((b) => [b.block_id, b.turn_idx]));
+      if (pendingQuotation.blockId && b2t.has(pendingQuotation.blockId)) {
+        forced = b2t.get(pendingQuotation.blockId)!;
+      } else if (pendingQuotation.quotationId) {
+        const q = detail.quotations.find((item) => item.quotation_id === pendingQuotation.quotationId);
+        if (q) {
+          if (q.target.kind === "text_span") forced = b2t.get(q.target.block_id) ?? null;
+          else if (q.target.kind === "block_range") forced = b2t.get(q.target.start_block_id) ?? null;
+          else forced = fallbackTurn;
+        }
+      }
+    }
     const { targetTurn, shouldScroll } = restoreReadingPos(
       slug,
       sourceId,
@@ -540,6 +556,9 @@ export const App: React.FC = () => {
       setStaging([]);
       setCriteriaGrades({});
       setFilterCodeId(null);
+      setInspectedCodeId(null);
+      setActiveMemoId(null);
+      setCenterMode((m) => (m === "code" ? "reader" : m));
       pollEtagRef.current = null;
       pollBlocksEtagRef.current = null;
       const sum = await loadProjectMeta(slug);
@@ -549,6 +568,14 @@ export const App: React.FC = () => {
     },
     [loadProjectMeta, loadFullSource],
   );
+
+  // If the inspected code disappears (e.g. snapshot restore or project change), return cleanly to Reader
+  useEffect(() => {
+    if (centerMode === "code" && (!inspectedCodeId || !codeMap.get(inspectedCodeId))) {
+      setCenterMode("reader");
+      setInspectedCodeId(null);
+    }
+  }, [centerMode, inspectedCodeId, codeMap]);
 
   const handleSelectSource = useCallback(
     async (sourceId: string) => {
@@ -954,17 +981,34 @@ export const App: React.FC = () => {
   );
 
   const handleJumpFromSheet = useCallback(
-    async (sourceId: string, opts?: { turnIdx?: number; quotationId?: string }) => {
+    async (sourceId: string, opts?: { turnIdx?: number; quotationId?: string; blockId?: string }) => {
       if (!activeSlug) return;
       setCenterMode("reader");
       if (sourceId !== activeSourceId) {
-        if (opts?.turnIdx !== undefined) pendingJumpTurnRef.current = opts.turnIdx;
+        pendingJumpTurnRef.current = opts?.turnIdx ?? null;
+        pendingJumpQuotationRef.current =
+          opts?.turnIdx === undefined && (opts?.quotationId || opts?.blockId)
+            ? { quotationId: opts.quotationId, blockId: opts.blockId }
+            : null;
         await loadFullSource(activeSlug, sourceId);
       } else {
         pendingJumpTurnRef.current = null;
-        if (opts?.turnIdx !== undefined) {
-          const targetTurn = opts.turnIdx;
-          window.setTimeout(() => jumpToTurn(targetTurn), 50);
+        pendingJumpQuotationRef.current = null;
+        let targetTurn = opts?.turnIdx;
+        if (targetTurn === undefined && opts?.blockId) {
+          targetTurn = blockToTurn.get(opts.blockId);
+        }
+        if (targetTurn === undefined && opts?.quotationId) {
+          const q = quotationMap.get(opts.quotationId);
+          if (q) {
+            if (q.target.kind === "text_span") targetTurn = blockToTurn.get(q.target.block_id);
+            else if (q.target.kind === "block_range") targetTurn = blockToTurn.get(q.target.start_block_id);
+            else targetTurn = turnOutline[0]?.turn_idx ?? 1;
+          }
+        }
+        if (targetTurn !== undefined) {
+          const resolvedTurn = targetTurn;
+          window.setTimeout(() => jumpToTurn(resolvedTurn), 50);
         }
       }
       if (opts?.quotationId) {
@@ -973,7 +1017,7 @@ export const App: React.FC = () => {
         setRightFolded(false);
       }
     },
-    [activeSlug, activeSourceId, loadFullSource, jumpToTurn],
+    [activeSlug, activeSourceId, blockToTurn, quotationMap, turnOutline, loadFullSource, jumpToTurn],
   );
 
   const handleOpenSheetCodePicker = useCallback(
@@ -1224,19 +1268,23 @@ export const App: React.FC = () => {
 
   const handleBatchApproveStaging = useCallback(
     async (items: ResolvedStagingItem[]) => {
+      let decided = 0;
       for (const item of items) {
+        const resolvedCodeId = item.code_id ?? item.suggested_code_id ?? undefined;
         if (
           item.kind !== "merge_conflict" &&
           item.kind !== "criteria_proposal" &&
-          !item.suggested_code_id
+          item.kind !== "exemplar_proposal" &&
+          !resolvedCodeId
         ) {
           continue;
         }
         await executeStagingDecision(item, "approve", {
-          confirmedCodeId: item.suggested_code_id ?? undefined,
+          confirmedCodeId: resolvedCodeId,
         });
+        decided += 1;
       }
-      showToast(`已批量处理 ${items.length} 条建议`);
+      showToast(`已批量处理 ${decided} 条建议`);
     },
     [executeStagingDecision, showToast],
   );
@@ -2029,7 +2077,10 @@ export const App: React.FC = () => {
             sources={summary?.sources ?? []}
             dataVersion={dataVersion}
             initialMemoId={activeMemoId}
-            onJumpToQuotation={(srcId, qid) => void handleJumpFromSheet(srcId, { quotationId: qid })}
+            onActiveMemoChange={setActiveMemoId}
+            onJumpToQuotation={(srcId, qid, blockId) =>
+              void handleJumpFromSheet(srcId, { quotationId: qid, blockId })
+            }
             onDataMutated={() => refreshLight(activeSlug, activeSourceId)}
             onToast={showToast}
           />

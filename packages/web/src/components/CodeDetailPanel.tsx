@@ -63,7 +63,17 @@ export const CodeDetailPanel: React.FC<CodeDetailPanelProps> = ({
 
   useEffect(() => {
     void loadDetail();
-  }, [loadDetail, dataVersion]);
+    // Keep Judge slice preview fresh if it was already opened
+    setJudgeSlice((prev) => {
+      if (prev) {
+        api
+          .exportCodeJudgeSlice(projectSlug, code.code_id)
+          .then(setJudgeSlice)
+          .catch(() => setJudgeSlice(null));
+      }
+      return prev;
+    });
+  }, [loadDetail, dataVersion, projectSlug, code.code_id]);
 
   const handleExportJudgeSlice = async () => {
     try {
@@ -199,7 +209,13 @@ export const CodeDetailPanel: React.FC<CodeDetailPanelProps> = ({
                       {list.map((ex) => {
                         const q = quotations.get(ex.quotation_id);
                         const excerpt =
-                          q?.target.kind === "text_span" ? `「${q.target.exact}」` : ex.quotation_id;
+                          q?.target.kind === "text_span"
+                            ? `「${q.target.exact}」`
+                            : q?.target.kind === "whole_source"
+                              ? "【整条轨迹】"
+                              : q?.target.kind === "block_range"
+                                ? "【轮次片段】"
+                                : "【标注片段】";
                         return (
                           <div key={ex.exemplar_id} className="trash-row">
                             <div style={{ fontSize: "var(--fs-sm)", color: "var(--ink)" }}>{excerpt}</div>

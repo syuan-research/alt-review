@@ -690,8 +690,29 @@ function* harnessSessions(
 }
 
 export function* iterateLocalSessions(opts: DiscoveryOptions & { harness?: LocalHarness } = {}): Generator<DiscoveredSession> {
-  for (const harness of opts.harness ? [opts.harness] : Object.keys(harnessLabels) as LocalHarness[]) {
-    yield* harnessSessions(harness, localRoots(harness, opts.roots), opts.cache);
+  const harnesses = opts.harness ? [opts.harness] : (Object.keys(harnessLabels) as LocalHarness[]);
+  if (harnesses.length === 1) {
+    yield* harnessSessions(harnesses[0], localRoots(harnesses[0], opts.roots), opts.cache);
+    return;
+  }
+  // K-way merge across harnesses by updated_at descending so cross-harness search
+  // stays lazy (early-exit) without starving Codex/Antigravity/ZCode behind Alt Theory.
+  const heads: Array<{ iter: Generator<DiscoveredSession>; value: DiscoveredSession }> = [];
+  for (const harness of harnesses) {
+    const iter = harnessSessions(harness, localRoots(harness, opts.roots), opts.cache);
+    const first = iter.next();
+    if (!first.done) heads.push({ iter, value: first.value });
+  }
+  while (heads.length > 0) {
+    let bestIdx = 0;
+    for (let i = 1; i < heads.length; i++) {
+      if (heads[i].value.updated_at > heads[bestIdx].value.updated_at) bestIdx = i;
+    }
+    const chosen = heads[bestIdx];
+    yield chosen.value;
+    const next = chosen.iter.next();
+    if (next.done) heads.splice(bestIdx, 1);
+    else chosen.value = next.value;
   }
 }
 

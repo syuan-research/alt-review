@@ -63,19 +63,21 @@ export class LocalSqliteIndex {
 
   private ensureDiscoveryCache(): boolean {
     if (this.discoveryReady !== undefined) return this.discoveryReady;
-    const configured = path.resolve(this.dbPath);
-    const location = fs.existsSync(configured) ? fs.realpathSync.native(configured) : configured;
-    const normalized = process.platform === "win32" ? location.toLowerCase() : location;
-    const syncRoots = Object.entries(process.env).filter(([key, value]) =>
-      /^onedrive(?:consumer|commercial)?$/i.test(key) && value);
-    const oneDrivePath = /(?:^|[\\/])OneDrive(?:[- ][^\\/]*)?(?:[\\/]|$)/i;
-    if (oneDrivePath.test(configured) || oneDrivePath.test(location) ||
-        syncRoots.some(([, root]) => {
-          const resolved = path.resolve(root!);
-          const base = process.platform === "win32" ? resolved.toLowerCase() : resolved;
-          const relative = path.relative(base, normalized);
-          return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
-        })) return (this.discoveryReady = false);
+    if (this.dbPath !== ":memory:") {
+      const configured = path.resolve(this.dbPath);
+      const location = fs.existsSync(configured) ? fs.realpathSync.native(configured) : configured;
+      const normalized = process.platform === "win32" ? location.toLowerCase() : location;
+      const syncRoots = Object.entries(process.env).filter(([key, value]) =>
+        /^onedrive(?:consumer|commercial)?$/i.test(key) && value);
+      const oneDrivePath = /(?:^|[\\/])OneDrive(?:[- ][^\\/]*)?(?:[\\/]|$)/i;
+      if (oneDrivePath.test(configured) || oneDrivePath.test(location) ||
+          syncRoots.some(([, root]) => {
+            const resolved = path.resolve(root!);
+            const base = process.platform === "win32" ? resolved.toLowerCase() : resolved;
+            const relative = path.relative(base, normalized);
+            return relative === "" || (relative !== ".." && !relative.startsWith(".." + path.sep) && !path.isAbsolute(relative));
+          })) return (this.discoveryReady = false);
+    }
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS discovery_cache_v1 (
         file_path TEXT PRIMARY KEY,

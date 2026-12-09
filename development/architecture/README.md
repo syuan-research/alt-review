@@ -1,4 +1,4 @@
-# Tracecraft Architecture (Implemented v0.1 Map)
+# Tracecraft Architecture (Implemented v0.2 Map)
 
 This directory documents the **implemented** structure and behavior contracts of `<workspace-root>\tracecraft`. Every claim below reflects current code. Proposed features and future design exploration belong outside this repository (in the owning research workstream's `notes-and-status/` and `compound/`).
 
@@ -20,7 +20,7 @@ packages/adapters  ──►  packages/core  ◄──  packages/cli (CLI + HTTP
 
 ## 1. Core Domain Store & Local Index (`packages/core`)
 
-**Code anchors:** `packages/core/src/types.ts`, `dto.ts`, `store.ts`, `fs-io.ts`, `anchoring.ts`, `calibration.ts`, `outline.ts`, `snapshots.ts`, `sqlite-index.ts`, `errors.ts`.
+**Code anchors:** `packages/core/src/types.ts`, `dto.ts`, `store.ts`, `memos.ts`, `fs-io.ts`, `anchoring.ts`, `calibration.ts`, `outline.ts`, `snapshots.ts`, `sqlite-index.ts`, `errors.ts`.
 
 ### Durable Plain-File Layout (`<dataRoot>`)
 `<dataRoot>` defaults to `<OneDrive>/<private-workspace>/<research-workspace>/tracecraft-data-collection` (probing `OneDriveConsumer`, `OneDrive`, `OneDriveCommercial`, `~/Library/CloudStorage/OneDrive-Personal`, fallback `~/tracecraft-data-collection`, override via `TRACECRAFT_DATA_DIR` / `--data-dir`):
@@ -34,27 +34,31 @@ packages/adapters  ──►  packages/core  ◄──  packages/cli (CLI + HTTP
     criteria.yaml                        # EvalGen criteria definitions
     criteria-grades.jsonl                # Append-only per-source pass/fail/clear grade events
     sources/<source-id>/
-      meta.json                          # SourceMeta (dedupe_key, raw_ref, review_state, verdict, fields)
+      meta.json                          # SourceMeta (dedupe_key, raw_ref, review_state, trashed_at, append_markers, verdict, fields)
       blocks.jsonl                       # Lossless NormalizedBlock stream (never truncated on disk)
+    memos/<memo-id>.md                   # Analytical Memos (YAML frontmatter + Markdown body + [[quote:<qid>]] links)
     annotations/
       quotations.jsonl                   # Independent 3-level Quotations (whole_source | block_range | text_span)
       codings.jsonl                      # Human-confirmed Codings (1:1 per quotation, multi-code + memo + fields)
-      staging.jsonl                      # Append-only agent & snapshot-conflict proposals
+      exemplars.jsonl                    # Single-code Key Cases (typical | atypical | close_but_no) unique per (code_id, quotation_id)
+      staging.jsonl                      # Append-only agent, exemplar_proposal, & snapshot-conflict proposals
       calibration.jsonl                  # Append-only human approve/reassign/dismiss/retract events
-    snapshots/<snapshot-id>/             # Lightweight QDA checkpoints (7 metadata/annotation files only; never duplicates sources/)
+    snapshots/<snapshot-id>/             # Lightweight QDA checkpoints (metadata, annotations, exemplars, & memos/; never duplicates sources/)
 ```
 
 ### Implemented Behavior Invariants
 - **Single-project write serialization & atomic I/O:** `WorkspaceStore` serializes all mutations for a project behind a per-project in-memory queue (`project:<slug>`) and writes files via temp-file rename with Windows `EPERM`/`EBUSY` retries (`fs-io.ts`). Cross-process locking between independent CLI appends and snapshot restores is intentionally not implemented in v0.1.
 - **Immutable staging reduction:** `staging.jsonl` and `calibration.jsonl` are append-only; effective item status (`pending | approved | reassigned | dismissed`) is folded by `staging_id` (`calibration.ts`), supporting clean `retract` Undo and cold-start gating (`human_coded_sources >= 5` unless `--force`).
-- **Lightweight QDA snapshots:** `saveSnapshot` generates an ASCII-safe `snapshot_id` while preserving Unicode display names (`meta.name`). `restoreSnapshot` and `importFromSnapshot` take an automatic safety backup first; conflicting codings on the same Quotation default to staging a `merge_conflict` item whose approval atomically applies `incoming_code_ids`, `incoming_memo`, and `incoming_fields` while returning `previous_coding` for Undo. Scoped `--codes` imports compare and merge strictly within the selected code set without deleting out-of-scope codes.
-- **Rebuildable local SQLite index:** `LocalSqliteIndex` lives outside `<dataRoot>` (local app cache, never synced via OneDrive). `indexSource` / `reindex` execute inside SQLite transactions, skip noisy `meta` blocks in FTS5 (indexing `compaction`, `context_edit`, `frontmatter`), and `updateSourceState` updates `sources_idx` without re-reading `blocks.jsonl`. Deleting the SQLite file and calling `reindex()` reconstructs full search and P90 outlier baselines.
+- **Graded trash, safe continued-session updates, & reversible codebook merges:** `trashSource` soft-hides a source via `trashed_at` while preserving files/quotations for recovery; `previewPurgeSource` reports broken Memo `[[quote:<qid>]]` refs prior to confirmed `purgeSource`; `saveImportedSource` surfaces structured `TRASHED_DUPLICATE`, `REVIEWED_APPEND_CONFIRM`, `HISTORY_DIVERGED`, and `AMBIGUOUS_IMPORT_TARGET` conflicts rather than silently mutating reviewed or diverged sources; `previewMergeCode` + `mergeCode` persist full inverse rollback records so `undoCodebookOp` restores merged codes, codings, criteria, exemplars, and memos losslessly.
+- **Analytical Memos & single-code Key Cases:** Memos persist as plain `.md` files with optimistic-lock `expected_updated_at` (HTTP `409` on external disk edits) and 3-state `resolveMemoLinks` (`active | trashed | purged`); `exportCodeJudgeSlice` emits single-code `typical / atypical / close_but_no` slices with imbalance warnings.
+- **Lightweight QDA snapshots:** `saveSnapshot` generates an ASCII-safe `snapshot_id` while preserving Unicode display names (`meta.name`) and includes `annotations/exemplars.jsonl` plus `memos/*.md`. `restoreSnapshot` and `importFromSnapshot` take an automatic safety backup first and report trashed/purged referenced sources (supporting optional atomic `also_restore_trashed_sources`); conflicting codings on the same Quotation default to staging a `merge_conflict` item whose approval atomically applies `incoming_code_ids`, `incoming_memo`, and `incoming_fields` while returning `previous_coding` for Undo. Scoped `--codes` imports compare and merge strictly within the selected code set without deleting out-of-scope codes.
+- **Rebuildable local SQLite index & discovery cache:** `LocalSqliteIndex` lives outside `<dataRoot>` (local app cache, explicitly refusing OneDrive-synced locations for `discovery_cache_v1`). It maintains FTS5 indices for blocks and Memos, P90 outlier baselines, and an `mtime + size` metadata cache (`discovery_cache_v1`) for fast multi-harness scanning. Deleting the SQLite file and calling `reindex()` reconstructs all derived indices cleanly.
 
 ---
 
 ## 2. Two-Stage Multi-Harness Adapters (`packages/adapters`)
 
-**Code anchors:** `packages/adapters/src/index.ts`, `shared.ts`, `alt-theory.ts`, `codex.ts`, `jsonl.ts`, `zcode.ts`, `markdown.ts`.
+**Code anchors:** `packages/adapters/src/index.ts`, `shared.ts`, `alt-theory.ts`, `codex.ts`, `jsonl.ts`, `zcode.ts`, `markdown.ts`, `discover.ts`, `discovery-search.ts`, `discovery-search-worker.ts`, `source-updates.ts`.
 
 - **Normalized 5-primitive output:** Every adapter translates upstream records into `NormalizedBlock` (`message`, `thinking`, `tool_call`, `tool_result`, `meta`) plus `SourceMeta` metadata (`source_identity_kind`, `native_session_id`, `primary_model`, `lineage`, `source_truncated`).
 - **Implemented adapters:**
@@ -63,7 +67,7 @@ packages/adapters  ──►  packages/core  ◄──  packages/cli (CLI + HTTP
   - `agy`: resolves `.system_generated/logs` UUID paths, prefers `transcript_full.jsonl` over truncated `transcript.jsonl`, pairs `GENERIC` tool outputs in order.
   - `zcode`: opens native `~/.zcode/cli/db/db.sqlite` read-only (`PRAGMA busy_timeout = 5000`, `BEGIN` snapshot), supports 4 entry paths + `<path>::<session-id>`, reconstructs active rewind branches (`revert`), preserves causal tool/reasoning sequence without cross-tool reordering, filters empty `step-start`/`step-finish` markers, projects `compaction` summaries, and preserves tool attachments.
   - `markdown` & `generic-jsonl`: clean fallback for research notes and generic JSONL transcripts.
-- **Metadata compaction & optional raw archiving:** `compactMeta(value, stripResult)` strips already-projected bulk text/argument/tool-schema payloads from `meta_data` while preserving unprojected fields (e.g., images). `importPathIntoStore` supports opt-in/project-default `archive_raw` copying single-file raw sources into a SHA-256 deduplicated `raw-library/` (automatically skipping multi-session SQLite DBs) and storing portable relative `raw_ref` paths.
+- **Metadata compaction, fast local discovery, & read-only update checks:** `compactMeta(value, stripResult)` strips already-projected bulk text/argument/tool-schema payloads from `meta_data` while preserving unprojected fields (e.g., images). `importPathIntoStore` supports opt-in/project-default `archive_raw` copying single-file raw sources into a SHA-256 deduplicated `raw-library/` (automatically skipping multi-session SQLite DBs) and storing portable relative `raw_ref` paths. `discoverLocalSessions` + worker-isolated `searchLocalSessions` (k-way merged newest-first across harnesses, early-exit & abort-cancellable) + `checkSourceUpdates` accelerate multi-harness intake and detect upstream appends/divergences without mutating disk.
 
 ---
 
@@ -73,4 +77,4 @@ packages/adapters  ──►  packages/core  ◄──  packages/cli (CLI + HTTP
 
 - **Split heavy-vs-light refresh contract:** Opening a source fetches `GET /sources/:id` (with `meta_data` stripped and `tool_result > 32 KB` returned as head/tail preview plus `content_truncated: true`, expandable on demand via `GET /sources/:id/blocks/:blockId`). Subsequent mutations and 2-second `GET /poll?source_id=<id>` (`If-None-Match` + `blocks_etag`) refresh only `GET /sources/:id/annotations` unless `blocks_etag` changes.
 - **Project working doc & agent handoff:** `PATCH /api/projects/:slug` updates open `project.yaml` `fields` (such as `working_doc`, `archive_raw`, `raw_library_dir`), `GET /working-doc` serves a safe read-only preview (plain text/Markdown/CSV/JSON/YAML up to 512 KB), and the workbench exposes one-click `Copy Ref` actions at source, turn, and quotation levels alongside `skills/tracecraft/SKILL.md`.
-- **Workbench UI contract:** Implements Option 3 default layout + toggleable Option 1 inline scan-margin, coupled left/right-snappable navigation rail + collapsible DSH strip, EvalGen per-criterion grading, lightweight snapshot popover, and `Ctrl+K` cross-project search, adhering to the token and performance guardrails in [DESIGN.md](../../DESIGN.md).
+- **Workbench UI contract:** Implements Option 3 default layout + toggleable Option 1 inline scan-margin, coupled left/right-snappable navigation rail + collapsible DSH strip, atomic overlapping/nested span highlights + click disambiguation + in-place boundary trim, local-only dual reading position (`hooks/useReadingPosition.ts`), persistent `append_markers` dividers + 4-way import conflict modal, multi-view Analysis Sheet (`AnalysisSheet.tsx`: Codings / Triage / Single-Code Focus with Side-Peek + Split-Screen toggle), Graded Trash drawer + snapshot restore report modal (`TrashDrawer.tsx`), CodeTree `own (branch_total)` + drag-to-reparent + merge preview/Undo + Code Health (`LeftCodeTree.tsx`), TipTap v3 WYSIWYG + Raw Markdown Memo workspace with 3-state `[[quote]]` evidence chips (`MemoWorkspace.tsx`), Single-Code Key Cases & Judge slice export (`CodeDetailPanel.tsx`), EvalGen per-criterion grading, and `Ctrl+K` cross-project search, adhering to [DESIGN.md](../../DESIGN.md).

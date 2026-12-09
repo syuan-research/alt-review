@@ -21,9 +21,16 @@ interface MemoWorkspaceProps {
   sources: SourceListItemDto[];
   dataVersion: number;
   initialMemoId?: string | null;
+  onActiveMemoChange?: (memoId: string | null) => void;
   onJumpToQuotation: (sourceId: string, quotationId: string, blockId?: string) => void;
   onDataMutated: () => Promise<void>;
   onToast: (msg: string, isError?: boolean) => void;
+}
+
+function formatQuotationPreview(q: Quotation): string {
+  if (q.target.kind === "text_span") return `「${q.target.exact.slice(0, 48)}」`;
+  if (q.target.kind === "whole_source") return "【整条轨迹】";
+  return "【轮次片段】";
 }
 
 const AUTOSAVE_MS = 1000;
@@ -47,6 +54,7 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
   sources,
   dataVersion,
   initialMemoId,
+  onActiveMemoChange,
   onJumpToQuotation,
   onDataMutated,
   onToast,
@@ -89,6 +97,7 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
 
   // Dirty-tracking refs (CRITICAL: prevents TipTap false dirty writes on initial load!)
   const dirtyRef = useRef(false);
+  const conflictRef = useRef(false);
   const editSeqRef = useRef(0);
   const hydratingRef = useRef(false);
   const hydratedMemoIdRef = useRef<string | null>(null);
@@ -97,15 +106,26 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
   const latestTitleRef = useRef("");
   const latestMarkdownRef = useRef("");
   const autosaveTimerRef = useRef<number | null>(null);
-  const inFlightSaveRef = useRef<Promise<void> | null>(null);
+  const inFlightSaveRef = useRef<Promise<boolean> | null>(null);
   const onDataMutatedRef = useRef(onDataMutated);
   const onToastRef = useRef(onToast);
+  const onActiveMemoChangeRef = useRef(onActiveMemoChange);
   onDataMutatedRef.current = onDataMutated;
   onToastRef.current = onToast;
+  onActiveMemoChangeRef.current = onActiveMemoChange;
 
   useEffect(() => {
     if (initialMemoId) setActiveMemoId(initialMemoId);
   }, [initialMemoId]);
+
+  useEffect(() => {
+    onActiveMemoChangeRef.current?.(activeMemoId);
+  }, [activeMemoId]);
+
+  const resolvedNewCodeId = useMemo(() => {
+    if (activeCodes.some((c) => c.code_id === newCodeId)) return newCodeId;
+    return activeCodes[0]?.code_id ?? "";
+  }, [activeCodes, newCodeId]);
 
   // Load memo list
   const refreshMemoList = useCallback(async () => {
@@ -146,32 +166,41 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
     };
   }, [projectSlug, searchQuery]);
 
-  // Save helper with single-flight serialization and 409 optimistic lock handling
+  // Save helper with single-flight serialization and 409 optimistic lock handling.
+  // Returns true if clean/saved, false if conflicted or failed.
   const flushSave = useCallback(
-    async (opts?: { forceOverwrite?: boolean }) => {
+    async (opts?: { forceOverwrite?: boolean }): Promise<boolean> => {
       if (autosaveTimerRef.current) {
         window.clearTimeout(autosaveTimerRef.current);
         autosaveTimerRef.current = null;
       }
+      // Pause automatic saves while a disk conflict is awaiting explicit user choice
+      if (conflictRef.current && !opts?.forceOverwrite) {
+        return false;
+      }
       // Serialize concurrent saves (e.g., onBlur + Ctrl+S) so the second save waits
       // for the fresh `expected_updated_at` instead of causing a self-inflicted 409.
       if (inFlightSaveRef.current) {
-        await inFlightSaveRef.current;
+        const prevOk = await inFlightSaveRef.current;
+        if (!prevOk && !opts?.forceOverwrite) return false;
       }
       const id = latestMemoIdRef.current;
-      if (!id || (!dirtyRef.current && !opts?.forceOverwrite)) return;
+      if (!id || (!dirtyRef.current && !opts?.forceOverwrite)) return true;
       const titleToSave = latestTitleRef.current.trim() || "未命名 Memo";
       const mdToSave = latestMarkdownRef.current;
       const capturedSeq = editSeqRef.current;
       setSaveState("saving");
-      const task = (async () => {
+      const task = (async (): Promise<boolean> => {
         try {
           const updated = await api.updateMemo(projectSlug, id, {
             title: titleToSave,
             markdown: mdToSave,
             expected_updated_at: opts?.forceOverwrite ? undefined : expectedUpdatedAtRef.current,
           });
+          // Guard against committing stale state if the memo was switched or deleted mid-flight
+          if (latestMemoIdRef.current !== id) return true;
           expectedUpdatedAtRef.current = updated.updated_at;
+          conflictRef.current = false;
           setLoadedMemo(updated);
           setConflictDiskMemo(null);
           setMemos((prev) => prev.map((m) => (m.memo_id === updated.memo_id ? updated : m)));
@@ -188,9 +217,12 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
             }, AUTOSAVE_MS);
           }
           await onDataMutatedRef.current();
+          return true;
         } catch (err) {
+          if (latestMemoIdRef.current !== id) return true;
           if (err instanceof ApiError && err.status === 409) {
             const current = err.details?.current as AnalyticalMemo | undefined;
+            conflictRef.current = true;
             setConflictDiskMemo(current ?? null);
             setSaveState("conflict");
             onToastRef.current("Memo 在磁盘上已被外部修改，请选择合并处理", true);
@@ -198,11 +230,12 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
             setSaveState("idle");
             onToastRef.current(err instanceof Error ? err.message : "保存 Memo 失败", true);
           }
+          return false;
         }
       })();
       inFlightSaveRef.current = task;
       try {
-        await task;
+        return await task;
       } finally {
         if (inFlightSaveRef.current === task) {
           inFlightSaveRef.current = null;
@@ -213,14 +246,16 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
   );
 
   const scheduleAutosave = useCallback(() => {
+    if (conflictRef.current) return;
     if (autosaveTimerRef.current) window.clearTimeout(autosaveTimerRef.current);
     autosaveTimerRef.current = window.setTimeout(() => {
       void flushSave();
     }, AUTOSAVE_MS);
   }, [flushSave]);
 
-  // TipTap v3 Editor instance
+  // TipTap v3 Editor instance (shouldRerenderOnTransaction keeps toolbar active states synced with caret)
   const editor = useEditor({
+    shouldRerenderOnTransaction: true,
     extensions: [
       StarterKit,
       Placeholder.configure({
@@ -242,8 +277,10 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
       setMarkdownDraft(md);
       editSeqRef.current += 1;
       dirtyRef.current = true;
-      setSaveState("idle");
-      scheduleAutosave();
+      if (!conflictRef.current) {
+        setSaveState("idle");
+        scheduleAutosave();
+      }
       // Detect `[[` typed at cursor to pop the evidence picker smoothly
       const { from } = ed.state.selection;
       if (from >= 2) {
@@ -255,16 +292,21 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
     },
   });
 
-  // Load selected Memo into editor (flushing prior dirty memo first!)
+  // Load selected Memo into editor (flushing prior dirty memo first; abort switch if prior memo has unresolved conflict!)
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      if (dirtyRef.current && latestMemoIdRef.current && latestMemoIdRef.current !== activeMemoId) {
-        await flushSave();
+      if ((dirtyRef.current || conflictRef.current) && latestMemoIdRef.current && latestMemoIdRef.current !== activeMemoId) {
+        const ok = await flushSave();
+        if (!ok) {
+          if (!cancelled) setActiveMemoId(latestMemoIdRef.current);
+          return;
+        }
       }
       if (!activeMemoId) {
         latestMemoIdRef.current = null;
         hydratedMemoIdRef.current = null;
+        conflictRef.current = false;
         setLoadedMemo(null);
         setTitleDraft("");
         setMarkdownDraft("");
@@ -282,6 +324,7 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
         latestTitleRef.current = fresh.title;
         latestMarkdownRef.current = fresh.markdown;
         dirtyRef.current = false;
+        conflictRef.current = false;
         setLoadedMemo(fresh);
         setTitleDraft(fresh.title);
         setMarkdownDraft(fresh.markdown);
@@ -301,6 +344,35 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
       cancelled = true;
     };
   }, [projectSlug, activeMemoId, editor, flushSave]);
+
+  // Silently re-hydrate an open CLEAN memo if disk updated_at changed (e.g., after Code merge or external edit)
+  useEffect(() => {
+    const id = latestMemoIdRef.current;
+    if (!id || dirtyRef.current || conflictRef.current || inFlightSaveRef.current) return;
+    const listed = memos.find((m) => m.memo_id === id);
+    if (!listed || listed.updated_at === expectedUpdatedAtRef.current) return;
+    let cancelled = false;
+    api
+      .getMemo(projectSlug, id)
+      .then((fresh) => {
+        if (cancelled || latestMemoIdRef.current !== id || dirtyRef.current || conflictRef.current) return;
+        expectedUpdatedAtRef.current = fresh.updated_at;
+        latestTitleRef.current = fresh.title;
+        latestMarkdownRef.current = fresh.markdown;
+        setLoadedMemo(fresh);
+        setTitleDraft(fresh.title);
+        setMarkdownDraft(fresh.markdown);
+        if (editor) {
+          hydratingRef.current = true;
+          editor.commands.setContent(fresh.markdown, { contentType: "markdown" });
+          hydratingRef.current = false;
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [projectSlug, memos, editor]);
 
   // Sync editor when switching back from raw source mode -> WYSIWYG
   const switchEditMode = (nextMode: "wysiwyg" | "source") => {
@@ -345,15 +417,15 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
       .catch(() => {});
   }, [projectSlug, quotePickerOpen]);
 
-  // Keyboard shortcuts inside Memo workspace (Ctrl+S save, Ctrl+F find)
+  // Keyboard shortcuts inside Memo workspace (Ctrl+S save, Escape closes inline pickers/bars; keep browser native Ctrl+F intact!)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
         e.preventDefault();
         void flushSave();
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
-        e.preventDefault();
-        setFindOpen(true);
+      } else if (e.key === "Escape") {
+        setQuotePickerOpen(false);
+        setFindOpen(false);
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -396,12 +468,15 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
   const handleCreateMemo = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newTitle.trim()) return;
-    if (dirtyRef.current) await flushSave();
+    if (dirtyRef.current || conflictRef.current) {
+      const ok = await flushSave();
+      if (!ok) return;
+    }
     try {
       const created = await api.createMemo(projectSlug, {
         title: newTitle.trim(),
         scope: newScope,
-        code_id: newScope === "code" ? (newCodeId || activeCodes[0]?.code_id || null) : null,
+        code_id: newScope === "code" ? (resolvedNewCodeId || null) : null,
         markdown: "",
       });
       setNewTitle("");
@@ -420,7 +495,17 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
     const id = loadedMemo.memo_id;
     const title = loadedMemo.title;
     try {
+      if (autosaveTimerRef.current) {
+        window.clearTimeout(autosaveTimerRef.current);
+        autosaveTimerRef.current = null;
+      }
       dirtyRef.current = false;
+      conflictRef.current = false;
+      latestMemoIdRef.current = null;
+      hydratedMemoIdRef.current = null;
+      if (inFlightSaveRef.current) {
+        await inFlightSaveRef.current;
+      }
       await api.deleteMemo(projectSlug, id);
       setActiveMemoId(null);
       await refreshMemoList();
@@ -454,6 +539,7 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
         }
       }
       dirtyRef.current = false;
+      conflictRef.current = false;
       setConflictDiskMemo(null);
       setSaveState("saved");
       await refreshMemoList();
@@ -465,10 +551,15 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
 
   const handleDiscardForDisk = () => {
     if (!conflictDiskMemo) return;
+    if (autosaveTimerRef.current) {
+      window.clearTimeout(autosaveTimerRef.current);
+      autosaveTimerRef.current = null;
+    }
     expectedUpdatedAtRef.current = conflictDiskMemo.updated_at;
     latestTitleRef.current = conflictDiskMemo.title;
     latestMarkdownRef.current = conflictDiskMemo.markdown;
     dirtyRef.current = false;
+    conflictRef.current = false;
     setLoadedMemo(conflictDiskMemo);
     setTitleDraft(conflictDiskMemo.title);
     setMarkdownDraft(conflictDiskMemo.markdown);
@@ -561,7 +652,7 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
             {newScope === "code" && (
               <select
                 className="flat-select"
-                value={newCodeId}
+                value={resolvedNewCodeId}
                 onChange={(e) => setNewCodeId(e.target.value)}
               >
                 {activeCodes.map((c) => (
@@ -830,7 +921,7 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
                 className={`tb-btn${findOpen ? " active" : ""}`}
                 onClick={() => setFindOpen((v) => !v)}
               >
-                查找 (⌘F)
+                计数查找
               </button>
             </div>
 
@@ -906,7 +997,7 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
                         onClick={() => insertQuotationToken(q.quotation_id)}
                       >
                         <span className="lbl">
-                          {q.target.kind === "text_span" ? `「${q.target.exact.slice(0, 48)}」` : q.quotation_id}
+                          {formatQuotationPreview(q)}
                         </span>
                         <span className="meta">{sourceMap.get(q.source_id)?.title ?? q.source_id}</span>
                       </button>

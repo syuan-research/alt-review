@@ -383,7 +383,7 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
               </div>
             )}
 
-            {dragCodeId && onMoveCode && (
+            {dragCodeId && onMoveCode && codeMap.get(dragCodeId)?.parent_id != null && (
               <div
                 className="tree-root-drop"
                 onDragOver={(e) => e.preventDefault()}
@@ -392,7 +392,9 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                   const id = dragCodeId;
                   setDragCodeId(null);
                   setDragOverId(null);
-                  void onMoveCode(id, null);
+                  if (codeMap.get(id)?.parent_id != null) {
+                    void onMoveCode(id, null);
+                  }
                 }}
               >
                 松开此处移至顶层
@@ -471,7 +473,21 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                       ? String(ownCount)
                       : "";
                 const isActive = activeFilterCodeId === node.code_id;
-                const isDragTarget = dragOverId === node.code_id && dragCodeId !== node.code_id;
+                const isInvalidDrop = (() => {
+                  if (!dragCodeId || dragCodeId === node.code_id) return true;
+                  const dragged = codeMap.get(dragCodeId);
+                  if (dragged?.parent_id === node.code_id) return true;
+                  // Disallow dropping an ancestor onto its own descendant
+                  let cur: CodeNode | undefined = node;
+                  const seen = new Set<string>();
+                  while (cur && cur.parent_id && !seen.has(cur.code_id)) {
+                    seen.add(cur.code_id);
+                    if (cur.parent_id === dragCodeId) return true;
+                    cur = codeMap.get(cur.parent_id);
+                  }
+                  return false;
+                })();
+                const isDragTarget = dragOverId === node.code_id && !isInvalidDrop;
                 return (
                   <React.Fragment key={node.code_id}>
                     <div
@@ -481,10 +497,11 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                       draggable={Boolean(onMoveCode)}
                       onDragStart={(e) => {
                         setDragCodeId(node.code_id);
+                        e.dataTransfer.setData("text/plain", node.code_id);
                         e.dataTransfer.effectAllowed = "move";
                       }}
                       onDragOver={(e) => {
-                        if (!dragCodeId || dragCodeId === node.code_id) return;
+                        if (isInvalidDrop) return;
                         e.preventDefault();
                         setDragOverId(node.code_id);
                       }}
@@ -493,7 +510,7 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                       }}
                       onDrop={(e) => {
                         e.preventDefault();
-                        if (!onMoveCode || !dragCodeId || dragCodeId === node.code_id) return;
+                        if (!onMoveCode || !dragCodeId || isInvalidDrop) return;
                         const moving = dragCodeId;
                         setDragCodeId(null);
                         setDragOverId(null);

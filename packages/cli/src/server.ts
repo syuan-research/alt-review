@@ -320,7 +320,7 @@ async function api(
     if (id === "search" && !operation && method === "GET") {
       const q = required(query.get("q"), "Search query");
       const harnessParam = query.get("harness");
-      const harness = harnessParam === null || harnessParam === "all" ? undefined
+      const harness = !harnessParam || harnessParam === "all" ? undefined
         : choice(harnessParam, ["alt-theory", "codex", "agy", "zcode"], "Harness");
       const limitParam = query.get("limit");
       const limit = limitParam === null ? undefined : integer(limitParam, "Limit", 1);

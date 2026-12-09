@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { NormalizedBlock, SourceMeta } from "@tracecraft/core";
+import { altTheory } from "./alt-theory.js";
 import { decodeSource, type AdapterDecodeResult } from "./index.js";
 import { zcodeInput } from "./zcode.js";
 
@@ -31,12 +32,18 @@ function importTarget(source: SourceMeta, dataRoot: string): { target: string; f
     return { file: storePath, target: id ? storePath + "::" + id : storePath };
   }
   if (source.harness === "alt-theory") {
+    // If the recorded path is already a valid Alt Theory session root, keep it directly.
+    if (fs.existsSync(resolved) && fs.statSync(resolved).isDirectory() && altTheory.detect(resolved)) {
+      return { target: resolved, file: resolved };
+    }
     // Older imports record the history file. Decode from the session folder so
     // history rotation and changes in runs.jsonl are visible too.
     for (let folder = path.dirname(resolved); folder !== path.dirname(folder); folder = path.dirname(folder)) {
       if (path.basename(folder) === "history") {
         const root = path.dirname(folder);
-        return { target: root, file: root };
+        if (altTheory.detect(root)) {
+          return { target: root, file: root };
+        }
       }
     }
   }
