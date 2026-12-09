@@ -1,9 +1,12 @@
-import React, { useMemo, useState } from "react";
-import type { CodeNode, Coding, EvalMethod } from "@tracecraft/core";
+import React, { useEffect, useMemo, useState } from "react";
+import type { CodebookStatsDto, CodeNode, Coding, EvalMethod, MergeCodePreview } from "@tracecraft/core";
+import { api } from "../api.js";
 import { MUTED_CODE_COLORS } from "../utils.js";
 import { ResizableRail } from "./ResizableRail.js";
 
 interface LeftCodeTreeProps {
+  projectSlug: string | null;
+  dataVersion: number;
   folded: boolean;
   onFoldChange: (folded: boolean) => void;
   width: number;
@@ -12,6 +15,7 @@ interface LeftCodeTreeProps {
   codings: Coding[];
   activeFilterCodeId: string | null;
   onToggleFilterCode: (codeId: string | null) => void;
+  onInspectCode?: (codeId: string) => void;
   onApplyCodeToFocused: (codeId: string) => void;
   onAddCode: (payload: {
     name: string;
@@ -32,6 +36,7 @@ interface LeftCodeTreeProps {
       needs_review?: boolean;
     },
   ) => Promise<void>;
+  onMoveCode?: (codeId: string, newParentId: string | null) => Promise<void>;
   onMergeCodes: (fromCodeId: string, toCodeId: string) => Promise<void>;
   onSplitCode: (sourceCodeId: string, newNames: string[], asChildren: boolean) => Promise<void>;
 }
@@ -67,17 +72,20 @@ function flattenCodeTree(codes: CodeNode[]): TreeRow[] {
 
 export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
   ({
+    projectSlug,
+    dataVersion,
     folded,
     onFoldChange,
     width,
     onWidthChange,
     codes,
-    codings,
     activeFilterCodeId,
     onToggleFilterCode,
+    onInspectCode,
     onApplyCodeToFocused,
     onAddCode,
     onPatchCode,
+    onMoveCode,
     onMergeCodes,
     onSplitCode,
   }) => {
@@ -98,10 +106,20 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
     const [splitNames, setSplitNames] = useState("");
     const [splitAsChildren, setSplitAsChildren] = useState(true);
     const [mergeTargetId, setMergeTargetId] = useState("");
+    const [mergePreview, setMergePreview] = useState<MergeCodePreview | null>(null);
+
+    // Project-wide own(total) stats + Codebook Health
+    const [stats, setStats] = useState<CodebookStatsDto | null>(null);
+    const [healthOpen, setHealthOpen] = useState(false);
+
+    // Drag-to-reparent state
+    const [dragCodeId, setDragCodeId] = useState<string | null>(null);
+    const [dragOverId, setDragOverId] = useState<string | null>(null);
 
     const [hoverTip, setHoverTip] = useState<{ code: CodeNode; x: number; y: number } | null>(null);
 
     const activeCodes = useMemo(() => codes.filter((c) => !c.merged_into), [codes]);
+    const codeMap = useMemo(() => new Map(codes.map((c) => [c.code_id, c])), [codes]);
     const rows = useMemo(() => {
       const flat = flattenCodeTree(codes);
       if (!q.trim()) return flat;
@@ -113,15 +131,59 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
       );
     }, [codes, q]);
 
-    const countByCode = useMemo(() => {
-      const counts = new Map<string, number>();
-      for (const c of codings) {
-        for (const id of c.code_ids) {
-          counts.set(id, (counts.get(id) ?? 0) + 1);
-        }
+    useEffect(() => {
+      if (!projectSlug) {
+        setStats(null);
+        return;
       }
-      return counts;
-    }, [codings]);
+      let cancelled = false;
+      api
+        .getCodebookStats(projectSlug)
+        .then((res) => {
+          if (!cancelled) setStats(res);
+        })
+        .catch(() => {});
+      return () => {
+        cancelled = true;
+      };
+    }, [projectSlug, dataVersion, codes.length]);
+
+    const statsByCode = useMemo(() => {
+      const m = new Map<string, { own: number; total: number }>();
+      for (const row of stats?.codes ?? []) {
+        m.set(row.code_id, { own: row.own_count, total: row.branch_total_count });
+      }
+      return m;
+    }, [stats]);
+
+    const healthIssueCount = useMemo(() => {
+      if (!stats) return 0;
+      return (
+        stats.health.unused_leaf_code_ids.length +
+        stats.health.undefined_code_ids.length +
+        stats.health.similar_names.length
+      );
+    }, [stats]);
+
+    // Fetch deduplicated |A ∪ B| preview whenever user enters merge mode or switches merge target
+    useEffect(() => {
+      if (!projectSlug || editMode !== "merge" || !editingId || !mergeTargetId || editingId === mergeTargetId) {
+        setMergePreview(null);
+        return;
+      }
+      let cancelled = false;
+      api
+        .previewMergeCode(projectSlug, { from_code_id: editingId, to_code_id: mergeTargetId })
+        .then((res) => {
+          if (!cancelled) setMergePreview(res);
+        })
+        .catch(() => {
+          if (!cancelled) setMergePreview(null);
+        });
+      return () => {
+        cancelled = true;
+      };
+    }, [projectSlug, editMode, editingId, mergeTargetId]);
 
     const openEditor = (code: CodeNode) => {
       if (editingId === code.code_id) {
@@ -221,6 +283,15 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
               <button
                 type="button"
                 className="micro-btn"
+                data-testid="code-health-btn"
+                onClick={() => setHealthOpen((v) => !v)}
+                title="编码本健康度检查（未使用叶节点 / 缺定义 / 近似重名）"
+              >
+                体检{healthIssueCount > 0 ? ` ${healthIssueCount}` : ""}
+              </button>
+              <button
+                type="button"
+                className="micro-btn"
                 onClick={() => setShowNew((v) => !v)}
                 data-testid="new-code-btn"
               >
@@ -238,6 +309,95 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                 onChange={(e) => setQ(e.target.value)}
               />
             </div>
+
+            {healthOpen && stats && (
+              <div className="inline-panel-box" data-testid="code-health-panel" style={{ gap: 6, fontSize: 11.5 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <strong>编码本健康度</strong>
+                  <button type="button" className="micro-btn" onClick={() => setHealthOpen(false)}>
+                    关闭
+                  </button>
+                </div>
+                {healthIssueCount === 0 ? (
+                  <div style={{ color: "var(--c-green)" }}>全部健康：无未使用叶节点、无缺定义或近似重名。</div>
+                ) : (
+                  <>
+                    {stats.health.unused_leaf_code_ids.length > 0 && (
+                      <div>
+                        <div style={{ color: "var(--text-3)", marginBottom: 2 }}>
+                          未使用叶编码 ({stats.health.unused_leaf_code_ids.length})：
+                        </div>
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+                          {stats.health.unused_leaf_code_ids.map((cid) => (
+                            <button
+                              key={cid}
+                              type="button"
+                              className="tpl-chip"
+                              onClick={() => {
+                                const node = codeMap.get(cid);
+                                if (node) openEditor(node);
+                              }}
+                            >
+                              {codeMap.get(cid)?.name ?? cid}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    {stats.health.undefined_code_ids.length > 0 && (
+                      <div>
+                        <div style={{ color: "var(--text-3)", marginBottom: 2 }}>
+                          尚未写定义 ({stats.health.undefined_code_ids.length})：
+                        </div>
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+                          {stats.health.undefined_code_ids.map((cid) => (
+                            <button
+                              key={cid}
+                              type="button"
+                              className="tpl-chip"
+                              onClick={() => {
+                                const node = codeMap.get(cid);
+                                if (node) openEditor(node);
+                              }}
+                            >
+                              {codeMap.get(cid)?.name ?? cid}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    {stats.health.similar_names.length > 0 && (
+                      <div>
+                        <div style={{ color: "var(--c-ochre)", marginBottom: 2 }}>
+                          近似重名候选 ({stats.health.similar_names.length})：
+                        </div>
+                        {stats.health.similar_names.map(([a, b], idx) => (
+                          <div key={idx} style={{ color: "var(--text-2)" }}>
+                            {codeMap.get(a)?.name ?? a} ↔ {codeMap.get(b)?.name ?? b}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+
+            {dragCodeId && onMoveCode && (
+              <div
+                className="tree-root-drop"
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  const id = dragCodeId;
+                  setDragCodeId(null);
+                  setDragOverId(null);
+                  void onMoveCode(id, null);
+                }}
+              >
+                松开此处移至顶层
+              </div>
+            )}
 
             {showNew && (
               <form className="inline-panel-box" onSubmit={submitNewCode} data-testid="new-code-form">
@@ -301,13 +461,48 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
               </div>
             ) : (
               rows.map(({ node, depth }) => {
-                const count = countByCode.get(node.code_id) ?? 0;
+                const st = statsByCode.get(node.code_id);
+                const ownCount = st?.own ?? 0;
+                const totalCount = st?.total ?? ownCount;
+                const countLabel =
+                  totalCount > ownCount
+                    ? `${ownCount} (${totalCount})`
+                    : ownCount > 0
+                      ? String(ownCount)
+                      : "";
                 const isActive = activeFilterCodeId === node.code_id;
+                const isDragTarget = dragOverId === node.code_id && dragCodeId !== node.code_id;
                 return (
                   <React.Fragment key={node.code_id}>
                     <div
-                      className={`f-row${isActive ? " active" : ""}`}
+                      className={`f-row${isActive ? " active" : ""}${isDragTarget ? " drag-target" : ""}`}
+                      data-testid={`code-row-${node.code_id}`}
                       style={{ paddingLeft: 10 + depth * 14 }}
+                      draggable={Boolean(onMoveCode)}
+                      onDragStart={(e) => {
+                        setDragCodeId(node.code_id);
+                        e.dataTransfer.effectAllowed = "move";
+                      }}
+                      onDragOver={(e) => {
+                        if (!dragCodeId || dragCodeId === node.code_id) return;
+                        e.preventDefault();
+                        setDragOverId(node.code_id);
+                      }}
+                      onDragLeave={() => {
+                        if (dragOverId === node.code_id) setDragOverId(null);
+                      }}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        if (!onMoveCode || !dragCodeId || dragCodeId === node.code_id) return;
+                        const moving = dragCodeId;
+                        setDragCodeId(null);
+                        setDragOverId(null);
+                        void onMoveCode(moving, node.code_id);
+                      }}
+                      onDragEnd={() => {
+                        setDragCodeId(null);
+                        setDragOverId(null);
+                      }}
                       onClick={() =>
                         onToggleFilterCode(isActive ? null : node.code_id)
                       }
@@ -346,7 +541,9 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                           复核
                         </span>
                       )}
-                      <span className="meta hide-hover">{count > 0 ? count : ""}</span>
+                      <span className="meta hide-hover" data-testid={`code-count-${node.code_id}`}>
+                        {countLabel}
+                      </span>
                       <span className="hover-ops" onClick={(e) => e.stopPropagation()}>
                         <button
                           type="button"
@@ -356,9 +553,21 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                         >
                           +贴
                         </button>
+                        {onInspectCode && (
+                          <button
+                            type="button"
+                            className="micro-btn"
+                            data-testid={`code-detail-btn-${node.code_id}`}
+                            onClick={() => onInspectCode(node.code_id)}
+                            title="打开单 Code 详情、代表案例 Key Cases 与编码 Memo"
+                          >
+                            详
+                          </button>
+                        )}
                         <button
                           type="button"
                           className="micro-btn"
+                          data-testid={`code-edit-btn-${node.code_id}`}
                           onClick={() => openEditor(node)}
                           title="编辑定义 / 模板 / 拆分 / 合并"
                         >
@@ -456,19 +665,43 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                         )}
 
                         {editMode === "merge" && (
-                          <select
-                            className="flat-select"
-                            value={mergeTargetId}
-                            onChange={(e) => setMergeTargetId(e.target.value)}
-                          >
-                            {activeCodes
-                              .filter((c) => c.code_id !== node.code_id)
-                              .map((c) => (
-                                <option key={c.code_id} value={c.code_id}>
-                                  合并入：{c.name}
-                                </option>
-                              ))}
-                          </select>
+                          <>
+                            <select
+                              className="flat-select"
+                              data-testid="merge-target-select"
+                              value={mergeTargetId}
+                              onChange={(e) => setMergeTargetId(e.target.value)}
+                            >
+                              {activeCodes
+                                .filter((c) => c.code_id !== node.code_id)
+                                .map((c) => (
+                                  <option key={c.code_id} value={c.code_id}>
+                                    合并入：{c.name}
+                                  </option>
+                                ))}
+                            </select>
+                            {mergePreview && (
+                              <div
+                                data-testid="merge-preview-box"
+                                style={{
+                                  fontSize: 11,
+                                  color: "var(--text-2)",
+                                  background: "var(--surface)",
+                                  padding: "5px 7px",
+                                  borderRadius: 4,
+                                  border: "1px solid var(--hairline-soft)",
+                                  lineHeight: 1.45,
+                                }}
+                              >
+                                <div>
+                                  去重合并后 <strong>|A ∪ B| = {mergePreview.union_count}</strong>（原 {mergePreview.from_count} + 目标 {mergePreview.to_count}，重叠 {mergePreview.overlap_count}）
+                                </div>
+                                <div>
+                                  同步迁移：子编码 {mergePreview.moved_children} · Memo {mergePreview.migrated_memos} · 案例 {mergePreview.migrated_exemplars} · 标准 {mergePreview.updated_criteria}（支持撤销）
+                                </div>
+                              </div>
+                            )}
+                          </>
                         )}
 
                         <div style={{ display: "flex", gap: 4, justifyContent: "flex-end" }}>

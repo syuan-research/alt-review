@@ -4,6 +4,7 @@ import type {
   BinaryVerdict,
   CodeNode,
   Coding,
+  ExemplarRole,
   OpenFields,
   OutlierFlag,
   QuotationTarget,
@@ -41,6 +42,7 @@ interface InlineNoteCardProps {
   onDeleteCoding: (codingId: string) => Promise<void>;
   onCopyRef?: (item: TurnAnnotationItem) => void;
   onStartTrim?: (quotationId: string) => void;
+  onAddExemplar?: (quotationId: string, codeId: string, role: ExemplarRole, rationale: string) => Promise<void>;
   onOpenCodePicker: (target: QuotationTarget, existingQuotationId: string, anchorRect: DOMRect) => void;
 }
 
@@ -55,6 +57,7 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
     onDeleteCoding,
     onCopyRef,
     onStartTrim,
+    onAddExemplar,
     onOpenCodePicker,
   }) => {
     const { quotation, coding } = item;
@@ -63,6 +66,14 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
     const [addingField, setAddingField] = useState(false);
     const [fieldKey, setFieldKey] = useState("");
     const [fieldVal, setFieldVal] = useState("");
+    const [addingExemplar, setAddingExemplar] = useState(false);
+    const [exCodeId, setExCodeId] = useState("");
+    const [exRole, setExRole] = useState<ExemplarRole>("typical");
+    const [exRationale, setExRationale] = useState("");
+    const activeCodesList = useMemo(
+      () => Array.from(codeMap.values()).filter((c) => !c.merged_into),
+      [codeMap],
+    );
 
     // Keep memo draft synced if backend refreshes externally while not actively typing
     React.useEffect(() => {
@@ -247,9 +258,77 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
           </form>
         )}
 
+        {addingExemplar && onAddExemplar && (
+          <form
+            data-testid={`exemplar-form-${quotation.quotation_id}`}
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const targetCode = exCodeId || coding.code_ids[0] || activeCodesList[0]?.code_id;
+              if (!targetCode) return;
+              await onAddExemplar(quotation.quotation_id, targetCode, exRole, exRationale.trim());
+              setExRationale("");
+              setAddingExemplar(false);
+            }}
+            style={{ display: "flex", flexDirection: "column", gap: 5, marginTop: 6, padding: 6, borderRadius: 4, background: "var(--canvas)", border: "1px solid var(--hairline-soft)" }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ display: "flex", gap: 4 }}>
+              <select
+                className="flat-select"
+                value={exCodeId || coding.code_ids[0] || activeCodesList[0]?.code_id || ""}
+                onChange={(e) => setExCodeId(e.target.value)}
+              >
+                {activeCodesList.map((c) => (
+                  <option key={c.code_id} value={c.code_id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+              <select
+                className="flat-select"
+                value={exRole}
+                onChange={(e) => setExRole(e.target.value as ExemplarRole)}
+              >
+                <option value="typical">典型正例</option>
+                <option value="atypical">非典型正例</option>
+                <option value="close_but_no">擦边反例</option>
+              </select>
+            </div>
+            <input
+              className="flat-input"
+              placeholder="可选：为什么作为典型 / 非典型 / 擦边反例…"
+              value={exRationale}
+              onChange={(e) => setExRationale(e.target.value)}
+            />
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 4 }}>
+              <button type="button" className="flat-btn" onClick={() => setAddingExemplar(false)}>
+                取消
+              </button>
+              <button type="submit" className="flat-btn primary">
+                存入代表案例
+              </button>
+            </div>
+          </form>
+        )}
+
         <div className="wc-foot">
           <span>{describeQuotationTarget(quotation.target, blockToTurn)}</span>
           <div style={{ display: "inline-flex", gap: 6 }}>
+            {onAddExemplar && activeCodesList.length > 0 && (
+              <button
+                type="button"
+                className="micro-btn"
+                data-testid={`add-exemplar-btn-${quotation.quotation_id}`}
+                title="加入某个编码的代表案例（典型 / 非典型 / 擦边反例）"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setExCodeId(coding.code_ids[0] || activeCodesList[0]?.code_id || "");
+                  setAddingExemplar((v) => !v);
+                }}
+              >
+                ★ 案例
+              </button>
+            )}
             {onStartTrim && quotation.target.kind === "text_span" && (
               <button
                 type="button"
@@ -322,6 +401,21 @@ export const AiSuggestionCard: React.FC<AiSuggestionCardProps> = React.memo(
     const resolvedTitle = (() => {
       if (item.kind === "merge_conflict") return "快照合并冲突";
       if (item.kind === "criteria_proposal") return "新评测标准建议";
+      if (item.kind === "exemplar_proposal") {
+        const codeName =
+          codeMap.get(item.code_id ?? item.suggested_code_id ?? "")?.name ??
+          item.suggested_code_name ??
+          "编码";
+        const roleTxt =
+          item.role === "typical"
+            ? "典型正例"
+            : item.role === "atypical"
+              ? "非典型正例"
+              : item.role === "close_but_no"
+                ? "擦边反例"
+                : "代表案例";
+        return `代表案例建议 · ${codeName} (${roleTxt})`;
+      }
       if (item.suggested_code_id) {
         return codeMap.get(item.suggested_code_id)?.name ?? item.suggested_code_name ?? "建议编码";
       }
@@ -594,6 +688,7 @@ interface TurnRowProps {
   onToggleMultiSelect: (turnIdx: number, shiftKey: boolean) => void;
   onClickQuotation: (qid: string, allQids?: string[], anchorRect?: DOMRect) => void;
   onStartTrim?: (quotationId: string) => void;
+  onAddExemplar?: (quotationId: string, codeId: string, role: ExemplarRole, rationale: string) => Promise<void>;
   appendMarker?: { added_at: string; added_blocks: number } | null;
   onOpenCodePicker: (target: QuotationTarget, existingQuotationId: string | null, anchorRect: DOMRect) => void;
   onUpdateCoding: (
@@ -632,6 +727,7 @@ export const TurnRow: React.FC<TurnRowProps> = React.memo(
     onToggleMultiSelect,
     onClickQuotation,
     onStartTrim,
+    onAddExemplar,
     appendMarker,
     onOpenCodePicker,
     onUpdateCoding,
@@ -843,6 +939,7 @@ export const TurnRow: React.FC<TurnRowProps> = React.memo(
                 onDeleteCoding={onDeleteCoding}
                 onCopyRef={onCopyQuotationRef}
                 onStartTrim={onStartTrim}
+                onAddExemplar={onAddExemplar}
                 onOpenCodePicker={onOpenCodePicker}
               />
             ))}

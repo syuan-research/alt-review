@@ -7,6 +7,7 @@ import type {
   Coding,
   Criterion,
   EvalMethod,
+  ExemplarRole,
   OpenFields,
   QuotationTarget,
   ResolvedStagingItem,
@@ -54,6 +55,7 @@ interface RightRailProps {
   onDeleteCoding: (codingId: string) => Promise<void>;
   onCopyQuotationRef?: (item: TurnAnnotationItem) => void;
   onStartTrim?: (quotationId: string) => void;
+  onAddExemplar?: (quotationId: string, codeId: string, role: ExemplarRole, rationale: string) => Promise<void>;
   onOpenCodePicker: (
     target: QuotationTarget,
     existingQuotationId: string | null,
@@ -104,6 +106,7 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
     onDeleteCoding,
     onCopyQuotationRef,
     onStartTrim,
+    onAddExemplar,
     onOpenCodePicker,
     onApproveStaging,
     onReassignStaging,
@@ -331,6 +334,7 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
                         onDeleteCoding={onDeleteCoding}
                         onCopyRef={onCopyQuotationRef}
                         onStartTrim={onStartTrim}
+                        onAddExemplar={onAddExemplar}
                         onOpenCodePicker={onOpenCodePicker}
                       />
                     ))}

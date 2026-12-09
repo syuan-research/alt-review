@@ -550,11 +550,67 @@ try {
   await page.getByTestId("snapshot-restore-report-modal").waitFor({ state: "detached" });
   await page.getByTestId(`sheet-triage-row-${importedTrace.meta.source_id}`).waitFor();
 
+  // 20. WP-D: CodeTree project-wide counts, Code Health, Merge Preview (|A ∪ B|) + Merge + Undo
+  await page.getByTestId("mode-reader-btn").click();
+  await page.getByTestId("code-health-btn").click();
+  await page.getByTestId("code-health-panel").waitFor();
+  await page.getByTestId("code-health-btn").click();
+  // Create a temporary code, open merge preview, merge into code1, then Undo to restore it!
+  await page.getByTestId("new-code-btn").click();
+  await page.getByTestId("new-code-form").locator("input").first().fill("待合并临时码");
+  await page.getByTestId("new-code-form").getByRole("button", { name: "保存" }).click();
+  await page.getByTestId("left-col-2").getByText("待合并临时码").waitFor();
+  const tempCodeRow = page.locator('[data-testid^="code-row-"]', { hasText: "待合并临时码" });
+  const tempCodeId = (await tempCodeRow.getAttribute("data-testid")).replace("code-row-", "");
+  await tempCodeRow.hover();
+  await page.getByTestId(`code-edit-btn-${tempCodeId}`).click();
+  await page.getByTestId("left-col-2").getByRole("button", { name: "合并", exact: true }).click();
+  await page.getByTestId("merge-preview-box").waitFor();
+  await page.getByTestId("left-col-2").getByRole("button", { name: "确定", exact: true }).click();
+  await page.waitForFunction((id) => !document.querySelector(`[data-testid="code-row-${id}"]`), tempCodeId);
+  // Undo merge -> temp code must come right back!
+  await page.getByTestId("undo-btn").click();
+  await page.getByTestId(`code-row-${tempCodeId}`).waitFor();
+
+  // 21. WP-D: TipTap Rich Markdown Memo Workspace (WYSIWYG + Raw Source + [[quote]] Evidence Chip jump)
+  await page.getByTestId("mode-memo-btn").click();
+  await page.getByTestId("memo-workspace").waitFor();
+  await page.getByTestId("memo-new-btn").click();
+  await page.getByTestId("memo-new-form").locator("input").first().fill("理论张力综合备忘");
+  await page.getByTestId("memo-new-form").getByRole("button", { name: "创建" }).click();
+  await page.getByTestId("memo-tiptap-editor").waitFor();
+  // Type rich Markdown in WYSIWYG, insert a [[quote]] via evidence picker, toggle to raw Markdown mode
+  await page.locator(".tiptap-host .ProseMirror").click();
+  await page.keyboard.type("核心发现：模型在面对对立框架时容易滑向折中。 ");
+  await page.getByTestId("memo-insert-quote-btn").click();
+  await page.getByTestId("memo-quote-picker").waitFor();
+  await page.getByTestId(`memo-pick-quote-${outerQid}`).click();
+  await page.getByTestId(`memo-evidence-chip-${outerQid}`).waitFor();
+  await page.getByTestId("memo-mode-source").click();
+  await page.waitForFunction((qid) =>
+    document.querySelector('[data-testid="memo-raw-textarea"]')?.value?.includes(`[[quote:${qid}]]`),
+    outerQid,
+  );
+  // Save with Ctrl+S and click evidence chip to jump straight to Reader!
+  await page.keyboard.press("Control+s");
+  await page.waitForTimeout(300);
+  await page.getByTestId(`memo-evidence-chip-${outerQid}`).locator("button").first().click();
+  await page.waitForSelector("#turn-2");
+
+  // 22. WP-D: Single-Code Detail Panel (Key Cases + Judge Slice Export with Imbalance Warning)
+  const code1Row = page.getByTestId(`code-row-${code1.code_id}`);
+  await code1Row.hover();
+  await page.getByTestId(`code-detail-btn-${code1.code_id}`).click();
+  await page.getByTestId("code-detail-panel").waitFor();
+  await page.getByTestId("export-judge-slice-btn").click();
+  await page.getByTestId("judge-slice-preview").waitFor();
+  await page.getByTestId("judge-imbalance-warning").waitFor();
+
   assert.equal(consoleErrors.length, 0, `Console errors: ${consoleErrors.join("; ")}`);
   assert.equal(pageErrors.length, 0, `Page errors: ${pageErrors.join("; ")}`);
   assert.equal(dialogEvents.length, 0, `Browser dialogs triggered: ${dialogEvents.join("; ")}`);
 
-  console.log("WP4 + WP-B + WP-C Playwright E2E: ALL 19 ASSERTION GROUPS PASSED (0 console/page/dialog errors).");
+  console.log("WP4 + WP-B + WP-C + WP-D Playwright E2E: ALL 22 ASSERTION GROUPS PASSED (0 console/page/dialog errors).");
 } finally {
   await browser.close();
   server.close();

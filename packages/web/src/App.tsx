@@ -7,6 +7,7 @@ import type {
   Coding,
   Criterion,
   EvalMethod,
+  ExemplarRole,
   OpenFields,
   OutlierFlag,
   ProjectConfig,
@@ -27,6 +28,8 @@ import type {
 } from "@tracecraft/core";
 import { api, isImportConflictError } from "./api.js";
 import { AnalysisSheet } from "./components/AnalysisSheet.js";
+import { CodeDetailPanel } from "./components/CodeDetailPanel.js";
+import { MemoWorkspace } from "./components/MemoWorkspace.js";
 import { SnapshotRestoreReportModal, TrashDrawer } from "./components/TrashDrawer.js";
 import { useReadingPosition } from "./hooks/useReadingPosition.js";
 import {
@@ -108,7 +111,9 @@ export const App: React.FC = () => {
   const [rightFolded, setRightFolded] = useState(false);
   const [rightWidth, setRightWidth] = useState(314);
   const [rightTab, setRightTab] = useState<RightTab>("focus");
-  const [centerMode, setCenterMode] = useState<"reader" | "sheet">("reader");
+  const [centerMode, setCenterMode] = useState<"reader" | "sheet" | "memo" | "code">("reader");
+  const [activeMemoId, setActiveMemoId] = useState<string | null>(null);
+  const [inspectedCodeId, setInspectedCodeId] = useState<string | null>(null);
   const [trashOpen, setTrashOpen] = useState(false);
   const [snapshotRestoreReport, setSnapshotRestoreReport] = useState<RestoreSnapshotResult | null>(null);
 
@@ -829,18 +834,63 @@ export const App: React.FC = () => {
     [activeSlug, activeSourceId, refreshLight, showToast],
   );
 
+  const handleMoveCode = useCallback(
+    async (codeId: string, newParentId: string | null) => {
+      if (!activeSlug) return;
+      try {
+        await api.moveCode(activeSlug, codeId, newParentId);
+        await refreshLight(activeSlug, activeSourceId);
+        showToast("已调整编码层级");
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "移动编码失败", true);
+      }
+    },
+    [activeSlug, activeSourceId, refreshLight, showToast],
+  );
+
   const handleMergeCodes = useCallback(
     async (fromCodeId: string, toCodeId: string) => {
       if (!activeSlug) return;
+      const slug = activeSlug;
       try {
-        const res = await api.mergeCodes(activeSlug, {
+        const res = await api.mergeCodes(slug, {
           from_code_id: fromCodeId,
           to_code_id: toCodeId,
         });
-        await refreshLight(activeSlug, activeSourceId);
-        showToast(`已合并编码（迁移 ${res.migrated_codings} 条批注）`);
+        // Prevent reader from staying dimmed on the now-merged code
+        if (filterCodeId === fromCodeId) setFilterCodeId(toCodeId);
+        if (inspectedCodeId === fromCodeId) setInspectedCodeId(toCodeId);
+        pushUndo({
+          label: "合并编码",
+          undo: async () => {
+            await api.undoCodebookOp(slug, res.op_id);
+            await refreshLight(slug, activeSourceId);
+          },
+        });
+        await refreshLight(slug, activeSourceId);
+        showToast(`已合并编码（迁移 ${res.migrated_codings} 条批注，可按 u 或点「撤销」回滚）`);
       } catch (err) {
         showToast(err instanceof Error ? err.message : "合并编码失败", true);
+      }
+    },
+    [activeSlug, activeSourceId, filterCodeId, inspectedCodeId, pushUndo, refreshLight, showToast],
+  );
+
+  const handleAddExemplar = useCallback(
+    async (quotationId: string, codeId: string, role: ExemplarRole, rationale: string) => {
+      if (!activeSlug) return;
+      try {
+        await api.upsertExemplar(activeSlug, {
+          code_id: codeId,
+          quotation_id: quotationId,
+          role,
+          rationale,
+        });
+        await refreshLight(activeSlug, activeSourceId);
+        const roleTxt = role === "typical" ? "典型正例" : role === "atypical" ? "非典型正例" : "擦边反例";
+        showToast(`已加入代表案例（${roleTxt}）`);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "标记代表案例失败", true);
       }
     },
     [activeSlug, activeSourceId, refreshLight, showToast],
@@ -1150,6 +1200,7 @@ export const App: React.FC = () => {
       if (
         item.kind !== "merge_conflict" &&
         item.kind !== "criteria_proposal" &&
+        item.kind !== "exemplar_proposal" &&
         !item.suggested_code_id &&
         item.suggested_code_name
       ) {
@@ -1157,7 +1208,7 @@ export const App: React.FC = () => {
         return;
       }
       void executeStagingDecision(item, "approve", {
-        confirmedCodeId: item.suggested_code_id ?? undefined,
+        confirmedCodeId: item.code_id ?? item.suggested_code_id ?? undefined,
       });
     },
     [executeStagingDecision],
@@ -1770,6 +1821,8 @@ export const App: React.FC = () => {
 
       {/* Left Column 2: Flat Recursive Code Tree */}
       <LeftCodeTree
+        projectSlug={activeSlug}
+        dataVersion={dataVersion}
         folded={left2Folded}
         onFoldChange={setLeft2Folded}
         width={left2Width}
@@ -1778,9 +1831,14 @@ export const App: React.FC = () => {
         codings={codings}
         activeFilterCodeId={filterCodeId}
         onToggleFilterCode={setFilterCodeId}
+        onInspectCode={(cid) => {
+          setInspectedCodeId(cid);
+          setCenterMode("code");
+        }}
         onApplyCodeToFocused={(cid) => void handleApplyCodeToFocused(cid)}
         onAddCode={handleAddCode}
         onPatchCode={handlePatchCode}
+        onMoveCode={handleMoveCode}
         onMergeCodes={handleMergeCodes}
         onSplitCode={handleSplitCode}
       />
@@ -1818,6 +1876,15 @@ export const App: React.FC = () => {
                 title="打开多视图分析总表（片段表 / 会话 Triage / 单 Code 聚焦）"
               >
                 分析总表
+              </button>
+              <button
+                type="button"
+                className={`w-pill${centerMode === "memo" ? " on" : ""}`}
+                onClick={() => setCenterMode("memo")}
+                data-testid="mode-memo-btn"
+                title="打开独立分析 Memo 工作区（TipTap 所见即所得 + Markdown 源码 + 证据芯片）"
+              >
+                Memo
               </button>
               <span className="w-sep" />
             </>
@@ -1930,7 +1997,7 @@ export const App: React.FC = () => {
           </button>
         </div>
 
-        {/* Center Workspace: Multi-View Analysis Sheet OR Reader Stage */}
+        {/* Center Workspace: Multi-View Analysis Sheet / Memo Workspace / Single-Code Detail / Reader Stage */}
         {centerMode === "sheet" && activeSlug ? (
           <AnalysisSheet
             key={activeSlug}
@@ -1953,6 +2020,34 @@ export const App: React.FC = () => {
             onDataMutated={() => refreshLight(activeSlug, activeSourceId)}
             onTrashSource={handleTrashSource}
             onOpenCodePicker={handleOpenSheetCodePicker}
+          />
+        ) : centerMode === "memo" && activeSlug ? (
+          <MemoWorkspace
+            key={activeSlug}
+            projectSlug={activeSlug}
+            codes={codes}
+            sources={summary?.sources ?? []}
+            dataVersion={dataVersion}
+            initialMemoId={activeMemoId}
+            onJumpToQuotation={(srcId, qid) => void handleJumpFromSheet(srcId, { quotationId: qid })}
+            onDataMutated={() => refreshLight(activeSlug, activeSourceId)}
+            onToast={showToast}
+          />
+        ) : centerMode === "code" && activeSlug && inspectedCodeId && codeMap.get(inspectedCodeId) ? (
+          <CodeDetailPanel
+            key={`${activeSlug}:${inspectedCodeId}`}
+            projectSlug={activeSlug}
+            code={codeMap.get(inspectedCodeId)!}
+            sources={summary?.sources ?? []}
+            dataVersion={dataVersion}
+            onBack={() => setCenterMode("reader")}
+            onOpenMemo={(mid) => {
+              setActiveMemoId(mid);
+              setCenterMode("memo");
+            }}
+            onJumpToQuotation={(srcId, qid) => void handleJumpFromSheet(srcId, { quotationId: qid })}
+            onDataMutated={() => refreshLight(activeSlug, activeSourceId)}
+            onToast={showToast}
           />
         ) : (
         <>
@@ -2107,6 +2202,7 @@ export const App: React.FC = () => {
                       onToggleMultiSelect={handleToggleMultiSelect}
                       onClickQuotation={handleClickQuotation}
                       onStartTrim={handleStartTrim}
+                      onAddExemplar={handleAddExemplar}
                       appendMarker={appendMarkerByTurn.get(turn.turn_idx) ?? null}
                       onOpenCodePicker={openCodePicker}
                       onUpdateCoding={handleUpdateCodingInline}
@@ -2189,6 +2285,7 @@ export const App: React.FC = () => {
         onDeleteCoding={handleDeleteCoding}
         onCopyQuotationRef={handleCopyQuotationRef}
         onStartTrim={handleStartTrim}
+        onAddExemplar={handleAddExemplar}
         onOpenCodePicker={openCodePicker}
         onApproveStaging={handleApproveStaging}
         onReassignStaging={handleReassignStaging}
