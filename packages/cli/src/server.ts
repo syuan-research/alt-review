@@ -23,6 +23,8 @@ import {
 import { importSource } from "./import-source.js";
 import { pickLocalFiles, pickLocalFolder } from "./native-picker.js";
 import { workbenchSource } from "./views.js";
+import { createAgentBridge, type AgentBridgeOptions } from "./agent-bridge/router.js";
+import { AgentError } from "./agent-bridge/types.js";
 
 const webDist = fileURLToPath(new URL("../../web/dist/", import.meta.url));
 const mimeTypes: Record<string, string> = {
@@ -831,8 +833,9 @@ async function api(
   throw new InputError("API route not found.", 404);
 }
 
-export function createTracecraftServer(store: WorkspaceStore, webRoot = webDist) {
-  return createServer(async (req, res) => {
+export function createTracecraftServer(store: WorkspaceStore, webRoot = webDist, agentOptions?: AgentBridgeOptions) {
+  const agents = createAgentBridge(store, body, json, agentOptions);
+  const server = createServer(async (req, res) => {
     try {
       const host = req.headers.host ?? "";
       if (!/^(127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i.test(host)) throw new InputError("Use a loopback address.", 403);
@@ -840,7 +843,8 @@ export function createTracecraftServer(store: WorkspaceStore, webRoot = webDist)
       const url = new URL(req.url ?? "/", "http://localhost");
       const segments = url.pathname.split("/").filter(Boolean).map((value) => decodeURIComponent(value));
       if (segments[0] === "api") {
-        await api(store, req, res, url, segments.slice(1));
+        const route = segments.slice(1);
+        if (!(await agents.handle(req, res, url, route))) await api(store, req, res, url, route);
       } else {
         await staticAsset(req, res, webRoot, decodeURIComponent(url.pathname));
       }
@@ -851,7 +855,7 @@ export function createTracecraftServer(store: WorkspaceStore, webRoot = webDist)
       }
       const message = error instanceof Error ? error.message : String(error);
       const status =
-        error instanceof InputError
+        error instanceof InputError || error instanceof AgentError
           ? error.status
           : error instanceof StoreError
             ? (error.code === "NOT_FOUND" ? 404 : error.code === "INVALID_INPUT" ? 400 : 409)
@@ -860,7 +864,13 @@ export function createTracecraftServer(store: WorkspaceStore, webRoot = webDist)
               : /not found/i.test(message)
                 ? 404
                 : 500;
-      json(res, status, errorPayload(error));
+      json(res, status, error instanceof AgentError ? { error: error.message, code: error.code } : errorPayload(error));
     }
   });
+  const closeServer = server.close.bind(server);
+  server.close = (callback) => {
+    agents.close();
+    return closeServer(callback);
+  };
+  return server;
 }
