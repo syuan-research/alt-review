@@ -1,0 +1,371 @@
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { createInterface } from "node:readline";
+import type { OpenFields } from "@tracecraft/core";
+import {
+  AgentError, fields, string, type AgentConfig, type AgentEvent, type AgentMessage, type AgentThread,
+  type Connector, type EventSource, type ProviderInfo, type ThreadCreate,
+} from "./types.js";
+
+export interface CodexCommand { command: string; args: readonly string[] }
+
+type RequestId = string | number;
+type Listener = (event: AgentEvent) => void;
+
+const approvalMethods = new Set([
+  "item/commandExecution/requestApproval", "item/fileChange/requestApproval",
+  "item/permissions/requestApproval", "item/tool/requestUserInput", "mcpServer/elicitation/request",
+]);
+const policies = new Set(["untrusted", "on-request", "on-failure", "never"]);
+
+function options(input: AgentConfig) {
+  if (input.approval_mode && !policies.has(input.approval_mode)) {
+    throw new AgentError("Unknown Codex approval policy.", 400, "INVALID_APPROVAL_MODE");
+  }
+  return { model: typeof input.model === "string" ? input.model : input.model?.id, approvalPolicy: input.approval_mode };
+}
+
+class Rpc {
+  private nextId = 0;
+  private waiting = new Map<number, { done(reply: OpenFields): void; reject(error: Error): void }>();
+  private requests = new Map<RequestId, { thread: string; event: AgentEvent }>();
+  private listeners = new Map<string, Set<Listener>>();
+  private active = new Map<string, string>();
+  private loaded = new Map<string, Promise<OpenFields>>();
+  private stopped = false;
+
+  constructor(private readonly child: ChildProcessWithoutNullStreams, onClose: () => void) {
+    const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
+    lines.on("line", (line) => {
+      let parsed: unknown;
+      try { parsed = JSON.parse(line); } catch { return; }
+      this.receive(fields(parsed));
+    });
+    child.stderr.resume();
+    child.stdin.on("error", () => { /* The process close event rejects in-flight requests. */ });
+    const closed = (error?: NodeJS.ErrnoException) => {
+      if (this.stopped) return;
+      this.stopped = true;
+      lines.close();
+      onClose();
+      const reason = new AgentError(
+        error?.code === "ENOENT" ? "Codex is not installed on PATH." : "The Codex app-server disconnected.",
+        503, error?.code === "ENOENT" ? "NOT_RUNNING" : "UNREACHABLE",
+      );
+      for (const waiter of this.waiting.values()) waiter.reject(reason);
+      this.waiting.clear();
+      for (const group of this.listeners.values()) {
+        for (const listener of group) listener({ type: "provider_disconnected", data: { message: reason.message } });
+      }
+      this.listeners.clear();
+      this.requests.clear();
+      this.active.clear();
+      this.loaded.clear();
+    };
+    child.once("error", closed);
+    child.once("close", () => closed());
+  }
+
+  private write(data: OpenFields): void {
+    if (this.stopped || !this.child.stdin.writable) throw new AgentError("Codex is disconnected.", 503, "UNREACHABLE");
+    this.child.stdin.write(JSON.stringify({ jsonrpc: "2.0", ...data }) + "\n");
+  }
+
+  async call(method: string, params: OpenFields = {}): Promise<OpenFields> {
+    const id = ++this.nextId;
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      const reply = await new Promise<OpenFields>((done, reject) => {
+        this.waiting.set(id, { done, reject });
+        timer = setTimeout(() => reject(new AgentError("Codex did not answer " + method + ".", 504, "RPC_TIMEOUT")), 15_000);
+        this.write({ id, method, params });
+      });
+      if (reply.error) {
+        const error = fields(reply.error);
+        throw new AgentError(string(error.message) ?? "Codex refused " + method + ".", 502, "CODEX_RPC_" + error.code);
+      }
+      return fields(reply.result);
+    } finally {
+      clearTimeout(timer);
+      this.waiting.delete(id);
+    }
+  }
+
+  async initialize(): Promise<void> {
+    await this.call("initialize", {
+      clientInfo: { name: "tracecraft", title: "Tracecraft", version: "0.2.0" },
+      capabilities: { experimentalApi: true },
+    });
+    this.write({ method: "initialized" });
+  }
+
+  resume(id: string): Promise<OpenFields> {
+    let loading = this.loaded.get(id);
+    if (!loading) {
+      loading = this.call("thread/resume", { threadId: id, excludeTurns: true }).catch((error) => {
+        this.loaded.delete(id);
+        throw error;
+      });
+      this.loaded.set(id, loading);
+    }
+    return loading;
+  }
+
+  register(id: string, reply: OpenFields): void {
+    this.loaded.set(id, Promise.resolve(reply));
+  }
+
+  private receive(reply: OpenFields): void {
+    const method = string(reply.method);
+    if (!method) {
+      if (typeof reply.id === "number") this.waiting.get(reply.id)?.done(reply);
+      return;
+    }
+    const params = fields(reply.params);
+    const thread = string(params.threadId) ?? string(fields(params.thread).id);
+    const turnId = string(fields(params.turn).id);
+    const id = reply.id;
+    if (typeof id === "string" || typeof id === "number") {
+      if (!thread || !approvalMethods.has(method)) {
+        this.write({ id, error: { code: -32601, message: "Unsupported client request." } });
+        return;
+      }
+      const event = { type: "approval_required", data: { method, request_id: id, params } };
+      this.requests.set(id, { thread, event });
+      this.publish(thread, event);
+      return;
+    }
+    if (!thread) return;
+    if (method === "turn/started" && turnId) this.active.set(thread, turnId);
+    if (method === "turn/completed" && turnId === this.active.get(thread)) this.active.delete(thread);
+    if (method === "serverRequest/resolved") {
+      const requestId = params.requestId;
+      if (typeof requestId === "number" || typeof requestId === "string") this.requests.delete(requestId);
+    }
+    if (method === "thread/closed") this.loaded.delete(thread);
+    this.publish(thread, { type: method, data: params });
+  }
+
+  private publish(thread: string, event: AgentEvent): void {
+    this.listeners.get(thread)?.forEach((listener) => listener(event));
+  }
+
+  pending(thread: string): AgentEvent[] {
+    return [...this.requests.values()].filter((value) => value.thread === thread).map((value) => value.event);
+  }
+
+  async watch(thread: string, signal: AbortSignal): Promise<EventSource> {
+    let group = this.listeners.get(thread);
+    if (!group) this.listeners.set(thread, group = new Set());
+    const subscribers = group;
+    let controller: ReadableStreamDefaultController<AgentEvent>;
+    const stream = new ReadableStream<AgentEvent>({ start(value) { controller = value; }, cancel: () => close() }, { highWaterMark: 256 });
+    const close = () => {
+      if (!subscribers.delete(listener)) return;
+      if (!subscribers.size) this.listeners.delete(thread);
+      signal.removeEventListener("abort", close);
+      try { controller.close(); } catch { /* A cancelled reader is already closed. */ }
+    };
+    const listener = (event: AgentEvent) => {
+      if ((controller.desiredSize ?? 0) <= 0) {
+        close();
+        return;
+      }
+      controller.enqueue(event);
+      if (event.type === "provider_disconnected") close();
+    };
+    subscribers.add(listener);
+    if (signal.aborted) close();
+    else {
+      signal.addEventListener("abort", close, { once: true });
+      for (const event of this.pending(thread)) listener(event);
+    }
+    return {
+      events: (async function* () {
+        const reader = stream.getReader();
+        try {
+          for (;;) {
+            const next = await reader.read();
+            if (next.done) return;
+            yield next.value;
+          }
+        } finally {
+          close();
+          reader.releaseLock();
+        }
+      })(),
+      close,
+    };
+  }
+
+  activeTurn(thread: string): string | undefined { return this.active.get(thread); }
+
+  respond(thread: string, requestId: RequestId, result: OpenFields): void {
+    if (this.requests.get(requestId)?.thread !== thread) {
+      throw new AgentError("Codex is no longer waiting for this request.", 409, "REQUEST_CLOSED");
+    }
+    this.write({ id: requestId, result });
+    this.requests.delete(requestId);
+  }
+
+  close(): void {
+    if (this.stopped || this.child.stdin.writableEnded) return;
+    this.child.stdin.end();
+    const child = this.child;
+    const force = setTimeout(() => {
+      if (child.exitCode !== null || child.signalCode !== null || !child.pid) return;
+      if (process.platform === "win32") {
+        const killer = spawn("taskkill.exe", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+        killer.once("error", () => child.kill());
+        killer.once("exit", () => child.kill());
+      } else {
+        child.kill("SIGKILL");
+      }
+    }, 1_000);
+    force.unref();
+    child.once("exit", () => clearTimeout(force));
+  }
+}
+
+export class CodexClient implements Connector {
+  private connection?: Promise<Rpc>;
+  private peer?: Rpc;
+
+  constructor(private readonly launch: CodexCommand = {
+    command: process.env.TRACECRAFT_CODEX_COMMAND ?? "codex", args: ["app-server"],
+  }) {}
+
+  private connect(): Promise<Rpc> {
+    this.connection ??= (async () => {
+      const child = spawn(this.launch.command, [...this.launch.args], { stdio: "pipe", windowsHide: true });
+      const rpc = new Rpc(child, () => {
+        if (this.peer === rpc) {
+          this.connection = undefined;
+          this.peer = undefined;
+        }
+      });
+      this.peer = rpc;
+      try {
+        await rpc.initialize();
+        return rpc;
+      } catch (error) {
+        rpc.close();
+        throw error;
+      }
+    })();
+    return this.connection;
+  }
+
+  async describe(cwd?: string): Promise<ProviderInfo> {
+    try {
+      const rpc = await this.connect();
+      const account = await rpc.call("account/read");
+      if (account.requiresOpenaiAuth && !account.account) {
+        return { provider: "codex", status: "auth_error", detail: "Sign in to the local Codex CLI." };
+      }
+      const [models, skills] = await Promise.all([
+        this.models(rpc),
+        this.skills(rpc, cwd),
+      ]);
+      return { provider: "codex", status: "ready", capabilities: { models, skills, permissions: [...policies] } };
+    } catch (error) {
+      const code = error instanceof AgentError ? error.code : "";
+      return { provider: "codex", status: code === "NOT_RUNNING" ? "not_running" : "unreachable",
+        detail: error instanceof Error ? error.message : undefined };
+    }
+  }
+
+  private async models(rpc: Rpc): Promise<unknown[]> {
+    let cursor: string | undefined;
+    const models: unknown[] = [];
+    do {
+      const page = await rpc.call("model/list", { cursor });
+      if (Array.isArray(page.data)) models.push(...page.data);
+      cursor = string(page.nextCursor);
+    } while (cursor);
+    return models;
+  }
+
+  private async skills(rpc: Rpc, cwd?: string): Promise<OpenFields[]> {
+    const { data } = await rpc.call("skills/list", { cwds: cwd ? [cwd] : [] });
+    return Array.isArray(data) ? data.flatMap((entry) => {
+      const { skills } = fields(entry);
+      return Array.isArray(skills) ? skills.map(fields) : [];
+    }) : [];
+  }
+
+  async create(input: ThreadCreate) {
+    const rpc = await this.connect();
+    const result = await rpc.call("thread/start", { ...options(input), cwd: input.cwd });
+    const info = fields(result.thread);
+    const id = string(info.id);
+    if (!id) throw new AgentError("Codex did not return a thread ID.", 502, "INVALID_AGENT_REPLY");
+    rpc.register(id, result);
+    return { id, title: string(info.name) };
+  }
+
+  async read(thread: AgentThread) {
+    const rpc = await this.connect();
+    const resumed = await rpc.resume(thread.native_id);
+    const history = await rpc.call("thread/turns/list", {
+      threadId: thread.native_id, limit: 20, sortDirection: "desc", itemsView: "full",
+    }).catch((error: unknown) => {
+      // A new conversation may not have saved its first rollout yet.
+      if (error instanceof AgentError && /rollout|no turns|not found/i.test(error.message)) return { data: [] };
+      throw error;
+    });
+    const active = Array.isArray(history.data)
+      ? history.data.map(fields).find((turn) => turn.status === "inProgress")
+      : undefined;
+    return { ...resumed, history, pending: rpc.pending(thread.native_id),
+      turn_id: rpc.activeTurn(thread.native_id) ?? string(active?.id) };
+  }
+
+  async send(thread: AgentThread, input: AgentMessage) {
+    if (input.interaction_mode === "policy-bounded") {
+      throw new AgentError("Codex accepts interactive messages through this bridge.", 400, "UNSUPPORTED_INTERACTION_MODE");
+    }
+    const rpc = await this.connect();
+    const resumed = await rpc.resume(thread.native_id);
+    const nativeInput: OpenFields[] = input.text ? [{ type: "text", text: input.text, text_elements: [] }] : [];
+    if (input.skill) {
+      const skills = await this.skills(rpc, string(resumed.cwd) ?? string(fields(resumed.thread).cwd));
+      const skill = skills.find((skill) => skill.name === input.skill || skill.path === input.skill);
+      if (!skill || !string(skill.path)) throw new AgentError("Codex Skill not found in this workspace.", 404, "SKILL_NOT_FOUND");
+      nativeInput.push({ type: "skill", name: skill.name, path: skill.path });
+    }
+    if (input.expected_turn_id) {
+      const result = await rpc.call("turn/steer", { threadId: thread.native_id, expectedTurnId: input.expected_turn_id, input: nativeInput });
+      return { run_id: string(result.turnId), turn_id: string(result.turnId), delivery: "steering", native: result };
+    }
+    const result = await rpc.call("turn/start", {
+      threadId: thread.native_id, input: nativeInput, ...options({ ...thread.config, ...input }), effort: input.reasoning_effort ?? thread.config.reasoning_effort,
+    });
+    const id = string(fields(result.turn).id);
+    return { run_id: id, turn_id: id, delivery: "started", native: result };
+  }
+
+  async watch(thread: AgentThread, signal: AbortSignal) {
+    const rpc = await this.connect();
+    await rpc.resume(thread.native_id);
+    return rpc.watch(thread.native_id, signal);
+  }
+
+  async config(_thread: AgentThread, input: AgentConfig) {
+    options(input);
+    return { applies_on: "next_turn" };
+  }
+
+  async stop(thread: AgentThread, runId?: string) {
+    const rpc = await this.connect();
+    const turnId = runId ?? rpc.activeTurn(thread.native_id) ?? (await this.read(thread)).turn_id;
+    if (!turnId) return { stopped: false };
+    await rpc.call("turn/interrupt", { threadId: thread.native_id, turnId });
+    return { stopped: true };
+  }
+
+  async respond(thread: AgentThread, requestId: RequestId, result: OpenFields) {
+    (await this.connect()).respond(thread.native_id, requestId, result);
+  }
+
+  close(): void { this.peer?.close(); }
+}

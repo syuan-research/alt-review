@@ -119,3 +119,59 @@ Discovery caches session summaries in the local SQLite index. File metadata inva
 HTML export excludes trashed Sources. A Code filter includes its descendants and keeps the full transcript of each matching Source for context. Source-scoped exports keep Memos linked to included Quotations. In Code-scoped exports, the Memo panel includes selected Code Memos and free Memos linked to selected evidence. Links outside the export are shown as unavailable.
 
 For a Staging suggestion with a Code ID, `approve` can use that Code. For a suggestion with only a Code name, the reviewer chooses an existing Code or explicitly creates one with `POST /codes`. Send its ID as `confirmed_code_id` to the decision endpoint. Successful Coding decisions append the confirmed Code while preserving prior Codes and the memo. For Undo, restore the returned `previous_coding`, or delete `applied_coding` if the decision created it, then retract the Staging decision.
+
+## Local Agent API
+
+The Tracecraft server connects to Alt Theory and Codex on the same machine. Agent
+conversation history stays with the provider. Tracecraft persists thread pointers,
+titles, recent activity, visibility and evidence references in a per-workspace
+SQLite database beside its local index. If the configured index is on OneDrive,
+the Agent database uses the default local cache directory instead. Coding
+proposals still go through the existing Tracecraft CLI and Staging workflow.
+
+| Route | Behavior |
+|---|---|
+| `GET /api/agent/providers` | Returns `{ providers }`. Entries have `provider`, `status`, and `capabilities` when ready. Pass `?project_slug=<slug>` for workspace Skills. Status is `ready`, `not_running`, `auth_error`, or `unreachable`. |
+| `GET /api/projects/:slug/agent/threads` | Returns `{ threads, last_provider }`, most recent first. `?discover=1` also finds native Alt Theory sessions linked to this project. |
+| `POST /api/projects/:slug/agent/threads` | Takes `provider` (`alt-theory` or `codex`) and optional `title`, `cwd`, `evidence_refs`, and configuration. For Alt Theory, `settings` also accepts its native draft fields. Returns `{ thread }` (201). |
+| `GET /api/projects/:slug/agent/threads/:threadId` | Reopens the native conversation, returning `{ thread, state }`. Provider state contains its available history and pending approvals. |
+| `POST /api/projects/:slug/agent/threads/:threadId/messages` | Takes `text` and optional `skill`, `model`, `reasoning_effort`, `approval_mode`, `visibility`, `evidence_refs`, `interaction_mode`, and `expected_turn_id`. Returns `{ run }` (202) or streams with `Accept: text/event-stream`. |
+| `GET /api/projects/:slug/agent/threads/:threadId/events` | Follow live events independently of the message request. Reconnect after reading current state. |
+| `POST /api/projects/:slug/agent/threads/:threadId/stop` | Stops the supplied `run_id` or the active run. |
+| `POST /api/projects/:slug/agent/threads/:threadId/respond` | Reply to a pending request with `{ request_id, response }` and receive 204. Use the provider's reply object. For Alt Theory's stopped `needs_human_input` run, send `{ run_id, text }` to start an interactive turn in the same session (202). |
+| `PATCH /api/projects/:slug/agent/threads/:threadId/config` | Set `model`, `reasoning_effort`, `approval_mode`, or `visibility` and receive `{ thread, state }`. Codex model, effort and approval choices apply on the next turn. |
+
+Use the gateway's `thread_id` in Tracecraft URLs. Each thread also returns the
+provider's `native_id` and `project_slug`. An evidence reference has `source_id`
+and optionally `turn_idx` and `quotation_id`. Its Source must belong to the
+project. Tracecraft puts these references into the prompt so the Agent can look
+them up. On a send, explicit `evidence_refs` replace the initial references for
+that message, including `[]` to clear them. `cwd` defaults to the project directory.
+
+Use the provider discovery response to pick model, effort and permission
+values. For Alt Theory, pass `model` as `{ provider, id }` or `"provider/id"`.
+Alt Theory supports `visibility: "visible" | "background"` both in Tracecraft
+and in its own list. Codex accepts a model ID and keeps visibility in the
+Tracecraft list. Codex routes its native approval policy `untrusted`,
+`on-request`, `on-failure` or `never` to app-server.
+Codex writes resumable history after the first message. A newly created Codex
+thread can be used immediately while its app-server is running.
+
+SSE frames use the event name and a JSON envelope
+`{ thread_id, provider, data }`. The POST stream emits `accepted` first, then
+relays events until the started or steered run ends. For a queued receipt,
+follow progress via the GET stream. Alt Theory sends `session`
+snapshots, `approval_required` and `needs_human_input`, among its other native
+events. Use its `approvalId` for a live reply with `accept`, `choice`, or
+`text`. `needs_human_input` can arrive before `run_interrupted`. Wait for the
+run to settle before submitting the answer. Codex forwards native methods
+such as `item/agentMessage/delta` and `turn/completed`. Its `approval_required`
+frame contains the native `method`, `request_id` and `params`; return the same
+`request_id` with the method's result object. Disconnecting closes that
+subscription. Use `/stop` to interrupt the Agent.
+
+Alt Theory publishes its current port and Bearer token in
+`~/.alt-theory/data/instance.json` (or under `ALT_THEORY_DATA_DIR`). Use
+`TRACECRAFT_ALT_THEORY_INSTANCE` to point at a different file. Tracecraft keeps
+the token at the backend. Codex uses `codex app-server` and the user's existing
+Codex configuration. `TRACECRAFT_CODEX_COMMAND` may specify another executable.
