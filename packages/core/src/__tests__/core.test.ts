@@ -725,17 +725,17 @@ describe("@tracecraft/core WP1 acceptance suite", () => {
   });
 
   it("reanchors cross-paragraph, cross-heading, and cross-list-item Markdown selections without fallback warnings", () => {
-    const raw = "## 第一节\n\n第一段结尾。\n\n- 列表一\n- 列表二\n";
+    const raw = "## 第一节\n\n第一段结尾。\n\n- 列表一\n    - 缩进子列表二\n- 列表三\n";
     const crossList = reanchorTextSpan(raw, {
       kind: "text_span",
       block_id: "b1",
-      exact: "第一段结尾。列表一列表二",
+      exact: "第一段结尾。列表一缩进子列表二列表三",
       prefix: "第一节",
       suffix: "",
       occurrence: 0,
     });
     expect(crossList.matched).toBe(true);
-    expect(raw.slice(crossList.start_offset, crossList.end_offset)).toContain("列表二");
+    expect(raw.slice(crossList.start_offset, crossList.end_offset)).toContain("列表三");
 
     const crossHeading = reanchorTextSpan(raw, {
       kind: "text_span",
