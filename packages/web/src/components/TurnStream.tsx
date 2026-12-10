@@ -156,8 +156,8 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
       if (!memoFocused) setMemoDraft(coding.memo);
     }, [coding.memo, memoFocused]);
 
-    // Auto-grow Segment Memo textarea: 1-line when empty & idle; 3-line compact preview when idle;
-    // 0.42s hover or click/focus expands up to 220px scrollable max-height (unified with All-tab cards).
+    // Auto-grow Segment Memo textarea: 1-line when empty & idle; ~4-line compact preview when idle;
+    // 0.42s hover or click/focus expands up to 280px scrollable max-height (unified with All-tab cards).
     React.useLayoutEffect(() => {
       const el = memoRef.current;
       if (!el) return;
@@ -168,9 +168,9 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
       }
       el.style.height = "auto";
       const natural = el.scrollHeight;
-      const isLong = natural > 66;
+      const isLong = natural > 84;
       setMemoOverflowing(isLong);
-      const cap = memoFocused || memoHoverExpanded ? 220 : 62;
+      const cap = memoFocused || memoHoverExpanded ? 280 : 80;
       el.style.height = `${Math.max(24, Math.min(cap, natural))}px`;
     }, [memoDraft, memoFocused, memoHoverExpanded]);
 
