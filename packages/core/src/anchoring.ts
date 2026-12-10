@@ -112,6 +112,7 @@ function normalizeCompactWithMap(raw: string): { norm: string; rawOffsets: numbe
   let norm = "";
   const rawOffsets: number[] = [];
   let lineStart = true;
+  let inFence: { char: string; len: number } | null = null;
 
   for (let i = 0; i < raw.length; i++) {
     const ch = raw[i];
@@ -121,17 +122,30 @@ function normalizeCompactWithMap(raw: string): { norm: string; rawOffsets: numbe
     }
     if (lineStart) {
       const rest = raw.slice(i);
-      const fenceLine = rest.match(/^[ \t]*(?:`{3,}|~{3,})[^\r\n]*/);
+      const fenceLine = rest.match(/^[ \t]*(`{3,}|~{3,})([^\r\n]*)/);
       if (fenceLine) {
-        i += fenceLine[0].length - 1;
-        lineStart = false;
-        continue;
+        const marker = fenceLine[1];
+        const trailing = fenceLine[2];
+        if (!inFence) {
+          inFence = { char: marker[0], len: marker.length };
+          i += fenceLine[0].length - 1;
+          lineStart = false;
+          continue;
+        }
+        if (marker[0] === inFence.char && marker.length >= inFence.len && trailing.trim() === "") {
+          inFence = null;
+          i += fenceLine[0].length - 1;
+          lineStart = false;
+          continue;
+        }
       }
-      const m = rest.match(/^[ \t]*(?:#{1,6}[ \t]+|(?:>[ \t]*)+|[-*+][ \t]+|\d+\.[ \t]+)/);
-      if (m) {
-        i += m[0].length - 1;
-        lineStart = false;
-        continue;
+      if (!inFence) {
+        const m = rest.match(/^[ \t]*(?:#{1,6}[ \t]+|(?:>[ \t]*)+|[-*+][ \t]+|\d+\.[ \t]+)/);
+        if (m) {
+          i += m[0].length - 1;
+          lineStart = false;
+          continue;
+        }
       }
       if (!/[ \t]/.test(ch)) {
         lineStart = false;

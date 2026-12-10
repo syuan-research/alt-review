@@ -166,6 +166,10 @@ async function api(
   const method = req.method;
   const query = url.searchParams;
 
+  if (service === "health" && !slug && method === "GET") {
+    json(res, 200, { ok: true, data_root: store.dataRoot, pid: process.pid });
+    return;
+  }
   if (service === "search" && !slug && method === "GET") {
     const project = query.get("project") ?? undefined;
     const limit = query.get("limit");

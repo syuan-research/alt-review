@@ -938,13 +938,17 @@ describe("@tracecraft/core WP1 acceptance suite", () => {
     expect(activeEx).toHaveLength(1);
     expect(activeEx[0].source_id).toBe(migrated.meta.source_id);
 
-    // Roll back via the auto-created backup snapshot -> old quotations & Memo links restore cleanly!
-    await store.restoreSnapshot("mig-proj", migrated.migration!.backup_snapshot_id);
+    // Roll back via the auto-created backup snapshot -> old source revives, new source trashes, Memo links restore!
+    const rollbackRes = await store.restoreSnapshot("mig-proj", migrated.migration!.backup_snapshot_id);
+    expect(rollbackRes.trashed_referenced_sources).toHaveLength(0);
+    expect(store.getSourceMeta("mig-proj", oldSrc.meta.source_id).trashed_at ?? null).toBeNull();
+    expect(store.getSourceMeta("mig-proj", migrated.meta.source_id).trashed_at).toBeTruthy();
+    expect(store.listSourceMetas("mig-proj").map((s) => s.source_id)).toEqual([oldSrc.meta.source_id]);
+    expect(store.listCodings("mig-proj", oldSrc.meta.source_id)).toHaveLength(2);
     const restoredMemo = store.getMemo("mig-proj", memo.memo_id);
     expect(restoredMemo.markdown).toContain(q1.quotation.quotation_id);
 
     // Also test saveImportedSource with update_policy: "fork_migrate" when text was deleted -> unmatched graceful fallback
-    await store.restoreSource("mig-proj", oldSrc.meta.source_id);
     const diverged = await store.saveImportedSource({
       project_slug: "mig-proj",
       title: "单块旧笔记",
@@ -963,5 +967,302 @@ describe("@tracecraft/core WP1 acceptance suite", () => {
     const divDetail = store.getSourceDetail("mig-proj", diverged.meta.source_id);
     expect(divDetail.quotations.filter((q) => !q.anchor.matched)).toHaveLength(1);
     expect(divDetail.quotations.filter((q) => q.anchor.matched)).toHaveLength(1);
+  });
+
+  it("handles Codex review regressions: duplicate split spans, partial multi_span unmatch, block_range edges, mark tombstones, snapshot target diff, fenced # comments, and stale split undo", async () => {
+    // P2-4: fenced code block with `# comment` is NOT stripped as a Markdown heading
+    const pyMd = "Intro text.\n\n```python\n# comment\nx = 1\n```\n\nOutro text.\n";
+    const pyAnchor = reanchorTextSpan(pyMd, {
+      kind: "text_span",
+      block_id: "b1",
+      exact: "Intro text.# commentx = 1Outro text.",
+      prefix: "",
+      suffix: "",
+      occurrence: 0,
+    });
+    expect(pyAnchor.matched).toBe(true);
+    expect(pyMd.slice(pyAnchor.start_offset, pyAnchor.end_offset)).toContain("# comment");
+
+    await store.initProject("Codex Regressions", { slug: "codex-reg" });
+    const code = await store.addCode("codex-reg", { name: "回归验证", color: "#556e8c" });
+
+    // P1-2: Duplicate sentence where occurrence #1 is split across new blocks and occurrence #2 stays intact in one block
+    const dupSentence = "重复的论点前半段加上重复的论点后半段";
+    const dupRaw = `甲段上下文：${dupSentence}。甲段收尾。\n\n乙段上下文：${dupSentence}。乙段收尾。\n`;
+    const dupSrc = await store.saveImportedSource({
+      project_slug: "codex-reg",
+      title: "重复句测试",
+      harness: "markdown",
+      content_kind: "document",
+      source_identity_kind: "content",
+      raw_ref: { path: "/tmp/dup-note.md", original_path: "/tmp/dup-note.md" },
+      blocks: [{ block_id: "b1", turn_idx: 1, kind: "message", role: "user", content: dupRaw }],
+    });
+    const firstPos = dupRaw.indexOf(dupSentence);
+    await store.upsertCoding("codex-reg", {
+      source_id: dupSrc.meta.source_id,
+      target: buildTextSpanAnchor(dupRaw, firstPos, firstPos + dupSentence.length, "b1"),
+      code_ids: [code.code_id],
+      memo: "标的是第一处",
+    });
+    // Cut right inside occurrence #1 (pure re-segmentation)
+    const cutAt = dupRaw.indexOf("加上");
+    const dupMig = await store.forkMigrateSourceBlocks("codex-reg", dupSrc.meta.source_id, {
+      blocks: [
+        { block_id: "b1", turn_idx: 1, kind: "message", role: "user", content: dupRaw.slice(0, cutAt) },
+        { block_id: "b2", turn_idx: 2, kind: "message", role: "user", content: dupRaw.slice(cutAt) },
+      ],
+    });
+    expect(dupMig.migration!.unmatched_quotations).toBe(0);
+    const dupDetail = store.getSourceDetail("codex-reg", dupMig.meta.source_id);
+    expect(dupDetail.quotations[0].target.kind).toBe("multi_span");
+    if (dupDetail.quotations[0].target.kind === "multi_span") {
+      expect(dupDetail.quotations[0].target.segments.map((s) => s.block_id)).toEqual(["b1", "b2"]);
+    }
+    // Also verify edited text (not pure re-seg): context still prefers split occurrence #1 over intact occurrence #2
+    const editedDup = await store.saveImportedSource({
+      project_slug: "codex-reg",
+      title: "重复句测试",
+      harness: "markdown",
+      content_kind: "document",
+      source_identity_kind: "content",
+      raw_ref: { path: "/tmp/dup-note.md", original_path: "/tmp/dup-note.md" },
+      update_policy: "fork_migrate", // P2-3: no target_source_id -> resolves via original_path!
+      blocks: [
+        { block_id: "b1", turn_idx: 1, kind: "message", role: "user", content: dupRaw.slice(0, cutAt) },
+        { block_id: "b2", turn_idx: 2, kind: "message", role: "user", content: dupRaw.slice(cutAt) + "\n追加编辑。" },
+      ],
+    });
+    expect(editedDup.migration).toBeDefined();
+    expect(editedDup.migration!.unmatched_quotations).toBe(0);
+    const editedDetail = store.getSourceDetail("codex-reg", editedDup.meta.source_id);
+    expect(editedDetail.quotations[0].target.kind).toBe("multi_span");
+
+    // P2-3: explicit fork_migrate with no matching source throws NOT_FOUND instead of silent blank create
+    await expect(
+      store.saveImportedSource({
+        project_slug: "codex-reg",
+        title: "未知文件",
+        harness: "markdown",
+        content_kind: "document",
+        source_identity_kind: "content",
+        raw_ref: { path: "/tmp/never-imported.md" },
+        update_policy: "fork_migrate",
+        blocks: [{ block_id: "b1", turn_idx: 1, kind: "message", role: "user", content: "全新文件" }],
+      }),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+
+    // P1-3: multi_span partial unmatch (deleted A + live B into 1 block) keeps B intact and flags unmatched;
+    // AND non-contiguous matched segments with newly inserted text between them do NOT swallow the inserted text
+    const msSrc = await store.saveImportedSource({
+      project_slug: "codex-reg",
+      title: "多段碰撞测试",
+      harness: "markdown",
+      content_kind: "document",
+      source_identity_kind: "content",
+      blocks: [
+        { block_id: "b1", turn_idx: 1, kind: "message", role: "user", content: "证据A内容在这里。" },
+        { block_id: "b2", turn_idx: 2, kind: "message", role: "user", content: "证据B内容在这里。" },
+      ],
+    });
+    await store.upsertCoding("codex-reg", {
+      source_id: msSrc.meta.source_id,
+      target: {
+        kind: "multi_span",
+        segments: [
+          buildTextSpanAnchor("证据A内容在这里。", 0, 5, "b1"),
+          buildTextSpanAnchor("证据B内容在这里。", 0, 5, "b2"),
+        ],
+      },
+      code_ids: [code.code_id],
+    });
+    const partialMig = await store.forkMigrateSourceBlocks("codex-reg", msSrc.meta.source_id, {
+      blocks: [{ block_id: "b1", turn_idx: 1, kind: "message", role: "user", content: "只剩下证据B内容在这里。" }],
+      trash_old_source: false,
+    });
+    expect(partialMig.migration!.unmatched_quotations).toBe(1);
+    const partialDetail = store.getSourceDetail("codex-reg", partialMig.meta.source_id);
+    expect(partialDetail.quotations[0].target.kind).toBe("text_span");
+    if (partialDetail.quotations[0].target.kind === "text_span") {
+      expect(partialDetail.quotations[0].target.exact).toBe("证据B内容");
+    }
+    expect(partialDetail.quotations[0].anchor.matched).toBe(false);
+
+    const insertedMig = await store.forkMigrateSourceBlocks("codex-reg", msSrc.meta.source_id, {
+      blocks: [
+        {
+          block_id: "b1",
+          turn_idx: 1,
+          kind: "message",
+          role: "user",
+          content: "证据A内容在这里。中间插入了一整段全新无关文字。证据B内容在这里。",
+        },
+      ],
+    });
+    expect(insertedMig.migration!.unmatched_quotations).toBe(1);
+    const insertedDetail = store.getSourceDetail("codex-reg", insertedMig.meta.source_id);
+    if (insertedDetail.quotations[0].target.kind === "text_span") {
+      expect(insertedDetail.quotations[0].target.exact).not.toContain("全新无关文字");
+    }
+
+    // P1-4: block_range spans full split range [b2..b3] and never upgrades unmatched block_range to whole_source
+    const brSrc = await store.saveImportedSource({
+      project_slug: "codex-reg",
+      title: "块范围迁移测试",
+      harness: "markdown",
+      content_kind: "document",
+      source_identity_kind: "content",
+      blocks: [
+        { block_id: "b1", turn_idx: 1, kind: "message", role: "user", content: "首段引导。" },
+        {
+          block_id: "b2",
+          turn_idx: 2,
+          kind: "message",
+          role: "user",
+          content: "中段开头" + "甲".repeat(140) + "中段后半" + "乙".repeat(140) + "中段结尾。",
+        },
+        { block_id: "b3", turn_idx: 3, kind: "message", role: "user", content: "尾段总结。" },
+      ],
+    });
+    await store.upsertCoding("codex-reg", {
+      source_id: brSrc.meta.source_id,
+      target: { kind: "block_range", start_block_id: "b2", end_block_id: "b2" },
+      code_ids: [code.code_id],
+    });
+    const brMig = await store.forkMigrateSourceBlocks("codex-reg", brSrc.meta.source_id, {
+      blocks: [
+        { block_id: "b1", turn_idx: 1, kind: "message", role: "user", content: "首段引导。" },
+        { block_id: "b2a", turn_idx: 2, kind: "message", role: "user", content: "中段开头" + "甲".repeat(140) },
+        { block_id: "b2b", turn_idx: 3, kind: "message", role: "user", content: "中段后半" + "乙".repeat(140) + "中段结尾。" },
+        { block_id: "b3", turn_idx: 4, kind: "message", role: "user", content: "尾段总结。" },
+      ],
+      trash_old_source: false,
+    });
+    expect(brMig.migration!.unmatched_quotations).toBe(0);
+    const brDetail = store.getSourceDetail("codex-reg", brMig.meta.source_id);
+    expect(brDetail.quotations[0].target).toEqual({ kind: "block_range", start_block_id: "b2a", end_block_id: "b2b" });
+
+    const brLost = await store.forkMigrateSourceBlocks("codex-reg", brSrc.meta.source_id, {
+      blocks: [{ block_id: "x1", turn_idx: 1, kind: "message", role: "user", content: "全部改写毫无保留。" }],
+    });
+    expect(brLost.migration!.unmatched_quotations).toBe(1);
+    const brLostDetail = store.getSourceDetail("codex-reg", brLost.meta.source_id);
+    expect(brLostDetail.quotations[0].target.kind).toBe("block_range");
+    expect(brLostDetail.quotations[0].anchor.matched).toBe(false);
+
+    // P2-1: snapshot cherry-pick import detects target-only diff on multi_span (overwrite + stage/approve)
+    const snapSrc = await store.saveImportedSource({
+      project_slug: "codex-reg",
+      title: "快照目标差异",
+      harness: "codex",
+      source_identity_kind: "native",
+      native_session_id: "snap-target-1",
+      blocks: [
+        { block_id: "s1", turn_idx: 1, kind: "message", role: "user", content: "第一段话。" },
+        { block_id: "s2", turn_idx: 2, kind: "message", role: "assistant", content: "第二段话。" },
+        { block_id: "s3", turn_idx: 3, kind: "message", role: "user", content: "第三段话。" },
+      ],
+    });
+    const threeSegTarget = {
+      kind: "multi_span" as const,
+      segments: [
+        buildTextSpanAnchor("第一段话。", 0, 4, "s1"),
+        buildTextSpanAnchor("第二段话。", 0, 4, "s2"),
+        buildTextSpanAnchor("第三段话。", 0, 4, "s3"),
+      ],
+    };
+    const twoSegTarget = {
+      kind: "multi_span" as const,
+      segments: threeSegTarget.segments.slice(0, 2),
+    };
+    const snapCod = await store.upsertCoding("codex-reg", {
+      source_id: snapSrc.meta.source_id,
+      target: threeSegTarget,
+      code_ids: [code.code_id],
+      memo: "原三段",
+    });
+    const snap3 = await store.saveSnapshot("codex-reg", { name: "three-segs" });
+    await store.updateQuotationTarget("codex-reg", snapCod.quotation.quotation_id, twoSegTarget);
+
+    // Stage conflict surfaces incoming_target and approval restores 3 segments
+    const stagedImp = await store.importFromSnapshot("codex-reg", {
+      snapshot_id: snap3.snapshot_id,
+      source_ids: [snapSrc.meta.source_id],
+      conflict_policy: "stage",
+    });
+    expect(stagedImp.staged_conflicts).toBe(1);
+    expect(stagedImp.skipped_identical).toBe(0);
+    const pendingStg = store.listStagingItems("codex-reg", { source_id: snapSrc.meta.source_id, status: "pending" });
+    await store.decideStagingItem("codex-reg", pendingStg[0].staging_id, { action: "approve" });
+    expect(store.listQuotations("codex-reg", snapSrc.meta.source_id)[0].target).toEqual(threeSegTarget);
+
+    // Trim again and verify overwrite also restores 3 segments
+    await store.updateQuotationTarget("codex-reg", snapCod.quotation.quotation_id, twoSegTarget);
+    const overwriteImp = await store.importFromSnapshot("codex-reg", {
+      snapshot_id: snap3.snapshot_id,
+      source_ids: [snapSrc.meta.source_id],
+      conflict_policy: "overwrite",
+    });
+    expect(overwriteImp.overwritten_codings).toBe(1);
+    expect(overwriteImp.skipped_identical).toBe(0);
+    expect(store.listQuotations("codex-reg", snapSrc.meta.source_id)[0].target).toEqual(threeSegTarget);
+
+    // P2-2: Fork & Migrate carries imported-marks ledger tombstones so excluded Alt Theory marks never resurrect
+    const snapBeforeMarks = await store.saveSnapshot("codex-reg", { name: "before-marks" });
+    const impMarks1 = await store.importMarksBatch("codex-reg", snapSrc.meta.source_id, [
+      {
+        origin_mark_id: "mark_excluded_1",
+        target: buildTextSpanAnchor("第一段话。", 0, 4, "s1"),
+        tags: [],
+        memo: "外部书签",
+      },
+    ]);
+    expect(impMarks1).toBe(1);
+    await store.restoreSnapshot("codex-reg", snapBeforeMarks.snapshot_id);
+    // Re-importing on old source is blocked by ledger (0 imported)
+    const impMarks2 = await store.importMarksBatch("codex-reg", snapSrc.meta.source_id, [
+      {
+        origin_mark_id: "mark_excluded_1",
+        target: buildTextSpanAnchor("第一段话。", 0, 4, "s1"),
+        tags: [],
+        memo: "外部书签",
+      },
+    ]);
+    expect(impMarks2).toBe(0);
+    const markMig = await store.forkMigrateSourceBlocks("codex-reg", snapSrc.meta.source_id, {
+      blocks: [
+        { block_id: "s1", turn_idx: 1, kind: "message", role: "user", content: "第一段话。修订版。" },
+        { block_id: "s2", turn_idx: 2, kind: "message", role: "assistant", content: "第二段话。" },
+      ],
+    });
+    const impMarksAfterMig = await store.importMarksBatch("codex-reg", markMig.meta.source_id, [
+      {
+        origin_mark_id: "mark_excluded_1",
+        target: buildTextSpanAnchor("第一段话。修订版。", 0, 4, "s1"),
+        tags: [],
+        memo: "外部书签",
+      },
+    ]);
+    expect(impMarksAfterMig).toBe(0);
+
+    // P2-5: undoSplitQuotation rejects stale undo with CONFLICT when right half got a Key Case or new Coding
+    const spQuot = await store.upsertCoding("codex-reg", {
+      source_id: markMig.meta.source_id,
+      target: buildTextSpanAnchor("第一段话。修订版。", 0, 9, "s1"),
+      code_ids: [code.code_id],
+    });
+    const spRes = await store.splitQuotation("codex-reg", spQuot.quotation.quotation_id, {
+      split_offset: 5,
+      coding_policy: "keep_left",
+    });
+    await store.upsertExemplar("codex-reg", {
+      code_id: code.code_id,
+      quotation_id: spRes.right.quotation_id,
+      role: "typical",
+      rationale: "后续标记为典型案例",
+    });
+    await expect(store.undoSplitQuotation("codex-reg", spRes.undo_record)).rejects.toMatchObject({
+      code: "CONFLICT",
+    });
   });
 });

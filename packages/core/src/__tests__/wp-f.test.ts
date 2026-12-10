@@ -66,7 +66,7 @@ it("splits a repeated text span at the selected occurrence and keeps the left ev
     quotation_id: result.right.quotation_id, code_ids: coding.code_ids, memo: coding.memo, fields: coding.fields,
   });
   expect(result.codings.right?.coding_id).not.toBe(coding.coding_id);
-  expect(result.undo_record).toEqual({ quotation: quote, coding, right_quotation_id: result.right.quotation_id });
+  expect(result.undo_record).toMatchObject({ quotation: quote, coding, right_quotation_id: result.right.quotation_id });
   expect(store.resolveMemoLinks(project, memo.markdown)).toMatchObject([{ quotation_id: quote.quotation_id, status: "active" }]);
   expect(store.listExemplars(project)).toEqual([exemplar]);
   expect(store.getSourceAnnotations(project, sourceId).quotations.map((item) => item.anchor.start_offset)).toEqual([start, start + 5]);

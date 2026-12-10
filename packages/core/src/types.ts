@@ -362,4 +362,10 @@ export interface SnapshotMeta {
   code_count: number;
   coding_count: number;
   staging_count: number;
+  /** Recorded ONLY on auto-backups taken before Fork & Migrate so restoring rolls back source visibility too. */
+  migration_rollback?: {
+    old_source_id: string;
+    new_source_id: string;
+    old_trashed_at: string | null;
+  };
 }

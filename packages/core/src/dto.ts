@@ -79,7 +79,15 @@ export interface SplitQuotationResult {
   left: AnchoredQuotationDto;
   right: AnchoredQuotationDto;
   codings: { left: Coding | null; right: Coding | null };
-  undo_record: { quotation: Quotation; coding: Coding | null; right_quotation_id: string };
+  undo_record: {
+    quotation: Quotation;
+    coding: Coding | null;
+    right_quotation_id: string;
+    split_updated_at?: string;
+    left_target?: QuotationTarget;
+    right_target?: QuotationTarget;
+    right_coding_id?: string | null;
+  };
 }
 
 export interface SourceAnnotationsDto {
