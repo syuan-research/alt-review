@@ -774,7 +774,8 @@ export const App: React.FC = () => {
       setGlobalDragOver(false);
       if (!activeSlug || importDialogOpen) return;
       const dt = e.dataTransfer;
-      if (!dt || (dt.files.length === 0 && dt.items.length === 0)) return;
+      if (!dt || !dt.types.includes("Files")) return;
+      if (dt.files.length === 0 && dt.items.length === 0) return;
       try {
         const archiveRaw =
           projects.find((p) => p.slug === activeSlug)?.fields?.archive_raw !== false;
@@ -1814,16 +1815,48 @@ export const App: React.FC = () => {
   }, [codePicker]);
 
   const handleDropCodeOnQuotation = useCallback(
-    async (quotationId: string, codeId: string, mode: "append" | "replace") => {
+    async (
+      quotationId: string,
+      codeId: string,
+      mode: "append" | "replace" | "remove",
+      replaceCodeId?: string,
+    ) => {
       const existing = codingByQuotation.get(quotationId);
       if (!existing) return;
       const codeName = codeMap.get(codeId)?.name ?? codeId;
-      const nextIds =
-        mode === "replace"
-          ? [codeId]
-          : existing.code_ids.includes(codeId)
-            ? existing.code_ids
-            : [...existing.code_ids, codeId];
+      let nextIds: string[];
+      if (mode === "remove") {
+        if (!existing.code_ids.includes(codeId)) {
+          showToast(`该片段未包含「${codeName}」`);
+          return;
+        }
+        nextIds = existing.code_ids.filter((id) => id !== codeId);
+        await handleUpdateCodingInline(existing, { code_ids: nextIds });
+        showToast(`已从片段移除编码「${codeName}」`);
+        return;
+      }
+      if (mode === "replace") {
+        if (replaceCodeId && existing.code_ids.includes(replaceCodeId)) {
+          const oldName = codeMap.get(replaceCodeId)?.name ?? replaceCodeId;
+          const mapped = existing.code_ids.map((id) => (id === replaceCodeId ? codeId : id));
+          nextIds = Array.from(new Set(mapped));
+          if (
+            nextIds.length === existing.code_ids.length &&
+            nextIds.every((id, i) => id === existing.code_ids[i])
+          ) {
+            showToast(`该位置已是「${codeName}」`);
+            return;
+          }
+          await handleUpdateCodingInline(existing, { code_ids: nextIds });
+          showToast(`已将「${oldName}」替换为「${codeName}」`);
+          return;
+        }
+        nextIds = [codeId];
+      } else {
+        nextIds = existing.code_ids.includes(codeId)
+          ? existing.code_ids
+          : [...existing.code_ids, codeId];
+      }
       if (
         nextIds.length === existing.code_ids.length &&
         nextIds.every((id, i) => id === existing.code_ids[i])
@@ -1835,6 +1868,37 @@ export const App: React.FC = () => {
       showToast(mode === "replace" ? `已将片段编码替换为「${codeName}」` : `已为片段追加编码「${codeName}」`);
     },
     [codingByQuotation, codeMap, handleUpdateCodingInline, showToast],
+  );
+
+  const handleDropCodeOnPending = useCallback(
+    async (codeId: string) => {
+      if (!activeSlug || !activeSourceId || !pendingSelection || pendingSelection.truncatedBlockId) {
+        return;
+      }
+      const codeName = codeMap.get(codeId)?.name ?? codeId;
+      try {
+        const res = await api.upsertCoding(activeSlug, {
+          source_id: activeSourceId,
+          target: pendingSelection.target,
+          code_ids: [codeId],
+          memo: "",
+        });
+        setPendingSelection(null);
+        setActiveQuotationId(res.quotation.quotation_id);
+        pushUndo({
+          label: `撤销编码「${codeName}」`,
+          undo: async () => {
+            await api.deleteCoding(activeSlug, res.coding.coding_id);
+            await refreshLight(activeSlug, activeSourceId);
+          },
+        });
+        await refreshLight(activeSlug, activeSourceId);
+        showToast(`已为选区添加编码「${codeName}」`);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "拖入编码失败", true);
+      }
+    },
+    [activeSlug, activeSourceId, pendingSelection, codeMap, pushUndo, refreshLight, showToast],
   );
 
   const handleInsertIntoMemo = useCallback((quotationId: string) => {
@@ -3038,7 +3102,10 @@ export const App: React.FC = () => {
                       onClickQuotation={handleClickQuotation}
                       onClickQuotationBadge={handleClickQuotationBadge}
                       onFocusMarginQuotation={handleFocusMarginQuotation}
-                      onDropCodeOnQuotation={(qid, cid, mode) => void handleDropCodeOnQuotation(qid, cid, mode)}
+                      onDropCodeOnQuotation={(qid, cid, mode, replaceCid) =>
+                        void handleDropCodeOnQuotation(qid, cid, mode, replaceCid)
+                      }
+                      onDropCodeOnPending={(cid) => void handleDropCodeOnPending(cid)}
                       onResizeQuotation={handleResizeQuotation}
                       onResizingChange={handleResizingChange}
                       onHoverTurn={setHoveredTurn}
@@ -3150,7 +3217,9 @@ export const App: React.FC = () => {
         onFocusQuotation={(qid) => handleClickQuotation(qid)}
         onJumpTurn={jumpToTurn}
         onHoverTurn={setHoveredTurn}
-        onDropCodeOnQuotation={(qid, cid, mode) => void handleDropCodeOnQuotation(qid, cid, mode)}
+        onDropCodeOnQuotation={(qid, cid, mode, replaceCid) =>
+          void handleDropCodeOnQuotation(qid, cid, mode, replaceCid)
+        }
         onInsertIntoMemo={handleInsertIntoMemo}
         annotations={allAnnotations}
         quotationMap={quotationMap}
@@ -3192,6 +3261,23 @@ export const App: React.FC = () => {
           }}
           onMouseDown={(e) => e.preventDefault()}
           onClick={(e) => e.stopPropagation()}
+          onDragOver={(e) => {
+            if (!e.dataTransfer.types.includes("application/x-tracecraft-code")) return;
+            e.preventDefault();
+            e.stopPropagation();
+            e.dataTransfer.dropEffect = "copy";
+          }}
+          onDrop={(e) => {
+            const cid =
+              e.dataTransfer.getData("application/x-tracecraft-code") ||
+              (e.dataTransfer.getData("text/plain").trim().startsWith("code_")
+                ? e.dataTransfer.getData("text/plain").trim()
+                : "");
+            if (!cid) return;
+            e.preventDefault();
+            e.stopPropagation();
+            void handleDropCodeOnPending(cid);
+          }}
         >
           {pendingSelection.truncatedBlockId ? (
             <button

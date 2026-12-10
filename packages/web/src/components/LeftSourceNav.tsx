@@ -68,6 +68,8 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
     const [outlineOpen, setOutlineOpen] = useState(true);
     const [filter, setFilter] = useState<SourceFilter>("all");
     const [searchText, setSearchText] = useState("");
+    const [filterOpen, setFilterOpen] = useState(false);
+    const filterGrabStartRef = useRef<{ y: number; dragged: boolean } | null>(null);
 
     // Inline forms (ZERO window.prompt)
     const [showNewProj, setShowNewProj] = useState(false);
@@ -335,7 +337,7 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
         onWidthChange={onWidthChange}
         foldLabel="轨迹与大纲"
         testId="left-col-1"
-        idleDim={!searchText && !showNewProj && !menuOpen && !srcCtxMenu && !newGroupTarget}
+        idleDim={!searchText && !filterOpen && !showNewProj && !menuOpen && !srcCtxMenu && !newGroupTarget}
       >
         {/* Dedicated Project Bar: project switcher + project settings gear menu + subtle fold button */}
         <div className="proj-header-bar" ref={menuRef}>
@@ -476,15 +478,65 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
           </form>
         )}
 
-        {/* Module 1: Sources (clean single-line header with only high-frequency Import) */}
+        {/* Module 1: Sources (clean single-line header + collapsible pinned filter panel) */}
         <section className={`mod${sourcesOpen ? "" : " collapsed"}`}>
           <div className="mod-head" onClick={() => setSourcesOpen((v) => !v)}>
             <div className="mod-head-l">
               <ChevronIcon open={sourcesOpen} />
               <span>轨迹</span>
               <span className="mod-cnt">{sources.length}</span>
+              {!filterOpen && (filter !== "all" || searchText.trim() !== "") && (
+                <span
+                  className="src-filter-active-pill"
+                  data-testid="source-filter-active-pill"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setFilterOpen(true);
+                  }}
+                  title="当前已开启筛选（点击展开）"
+                >
+                  <span>
+                    {filter === "unreviewed"
+                      ? "未看"
+                      : filter === "in_progress"
+                        ? "审阅中"
+                        : filter === "reviewed"
+                          ? "已看"
+                          : filter === "deferred"
+                            ? "暂缓"
+                            : filter === "drift"
+                              ? "复核"
+                              : "筛选中"}
+                  </span>
+                  <button
+                    type="button"
+                    className="src-filter-clear"
+                    aria-label="清空筛选"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setFilter("all");
+                      setSearchText("");
+                    }}
+                  >
+                    ×
+                  </button>
+                </span>
+              )}
             </div>
             <div className="mod-ops" onClick={(e) => e.stopPropagation()}>
+              <button
+                type="button"
+                className={`micro-btn${filterOpen || filter !== "all" || searchText.trim() ? " active" : ""}`}
+                data-testid="toggle-source-filter-btn"
+                onClick={() => {
+                  if (!sourcesOpen) setSourcesOpen(true);
+                  setFilterOpen((v) => !v);
+                }}
+                title={filterOpen ? "收起筛选区" : "展开搜索与状态筛选"}
+                aria-label="切换筛选区"
+              >
+                筛选
+              </button>
               <button
                 type="button"
                 className="micro-btn"
@@ -501,41 +553,79 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
             </div>
           </div>
 
-          <div className="mod-body">
-            {sources.length > 0 && (
-              <>
+          {sourcesOpen && filterOpen && (
+            <div className="src-filter-panel" data-testid="source-filter-panel">
+              {sources.length > 0 && (
                 <div className="flat-bar">
                   <input
                     className="flat-input"
                     placeholder="筛选标题 / harness…"
                     value={searchText}
                     onChange={(e) => setSearchText(e.target.value)}
+                    autoFocus
                   />
                 </div>
-              </>
-            )}
+              )}
 
-            <div className="filter-strip">
-              {(
-                [
-                  ["all", "全部"],
-                  ["unreviewed", "未看"],
-                  ["in_progress", "审阅中"],
-                  ["reviewed", "已看"],
-                  ["deferred", "暂缓"],
-                  ["drift", "复核"],
-                ] as const
-              ).map(([k, lbl]) => (
-                <button
-                  key={k}
-                  type="button"
-                  className={`filter-chip${filter === k ? " active" : ""}`}
-                  onClick={() => setFilter(k)}
-                >
-                  {lbl}
-                </button>
-              ))}
+              <div className="filter-strip">
+                {(
+                  [
+                    ["all", "全部"],
+                    ["unreviewed", "未看"],
+                    ["in_progress", "审阅中"],
+                    ["reviewed", "已看"],
+                    ["deferred", "暂缓"],
+                    ["drift", "复核"],
+                  ] as const
+                ).map(([k, lbl]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    className={`filter-chip${filter === k ? " active" : ""}`}
+                    onClick={() => setFilter(k)}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                className="agent-cfg-fold-bar"
+                data-testid="source-filter-fold-bar"
+                onPointerDown={(e) => {
+                  if (e.button !== 0) return;
+                  filterGrabStartRef.current = { y: e.clientY, dragged: false };
+                  e.currentTarget.setPointerCapture?.(e.pointerId);
+                }}
+                onPointerMove={(e) => {
+                  const st = filterGrabStartRef.current;
+                  if (!st || st.dragged) return;
+                  if (e.clientY - st.y <= -8) {
+                    st.dragged = true;
+                    setFilterOpen(false);
+                  }
+                }}
+                onPointerUp={() => {
+                  const st = filterGrabStartRef.current;
+                  if (st && !st.dragged) filterGrabStartRef.current = null;
+                }}
+                onClick={() => {
+                  if (filterGrabStartRef.current?.dragged) {
+                    filterGrabStartRef.current = null;
+                    return;
+                  }
+                  filterGrabStartRef.current = null;
+                  setFilterOpen(false);
+                }}
+                title="点击或上拉收起筛选区"
+                aria-label="收起筛选区"
+              >
+                <span className="agent-cfg-fold-pill" />
+              </button>
             </div>
+          )}
+
+          <div className="mod-body">
 
             {newGroupTarget && (
               <form

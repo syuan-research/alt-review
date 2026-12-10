@@ -65,7 +65,8 @@ interface RightRailProps {
   onDropCodeOnQuotation?: (
     quotationId: string,
     codeId: string,
-    mode: "append" | "replace",
+    mode: "append" | "replace" | "remove",
+    replaceCodeId?: string,
   ) => void;
   onInsertIntoMemo?: (quotationId: string) => void;
   annotations: TurnAnnotationItem[];

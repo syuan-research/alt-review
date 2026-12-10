@@ -26,6 +26,32 @@ export interface ProjectedBlockSpan {
   disableResize?: boolean;
 }
 
+export type CodeDropMode = "append" | "replace" | "remove";
+
+function isCodeDragEvent(e: React.DragEvent): boolean {
+  return e.dataTransfer.types.includes("application/x-tracecraft-code");
+}
+
+function readDraggedCodeId(e: React.DragEvent): string {
+  const custom = e.dataTransfer.getData("application/x-tracecraft-code");
+  if (custom) return custom;
+  const plain = e.dataTransfer.getData("text/plain").trim();
+  return plain.startsWith("code_") ? plain : "";
+}
+
+function resolveDropMode(e: React.DragEvent): CodeDropMode {
+  if (e.altKey) return "replace";
+  if (e.shiftKey) return "remove";
+  return "append";
+}
+
+function dropHoverClass(mode: CodeDropMode | undefined): string {
+  if (mode === "replace") return " drop-code-replace";
+  if (mode === "remove") return " drop-code-remove";
+  if (mode === "append") return " drop-code-hover";
+  return "";
+}
+
 interface HighlightedTextProps {
   blockId?: string;
   text: string;
@@ -36,7 +62,13 @@ interface HighlightedTextProps {
   quotationMetaMap?: Map<string, QuotationHighlightMeta>;
   onClickQuotation: (quotationId: string, allQuotationIds?: string[], anchorRect?: DOMRect) => void;
   onClickQuotationBadge?: (quotationId: string, anchorRect: DOMRect) => void;
-  onDropCodeOnQuotation?: (quotationId: string, codeId: string, mode: "append" | "replace") => void;
+  onDropCodeOnQuotation?: (
+    quotationId: string,
+    codeId: string,
+    mode: CodeDropMode,
+    replaceCodeId?: string,
+  ) => void;
+  onDropCodeOnPending?: (codeId: string) => void;
   onResizeQuotation?: (quotationId: string, newTarget: TextSpanTarget) => Promise<void>;
   onResizingChange?: (resizing: boolean) => void;
 }
@@ -160,15 +192,21 @@ interface RenderCtx {
   spanEndsMap: Map<string, number>;
   badgeAllowedIds: Set<string>;
   resizeDisabledIds: Set<string>;
-  dragHoverQid: string | null;
-  setDragHoverQid: (qid: string | null) => void;
+  dragHoverTarget: { key: string; mode: CodeDropMode } | null;
+  setDragHoverTarget: (t: { key: string; mode: CodeDropMode } | null) => void;
   canResize: boolean;
   onStartHandleDrag: (qid: string, edge: "start" | "end", e: React.PointerEvent<HTMLSpanElement>) => void;
   onClickQuotation: (quotationId: string, allQuotationIds?: string[], anchorRect?: DOMRect) => void;
   scheduleMarkClick: (quotationId: string, allQuotationIds: string[], anchorRect: DOMRect) => void;
   cancelMarkClick: () => void;
   onClickQuotationBadge?: (quotationId: string, anchorRect: DOMRect) => void;
-  onDropCodeOnQuotation?: (quotationId: string, codeId: string, mode: "append" | "replace") => void;
+  onDropCodeOnQuotation?: (
+    quotationId: string,
+    codeId: string,
+    mode: CodeDropMode,
+    replaceCodeId?: string,
+  ) => void;
+  onDropCodeOnPending?: (codeId: string) => void;
 }
 
 function renderSegmentMark(
@@ -180,8 +218,31 @@ function renderSegmentMark(
   const hasPending = seg.spans.some((s) => s.kind === "pending");
   const savedIds = seg.spans.filter((s) => s.kind === "saved").map((s) => s.id);
   if (hasPending && savedIds.length === 0) {
+    const isPendingHover = ctx.dragHoverTarget?.key === "__pending__";
     return (
-      <mark key={key} className="pending-highlight">
+      <mark
+        key={key}
+        className={`pending-highlight${isPendingHover ? " drop-code-hover" : ""}`}
+        onDragOver={(e) => {
+          if (!ctx.onDropCodeOnPending || !isCodeDragEvent(e)) return;
+          e.preventDefault();
+          e.stopPropagation();
+          e.dataTransfer.dropEffect = "copy";
+          if (!isPendingHover) ctx.setDragHoverTarget({ key: "__pending__", mode: "append" });
+        }}
+        onDragLeave={() => {
+          if (ctx.dragHoverTarget?.key === "__pending__") ctx.setDragHoverTarget(null);
+        }}
+        onDrop={(e) => {
+          if (!ctx.onDropCodeOnPending) return;
+          const codeId = readDraggedCodeId(e);
+          if (!codeId) return;
+          e.preventDefault();
+          e.stopPropagation();
+          ctx.setDragHoverTarget(null);
+          ctx.onDropCodeOnPending(codeId);
+        }}
+      >
         {seg.text}
       </mark>
     );
@@ -215,13 +276,16 @@ function renderSegmentMark(
       if (!qMeta || qMeta.codes.length === 0) continue;
       for (const c of qMeta.codes) {
         const label = ctx.codeLabelMode === "short" ? shortCodeLabel(c.name) : c.name;
+        const badgeHoverKey = `badge:${qid}:${c.id}`;
+        const badgeHoverMode =
+          ctx.dragHoverTarget?.key === badgeHoverKey ? ctx.dragHoverTarget.mode : undefined;
         endingBadges.push(
           <span
             key={`badge-${qid}-${c.id}`}
-            className="code-inline-badge"
+            className={`code-inline-badge${dropHoverClass(badgeHoverMode)}`}
             data-code-badge="1"
             data-testid={`inline-code-badge-${qid}`}
-            title={`编码：${c.name}`}
+            title={`编码：${c.name}（拖入编码：默认追加 · Alt 替换此码 · Shift 移除）`}
             style={{
               background: hexToSoftBg(c.color, 0.14),
               color: c.color,
@@ -235,6 +299,32 @@ function renderSegmentMark(
               } else {
                 ctx.onClickQuotation(qid, [qid], rect);
               }
+            }}
+            onDragOver={(e) => {
+              if (!ctx.onDropCodeOnQuotation || !isCodeDragEvent(e)) return;
+              e.preventDefault();
+              e.stopPropagation();
+              const mode = resolveDropMode(e);
+              e.dataTransfer.dropEffect = mode === "append" ? "copy" : "move";
+              if (
+                ctx.dragHoverTarget?.key !== badgeHoverKey ||
+                ctx.dragHoverTarget?.mode !== mode
+              ) {
+                ctx.setDragHoverTarget({ key: badgeHoverKey, mode });
+              }
+            }}
+            onDragLeave={() => {
+              if (ctx.dragHoverTarget?.key === badgeHoverKey) ctx.setDragHoverTarget(null);
+            }}
+            onDrop={(e) => {
+              if (!ctx.onDropCodeOnQuotation) return;
+              const codeId = readDraggedCodeId(e);
+              if (!codeId) return;
+              e.preventDefault();
+              e.stopPropagation();
+              const mode = resolveDropMode(e);
+              ctx.setDragHoverTarget(null);
+              ctx.onDropCodeOnQuotation(qid, codeId, mode, mode === "replace" ? c.id : undefined);
             }}
           >
             {label}
@@ -285,7 +375,7 @@ function renderSegmentMark(
       )}
       <mark
         className={`span-hl span-depth-${depth}${isActive ? " active-hl" : ""}${hasPending ? " has-pending" : ""}${
-          ctx.dragHoverQid === primaryId ? " drop-code-hover" : ""
+          ctx.dragHoverTarget?.key === `mark:${primaryId}` ? dropHoverClass(ctx.dragHoverTarget.mode) : ""
         }`}
         style={inlineStyle}
         data-qid={primaryId}
@@ -306,24 +396,44 @@ function renderSegmentMark(
           ctx.cancelMarkClick();
         }}
         onDragOver={(e) => {
-          if (!ctx.onDropCodeOnQuotation) return;
-          if (!e.dataTransfer.types.includes("application/x-tracecraft-code")) return;
+          if (hasPending && ctx.onDropCodeOnPending && !ctx.onDropCodeOnQuotation) {
+            if (!isCodeDragEvent(e)) return;
+            e.preventDefault();
+            e.stopPropagation();
+            e.dataTransfer.dropEffect = "copy";
+            if (ctx.dragHoverTarget?.key !== `mark:${primaryId}`) {
+              ctx.setDragHoverTarget({ key: `mark:${primaryId}`, mode: "append" });
+            }
+            return;
+          }
+          if (!ctx.onDropCodeOnQuotation || !isCodeDragEvent(e)) return;
           e.preventDefault();
           e.stopPropagation();
-          e.dataTransfer.dropEffect = e.altKey ? "move" : "copy";
-          if (ctx.dragHoverQid !== primaryId) ctx.setDragHoverQid(primaryId);
+          const mode = resolveDropMode(e);
+          e.dataTransfer.dropEffect = mode === "append" ? "copy" : "move";
+          if (
+            ctx.dragHoverTarget?.key !== `mark:${primaryId}` ||
+            ctx.dragHoverTarget?.mode !== mode
+          ) {
+            ctx.setDragHoverTarget({ key: `mark:${primaryId}`, mode });
+          }
         }}
         onDragLeave={() => {
-          if (ctx.dragHoverQid === primaryId) ctx.setDragHoverQid(null);
+          if (ctx.dragHoverTarget?.key === `mark:${primaryId}`) ctx.setDragHoverTarget(null);
         }}
         onDrop={(e) => {
-          if (!ctx.onDropCodeOnQuotation) return;
-          const codeId = e.dataTransfer.getData("application/x-tracecraft-code");
+          const codeId = readDraggedCodeId(e);
           if (!codeId) return;
           e.preventDefault();
           e.stopPropagation();
-          ctx.setDragHoverQid(null);
-          ctx.onDropCodeOnQuotation(primaryId, codeId, e.altKey ? "replace" : "append");
+          ctx.setDragHoverTarget(null);
+          if (hasPending && ctx.onDropCodeOnPending && !e.altKey && !e.shiftKey) {
+            ctx.onDropCodeOnPending(codeId);
+            return;
+          }
+          if (!ctx.onDropCodeOnQuotation) return;
+          const mode = resolveDropMode(e);
+          ctx.onDropCodeOnQuotation(primaryId, codeId, mode);
         }}
       >
         {seg.text}
@@ -441,10 +551,11 @@ export const MarkdownText: React.FC<HighlightedTextProps> = React.memo(
     onClickQuotation,
     onClickQuotationBadge,
     onDropCodeOnQuotation,
+    onDropCodeOnPending,
     onResizeQuotation,
     onResizingChange,
   }) => {
-    const [dragHoverQid, setDragHoverQid] = useState<string | null>(null);
+    const [dragHoverTarget, setDragHoverTarget] = useState<{ key: string; mode: CodeDropMode } | null>(null);
     const [dragPreview, setDragPreview] = useState<{
       quotationId: string;
       start: number;
@@ -665,8 +776,8 @@ export const MarkdownText: React.FC<HighlightedTextProps> = React.memo(
       spanEndsMap,
       badgeAllowedIds,
       resizeDisabledIds,
-      dragHoverQid,
-      setDragHoverQid,
+      dragHoverTarget,
+      setDragHoverTarget,
       canResize: Boolean(onResizeQuotation),
       onStartHandleDrag: handleStartHandleDrag,
       onClickQuotation,
@@ -674,6 +785,7 @@ export const MarkdownText: React.FC<HighlightedTextProps> = React.memo(
       cancelMarkClick,
       onClickQuotationBadge,
       onDropCodeOnQuotation,
+      onDropCodeOnPending,
     };
 
     const sliceSpansForLine = (lineStart: number, lineLen: number): HighlightSpan[] => {

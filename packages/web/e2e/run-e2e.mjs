@@ -964,6 +964,46 @@ try {
     "CodeTree must never dim on idle",
   );
 
+  // Collapsible pinned Source filter panel (collapsed by default, expands pinned above list, shows active pill when collapsed)
+  assert.equal(await page.getByTestId("source-filter-panel").count(), 0, "Source filter panel must be collapsed by default");
+  await page.getByTestId("toggle-source-filter-btn").click();
+  await page.getByTestId("source-filter-panel").waitFor();
+  await page.getByTestId("source-filter-panel").getByRole("button", { name: "未看" }).click();
+  await page.getByTestId("source-filter-fold-bar").click();
+  await page.getByTestId("source-filter-active-pill").waitFor();
+  await page.getByTestId("source-filter-active-pill").getByRole("button", { name: "清空筛选" }).click();
+  assert.equal(await page.getByTestId("source-filter-active-pill").count(), 0, "Clearing active filter pill must remove it");
+
+  // Drag code from CodeTree onto freshly selected text (pending-highlight) to code immediately
+  await page.evaluate(() => {
+    const p = document.querySelector("#turn-2 .t-prose");
+    const w = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
+    let n;
+    while ((n = w.nextNode())) {
+      if (n.textContent && n.textContent.includes("无损迁移")) {
+        const idx = n.textContent.indexOf("无损迁移");
+        const range = document.createRange();
+        range.setStart(n, idx);
+        range.setEnd(n, idx + 4);
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+        p.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+        break;
+      }
+    }
+  });
+  await page.locator("#turn-2 mark.pending-highlight").waitFor();
+  await page.evaluate(({ cid }) => {
+    const target = document.querySelector("#turn-2 mark.pending-highlight");
+    const dt = new DataTransfer();
+    dt.setData("application/x-tracecraft-code", cid);
+    dt.setData("text/plain", cid);
+    target.dispatchEvent(new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer: dt }));
+    target.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt }));
+  }, { cid: code1.code_id });
+  await page.waitForFunction(() => document.querySelectorAll("#turn-2 mark.span-hl").length >= 1);
+
   assert.equal(consoleErrors.length, 0, `Console errors: ${consoleErrors.join("; ")}`);
   assert.equal(pageErrors.length, 0, `Page errors: ${pageErrors.join("; ")}`);
   assert.equal(dialogEvents.length, 0, `Browser dialogs triggered: ${dialogEvents.join("; ")}`);

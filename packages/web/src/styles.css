@@ -3724,3 +3724,57 @@ mark.pending-highlight {
 .agent-think-body {
   cursor: pointer;
 }
+
+/* Collapsible pinned Source filter panel (never scrolls/clips half-way) */
+.src-filter-panel {
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--hairline-soft);
+  background: var(--panel);
+  padding-bottom: 2px;
+}
+
+.src-filter-active-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 5px;
+  height: 17px;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--steel);
+  background: var(--steel-soft);
+  border: 1px solid rgba(70, 106, 148, 0.28);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.src-filter-clear {
+  font-size: 11px;
+  line-height: 1;
+  color: var(--steel);
+  padding: 0 1px;
+  cursor: pointer;
+}
+
+.src-filter-clear:hover {
+  color: var(--ink);
+}
+
+/* Drag-drop coding visual modes: Append (blue), Alt Replace (ochre), Shift Remove (red dashed) */
+.drop-code-replace {
+  outline: 2px solid var(--c-ochre) !important;
+  outline-offset: 1px;
+  background: rgba(196, 138, 58, 0.14) !important;
+}
+
+.drop-code-remove {
+  outline: 2px dashed var(--c-red) !important;
+  outline-offset: 1px;
+  background: rgba(168, 74, 66, 0.12) !important;
+}
+
+.code-inline-badge.drop-code-hover,
+.wc-chips .chip.drop-code-hover {
+  outline: 2px solid var(--steel);
+  outline-offset: 1px;
+}

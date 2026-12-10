@@ -60,7 +60,8 @@ interface InlineNoteCardProps {
   onDropCodeOnQuotation?: (
     quotationId: string,
     codeId: string,
-    mode: "append" | "replace",
+    mode: "append" | "replace" | "remove",
+    replaceCodeId?: string,
   ) => void;
   onOpenCodePicker: (target: QuotationTarget, existingQuotationId: string, anchorRect: DOMRect) => void;
 }
@@ -98,7 +99,8 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
         }
       };
     }, []);
-    const [dropHover, setDropHover] = useState(false);
+    const [dropHoverMode, setDropHoverMode] = useState<"append" | "replace" | "remove" | null>(null);
+    const [chipDropHover, setChipDropHover] = useState<{ cid: string; mode: "append" | "replace" | "remove" } | null>(null);
     const [addingField, setAddingField] = useState(false);
     const [fieldKey, setFieldKey] = useState("");
     const [fieldVal, setFieldVal] = useState("");
@@ -228,9 +230,26 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
 
     const fullExcerptTooltip = quotationExcerpt(quotation.target) || undefined;
 
+    const readDraggedCode = (e: React.DragEvent): string => {
+      const custom = e.dataTransfer.getData("application/x-tracecraft-code");
+      if (custom) return custom;
+      const plain = e.dataTransfer.getData("text/plain").trim();
+      return plain.startsWith("code_") ? plain : "";
+    };
+    const dropModeOf = (e: React.DragEvent): "append" | "replace" | "remove" =>
+      e.altKey ? "replace" : e.shiftKey ? "remove" : "append";
+    const cardDropCls =
+      dropHoverMode === "replace"
+        ? " drop-code-replace"
+        : dropHoverMode === "remove"
+          ? " drop-code-remove"
+          : dropHoverMode === "append"
+            ? " drop-code-hover"
+            : "";
+
     return (
       <div
-        className={`wc-note${activeQuotationId === quotation.quotation_id ? " active-note" : ""}${dropHover ? " drop-code-hover" : ""}`}
+        className={`wc-note${activeQuotationId === quotation.quotation_id ? " active-note" : ""}${cardDropCls}`}
         onMouseEnter={() => {
           const turnIdx = targetFirstTurn(quotation.target, blockToTurn);
           if (turnIdx !== null) onHoverTurn?.(turnIdx);
@@ -240,26 +259,25 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
           if (!onDropCodeOnQuotation) return;
           if (!e.dataTransfer.types.includes("application/x-tracecraft-code")) return;
           e.preventDefault();
-          e.dataTransfer.dropEffect = e.altKey ? "move" : "copy";
-          if (!dropHover) setDropHover(true);
+          const mode = dropModeOf(e);
+          e.dataTransfer.dropEffect = mode === "append" ? "copy" : "move";
+          if (dropHoverMode !== mode) setDropHoverMode(mode);
         }}
         onDragLeave={(e) => {
           if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-            setDropHover(false);
+            setDropHoverMode(null);
+            setChipDropHover(null);
           }
         }}
         onDrop={(e) => {
-          setDropHover(false);
+          setDropHoverMode(null);
+          setChipDropHover(null);
           if (!onDropCodeOnQuotation) return;
-          const codeId = e.dataTransfer.getData("application/x-tracecraft-code");
+          const codeId = readDraggedCode(e);
           if (!codeId) return;
           e.preventDefault();
           e.stopPropagation();
-          onDropCodeOnQuotation(
-            quotation.quotation_id,
-            codeId,
-            e.altKey ? "replace" : "append",
-          );
+          onDropCodeOnQuotation(quotation.quotation_id, codeId, dropModeOf(e));
         }}
         onClick={(e) => {
           e.stopPropagation();
@@ -276,11 +294,55 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
             const node = codeMap.get(cid);
             const chipTitle = node
               ? node.definition
-                ? `${node.name}\n${node.definition}`
-                : node.name
+                ? `${node.name}\n${node.definition}\n（拖入编码：默认追加 · Alt 替换此码 · Shift 移除）`
+                : `${node.name}（拖入编码：默认追加 · Alt 替换此码 · Shift 移除）`
               : cid;
+            const cHover = chipDropHover?.cid === cid ? chipDropHover.mode : null;
+            const cHoverCls =
+              cHover === "replace"
+                ? " drop-code-replace"
+                : cHover === "remove"
+                  ? " drop-code-remove"
+                  : cHover === "append"
+                    ? " drop-code-hover"
+                    : "";
             return (
-              <span key={cid} className="chip" title={chipTitle}>
+              <span
+                key={cid}
+                className={`chip${cHoverCls}`}
+                title={chipTitle}
+                onDragOver={(e) => {
+                  if (!onDropCodeOnQuotation) return;
+                  if (!e.dataTransfer.types.includes("application/x-tracecraft-code")) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  const mode = dropModeOf(e);
+                  e.dataTransfer.dropEffect = mode === "append" ? "copy" : "move";
+                  setDropHoverMode(null);
+                  if (chipDropHover?.cid !== cid || chipDropHover?.mode !== mode) {
+                    setChipDropHover({ cid, mode });
+                  }
+                }}
+                onDragLeave={() => {
+                  if (chipDropHover?.cid === cid) setChipDropHover(null);
+                }}
+                onDrop={(e) => {
+                  setDropHoverMode(null);
+                  setChipDropHover(null);
+                  if (!onDropCodeOnQuotation) return;
+                  const codeId = readDraggedCode(e);
+                  if (!codeId) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  const mode = dropModeOf(e);
+                  onDropCodeOnQuotation(
+                    quotation.quotation_id,
+                    codeId,
+                    mode,
+                    mode === "replace" ? cid : undefined,
+                  );
+                }}
+              >
                 <span className="code-dot" style={{ background: node?.color || "var(--steel)" }} />
                 <span className="chip-lbl">{node?.name ?? cid}</span>
                 <button
@@ -835,8 +897,10 @@ interface BlockViewProps {
   onDropCodeOnQuotation?: (
     quotationId: string,
     codeId: string,
-    mode: "append" | "replace",
+    mode: "append" | "replace" | "remove",
+    replaceCodeId?: string,
   ) => void;
+  onDropCodeOnPending?: (codeId: string) => void;
   onResizeQuotation?: (quotationId: string, newTarget: TextSpanTarget) => Promise<void>;
   onResizingChange?: (resizing: boolean) => void;
   onClickQuotation: (qid: string, allQids?: string[], anchorRect?: DOMRect) => void;
@@ -857,6 +921,7 @@ const BlockView: React.FC<BlockViewProps> = React.memo(
     codeLabelMode,
     quotationMetaMap,
     onDropCodeOnQuotation,
+    onDropCodeOnPending,
     onResizeQuotation,
     onResizingChange,
     onClickQuotation,
@@ -1027,6 +1092,7 @@ const BlockView: React.FC<BlockViewProps> = React.memo(
           codeLabelMode={codeLabelMode}
           quotationMetaMap={quotationMetaMap}
           onDropCodeOnQuotation={onDropCodeOnQuotation}
+          onDropCodeOnPending={onDropCodeOnPending}
           onResizeQuotation={onResizeQuotation}
           onResizingChange={onResizingChange}
           onClickQuotation={onClickQuotation}
@@ -1074,8 +1140,10 @@ interface TurnRowProps {
   onDropCodeOnQuotation?: (
     quotationId: string,
     codeId: string,
-    mode: "append" | "replace",
+    mode: "append" | "replace" | "remove",
+    replaceCodeId?: string,
   ) => void;
+  onDropCodeOnPending?: (codeId: string) => void;
   onResizeQuotation?: (quotationId: string, newTarget: TextSpanTarget) => Promise<void>;
   onResizingChange?: (resizing: boolean) => void;
   onHoverTurn?: (turnIdx: number | null) => void;
@@ -1129,6 +1197,7 @@ export const TurnRow: React.FC<TurnRowProps> = React.memo(
     onClickQuotationBadge,
     onFocusMarginQuotation,
     onDropCodeOnQuotation,
+    onDropCodeOnPending,
     onResizeQuotation,
     onResizingChange,
     onHoverTurn,
@@ -1413,6 +1482,7 @@ export const TurnRow: React.FC<TurnRowProps> = React.memo(
                 codeLabelMode={codeLabelMode}
                 quotationMetaMap={quotationMetaMap}
                 onDropCodeOnQuotation={onDropCodeOnQuotation}
+                onDropCodeOnPending={onDropCodeOnPending}
                 onResizeQuotation={onResizeQuotation}
                 onResizingChange={onResizingChange}
                 onClickQuotation={onClickQuotation}
