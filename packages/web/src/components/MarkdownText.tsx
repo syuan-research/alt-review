@@ -1,6 +1,9 @@
-import React, { useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AnchoredQuotationDto, TextSpanTarget } from "@tracecraft/core";
 import {
+  buildTextSpanFromBlockOffsets,
+  caretOffsetFromPointInBlock,
+  collectFilteredBlockText,
   locateTextSpanInText,
   sliceTextWithHighlights,
   type HighlightSpan,
@@ -14,6 +17,7 @@ export interface QuotationHighlightMeta {
 }
 
 interface HighlightedTextProps {
+  blockId?: string;
   text: string;
   quotations: AnchoredQuotationDto[];
   pendingSpan: TextSpanTarget | null;
@@ -22,6 +26,8 @@ interface HighlightedTextProps {
   quotationMetaMap?: Map<string, QuotationHighlightMeta>;
   onClickQuotation: (quotationId: string, allQuotationIds?: string[], anchorRect?: DOMRect) => void;
   onDropCodeOnQuotation?: (quotationId: string, codeId: string, mode: "append" | "replace") => void;
+  onResizeQuotation?: (quotationId: string, newTarget: TextSpanTarget) => Promise<void>;
+  onResizingChange?: (resizing: boolean) => void;
 }
 
 interface MarkdownBlock {
@@ -139,15 +145,18 @@ interface RenderCtx {
   activeQuotationId: string | null;
   codeLabelMode: CodeLabelDisplayMode;
   quotationMetaMap?: Map<string, QuotationHighlightMeta>;
+  spanStartsMap: Map<string, number>;
   spanEndsMap: Map<string, number>;
   dragHoverQid: string | null;
   setDragHoverQid: (qid: string | null) => void;
+  canResize: boolean;
+  onStartHandleDrag: (qid: string, edge: "start" | "end", e: React.PointerEvent<HTMLSpanElement>) => void;
   onClickQuotation: (quotationId: string, allQuotationIds?: string[], anchorRect?: DOMRect) => void;
   onDropCodeOnQuotation?: (quotationId: string, codeId: string, mode: "append" | "replace") => void;
 }
 
 function renderSegmentMark(
-  seg: { text: string; spans: HighlightSpan[]; absEnd: number },
+  seg: { text: string; spans: HighlightSpan[]; absStart: number; absEnd: number },
   key: React.Key,
   ctx: RenderCtx,
 ): React.ReactNode {
@@ -222,8 +231,35 @@ function renderSegmentMark(
         }
       : undefined;
 
+  const activeId = ctx.activeQuotationId;
+  const activeColor =
+    (activeId ? ctx.quotationMetaMap?.get(activeId)?.codes[0]?.color : undefined) ||
+    primaryColor ||
+    "var(--steel)";
+  const showStartHandle =
+    ctx.canResize &&
+    activeId !== null &&
+    savedIds.includes(activeId) &&
+    ctx.spanStartsMap.get(activeId) === seg.absStart;
+  const showEndHandle =
+    ctx.canResize &&
+    activeId !== null &&
+    savedIds.includes(activeId) &&
+    ctx.spanEndsMap.get(activeId) === seg.absEnd;
+
   return (
     <React.Fragment key={key}>
+      {showStartHandle && activeId && (
+        <span
+          className="hl-drag-handle start"
+          data-hl-handle="start"
+          data-testid={`hl-handle-start-${activeId}`}
+          style={{ ["--handle-color" as string]: activeColor }}
+          title="左右拖动以扩大或缩小高亮起点"
+          onPointerDown={(e) => ctx.onStartHandleDrag(activeId, "start", e)}
+          onClick={(e) => e.stopPropagation()}
+        />
+      )}
       <mark
         className={`span-hl span-depth-${depth}${isActive ? " active-hl" : ""}${hasPending ? " has-pending" : ""}${
           ctx.dragHoverQid === primaryId ? " drop-code-hover" : ""
@@ -262,6 +298,17 @@ function renderSegmentMark(
       >
         {seg.text}
       </mark>
+      {showEndHandle && activeId && (
+        <span
+          className="hl-drag-handle end"
+          data-hl-handle="end"
+          data-testid={`hl-handle-end-${activeId}`}
+          style={{ ["--handle-color" as string]: activeColor }}
+          title="左右拖动以扩大或缩小高亮终点"
+          onPointerDown={(e) => ctx.onStartHandleDrag(activeId, "end", e)}
+          onClick={(e) => e.stopPropagation()}
+        />
+      )}
       {endingBadges}
     </React.Fragment>
   );
@@ -329,9 +376,10 @@ function renderInlineWithMarks(
     const segs = sliceTextWithHighlights(run.text, localSpans);
     let offsetInRun = 0;
     const content = segs.map((seg, sIdx) => {
-      const absEnd = lineAbsStart + run.start + offsetInRun + seg.text.length;
+      const absStart = lineAbsStart + run.start + offsetInRun;
+      const absEnd = absStart + seg.text.length;
       offsetInRun += seg.text.length;
-      return renderSegmentMark({ ...seg, absEnd }, sIdx, ctx);
+      return renderSegmentMark({ ...seg, absStart, absEnd }, sIdx, ctx);
     });
 
     const key = `${keyPrefix}-${rIdx}`;
@@ -353,6 +401,7 @@ function visibleTextOfInline(text: string): string {
  */
 export const MarkdownText: React.FC<HighlightedTextProps> = React.memo(
   ({
+    blockId,
     text,
     quotations,
     pendingSpan,
@@ -361,8 +410,23 @@ export const MarkdownText: React.FC<HighlightedTextProps> = React.memo(
     quotationMetaMap,
     onClickQuotation,
     onDropCodeOnQuotation,
+    onResizeQuotation,
+    onResizingChange,
   }) => {
     const [dragHoverQid, setDragHoverQid] = useState<string | null>(null);
+    const [dragPreview, setDragPreview] = useState<{
+      quotationId: string;
+      start: number;
+      end: number;
+    } | null>(null);
+    const cleanupDragRef = useRef<(() => void) | null>(null);
+
+    useEffect(() => {
+      return () => {
+        cleanupDragRef.current?.();
+      };
+    }, []);
+
     const blocks = useMemo(() => parseMarkdownBlocks(text), [text]);
 
     // Build flattened visible text map across blocks so spans (including cross-paragraph/list) match cleanly
@@ -375,19 +439,33 @@ export const MarkdownText: React.FC<HighlightedTextProps> = React.memo(
           lineOffsets.push(combined.length);
           const vis = blk.type === "code" ? line : visibleTextOfInline(line);
           combined += vis;
-          if (lIdx < blk.lines.length - 1) combined += "\n";
+          if (lIdx < blk.lines.length - 1 && blk.type !== "ul" && blk.type !== "ol") {
+            combined += "\n";
+          }
         });
         offsets.push({ blockIdx: bIdx, lineOffsets });
       });
       return { blockOffsets: offsets, flatVisible: combined };
     }, [blocks]);
 
-    const { allSpans, spanEndsMap, unmatchedLocalQuotations } = useMemo(() => {
+    const { allSpans, spanStartsMap, spanEndsMap, unmatchedLocalQuotations } = useMemo(() => {
       const spans: HighlightSpan[] = [];
+      const starts = new Map<string, number>();
       const ends = new Map<string, number>();
       const unmatched: AnchoredQuotationDto[] = [];
       for (const q of quotations) {
         if (q.target.kind !== "text_span") continue;
+        if (dragPreview && dragPreview.quotationId === q.quotation_id) {
+          spans.push({
+            start: dragPreview.start,
+            end: dragPreview.end,
+            id: q.quotation_id,
+            kind: "saved",
+          });
+          starts.set(q.quotation_id, dragPreview.start);
+          ends.set(q.quotation_id, dragPreview.end);
+          continue;
+        }
         const loc = locateTextSpanInText(flatVisible, q.target);
         if (loc) {
           spans.push({
@@ -396,6 +474,7 @@ export const MarkdownText: React.FC<HighlightedTextProps> = React.memo(
             id: q.quotation_id,
             kind: "saved",
           });
+          starts.set(q.quotation_id, loc.start);
           ends.set(q.quotation_id, loc.end);
         } else if (q.anchor.matched) {
           unmatched.push(q);
@@ -412,16 +491,122 @@ export const MarkdownText: React.FC<HighlightedTextProps> = React.memo(
           });
         }
       }
-      return { allSpans: spans, spanEndsMap: ends, unmatchedLocalQuotations: unmatched };
-    }, [flatVisible, quotations, pendingSpan]);
+      return {
+        allSpans: spans,
+        spanStartsMap: starts,
+        spanEndsMap: ends,
+        unmatchedLocalQuotations: unmatched,
+      };
+    }, [flatVisible, quotations, pendingSpan, dragPreview]);
+
+    const handleStartHandleDrag = useCallback(
+      (qid: string, edge: "start" | "end", e: React.PointerEvent<HTMLSpanElement>) => {
+        if (!onResizeQuotation) return;
+        const blockEl = e.currentTarget.closest<HTMLElement>("[data-block-id]");
+        const resolvedBlockId = blockId ?? blockEl?.dataset.blockId;
+        if (!blockEl || !resolvedBlockId) return;
+
+        const origStart = spanStartsMap.get(qid);
+        const origEnd = spanEndsMap.get(qid);
+        if (origStart === undefined || origEnd === undefined) return;
+
+        e.preventDefault();
+        e.stopPropagation();
+        window.getSelection()?.removeAllRanges();
+
+        const fixedAnchor = edge === "start" ? origEnd : origStart;
+        let curStart = origStart;
+        let curEnd = origEnd;
+        let cancelled = false;
+
+        // Snapshot live DOM filtered text map (recomputed if needed, identical to flatVisible)
+        const prevUserSelect = document.body.style.userSelect;
+        const prevCursor = document.body.style.cursor;
+        document.body.style.userSelect = "none";
+        document.body.style.cursor = "ew-resize";
+        onResizingChange?.(true);
+
+        const cleanup = () => {
+          window.removeEventListener("pointermove", onMove);
+          window.removeEventListener("pointerup", onUp);
+          window.removeEventListener("pointercancel", onCancel);
+          window.removeEventListener("keydown", onKey);
+          document.body.style.userSelect = prevUserSelect;
+          document.body.style.cursor = prevCursor;
+          cleanupDragRef.current = null;
+          onResizingChange?.(false);
+        };
+
+        const onMove = (ev: PointerEvent) => {
+          const textMap = collectFilteredBlockText(blockEl);
+          const hit = caretOffsetFromPointInBlock(blockEl, ev.clientX, ev.clientY, textMap);
+          if (hit === null) return;
+          // Map DOM fullText offset proportionally/directly onto flatVisible if lengths match
+          const maxLen = flatVisible.length;
+          const clamped = Math.max(0, Math.min(maxLen, hit));
+          let nextStart = Math.min(fixedAnchor, clamped);
+          let nextEnd = Math.max(fixedAnchor, clamped);
+          if (nextEnd <= nextStart) {
+            if (edge === "start") nextStart = Math.max(0, fixedAnchor - 1);
+            else nextEnd = Math.min(maxLen, fixedAnchor + 1);
+          }
+          if (nextEnd <= nextStart) return;
+          if (nextStart === curStart && nextEnd === curEnd) return;
+          curStart = nextStart;
+          curEnd = nextEnd;
+          setDragPreview({ quotationId: qid, start: curStart, end: curEnd });
+        };
+
+        const onCancel = () => {
+          cancelled = true;
+          cleanup();
+          setDragPreview(null);
+        };
+
+        const onKey = (ev: KeyboardEvent) => {
+          if (ev.key === "Escape") {
+            ev.preventDefault();
+            onCancel();
+          }
+        };
+
+        const onUp = () => {
+          cleanup();
+          const changed = !cancelled && (curStart !== origStart || curEnd !== origEnd);
+          if (!changed) {
+            setDragPreview(null);
+            return;
+          }
+          const nextTarget = buildTextSpanFromBlockOffsets(flatVisible, resolvedBlockId, curStart, curEnd);
+          if (!nextTarget) {
+            setDragPreview(null);
+            return;
+          }
+          void onResizeQuotation(qid, nextTarget).finally(() => {
+            setDragPreview(null);
+          });
+        };
+
+        cleanupDragRef.current?.();
+        cleanupDragRef.current = cleanup;
+        window.addEventListener("pointermove", onMove);
+        window.addEventListener("pointerup", onUp);
+        window.addEventListener("pointercancel", onCancel);
+        window.addEventListener("keydown", onKey);
+      },
+      [blockId, flatVisible, spanStartsMap, spanEndsMap, onResizeQuotation, onResizingChange],
+    );
 
     const ctx: RenderCtx = {
       activeQuotationId,
       codeLabelMode,
       quotationMetaMap,
+      spanStartsMap,
       spanEndsMap,
       dragHoverQid,
       setDragHoverQid,
+      canResize: Boolean(onResizeQuotation),
+      onStartHandleDrag: handleStartHandleDrag,
       onClickQuotation,
       onDropCodeOnQuotation,
     };
@@ -467,9 +652,10 @@ export const MarkdownText: React.FC<HighlightedTextProps> = React.memo(
               <pre key={bIdx}>
                 <code>
                   {segs.map((seg, idx) => {
-                    const absEnd = start0 + cur + seg.text.length;
+                    const absStart = start0 + cur;
+                    const absEnd = absStart + seg.text.length;
                     cur += seg.text.length;
-                    return renderSegmentMark({ ...seg, absEnd }, idx, ctx);
+                    return renderSegmentMark({ ...seg, absStart, absEnd }, idx, ctx);
                   })}
                 </code>
               </pre>

@@ -397,6 +397,33 @@ const DualTracePane: React.FC<DualTracePaneProps> = ({
     [projectSlug, sourceId, codings, quotationMap, refreshAnnotations, onDataMutated, onToast],
   );
 
+  const handleResizeQuotation = useCallback(
+    async (quotationId: string, newTarget: TextSpanTarget) => {
+      if (!sourceId) return;
+      const prevTarget = quotationMap.get(quotationId)?.target;
+      try {
+        await api.updateQuotationTarget(projectSlug, quotationId, newTarget);
+        if (prevTarget) {
+          setUndoStack((s) => [
+            ...s.slice(-19),
+            {
+              label: "拖拽调整高亮边界",
+              undo: async () => {
+                await api.updateQuotationTarget(projectSlug, quotationId, prevTarget);
+              },
+            },
+          ]);
+        }
+        setActiveQuotationId(quotationId);
+        await refreshAnnotations(projectSlug, sourceId);
+        await onDataMutated();
+      } catch (err) {
+        onToast(`调整高亮边界失败：${err instanceof Error ? err.message : String(err)}`);
+      }
+    },
+    [projectSlug, sourceId, quotationMap, refreshAnnotations, onDataMutated, onToast],
+  );
+
   const handleUndo = useCallback(async () => {
     const last = undoStack[undoStack.length - 1];
     if (!last || !sourceId) return;
@@ -562,6 +589,7 @@ const DualTracePane: React.FC<DualTracePaneProps> = ({
                 onFocusTurn={setFocusedTurn}
                 onToggleMultiSelect={NOOP}
                 onClickQuotation={(qid) => setActiveQuotationId(qid)}
+                onResizeQuotation={handleResizeQuotation}
                 onInsertIntoMemo={onInsertIntoMemo}
                 onOpenCodePicker={handleOpenCodePicker}
                 onUpdateCoding={handleUpdateCoding}

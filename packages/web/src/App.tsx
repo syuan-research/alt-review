@@ -137,6 +137,18 @@ export const App: React.FC = () => {
   const [exemplarQuotationIds, setExemplarQuotationIds] = useState<Set<string>>(new Set());
   const [hoveredTurn, setHoveredTurn] = useState<number | null>(null);
   const [highlightAction, setHighlightAction] = useState<{ rect: DOMRect; quotationId: string } | null>(null);
+  const [resizingHighlight, setResizingHighlight] = useState(false);
+  const resizingHighlightRef = useRef(false);
+  const handleResizingChange = useCallback((resizing: boolean) => {
+    resizingHighlightRef.current = resizing;
+    setResizingHighlight(resizing);
+    if (resizing) {
+      setHighlightAction(null);
+      setPendingSelection(null);
+    } else {
+      justSelectedAtRef.current = Date.now();
+    }
+  }, []);
   const [railMemoInsertQuote, setRailMemoInsertQuote] = useState<{ quotationId: string; seq: number } | null>(null);
   const railMemoInsertSeqRef = useRef(0);
   const [trashOpen, setTrashOpen] = useState(false);
@@ -1583,6 +1595,7 @@ export const App: React.FC = () => {
 
   // ---- Text-Span Selection with `pending-highlight` Guard ----
   const handleStageMouseUp = useCallback(() => {
+    if (resizingHighlightRef.current) return;
     const sel = window.getSelection();
     if (!sel || sel.isCollapsed || !sel.toString().trim()) {
       // Do NOT clear pendingSelection if codePicker is already open!
@@ -1785,6 +1798,34 @@ export const App: React.FC = () => {
       }
     },
     [activeSlug, activeSourceId, activeProjectConfig, changedSourcePaths, loadFullSource, refreshLight, showToast],
+  );
+
+  const handleResizeQuotation = useCallback(
+    async (quotationId: string, newTarget: TextSpanTarget) => {
+      if (!activeSlug || !activeSourceId) return;
+      const prevQuote = quotationMap.get(quotationId);
+      const prevTarget = prevQuote?.target;
+      const slug = activeSlug;
+      const srcId = activeSourceId;
+      try {
+        await api.updateQuotationTarget(slug, quotationId, newTarget);
+        if (prevTarget) {
+          pushUndo({
+            label: "拖拽调整高亮边界",
+            undo: async () => {
+              await api.updateQuotationTarget(slug, quotationId, prevTarget);
+              await refreshLight(slug, srcId);
+            },
+          });
+        }
+        setActiveQuotationId(quotationId);
+        await refreshLight(slug, srcId);
+        showToast("已调整高亮边界（按 u 可撤销）");
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "调整高亮边界失败", true);
+      }
+    },
+    [activeSlug, activeSourceId, quotationMap, pushUndo, refreshLight, showToast],
   );
 
   const handleConfirmTrim = useCallback(async () => {
@@ -2706,6 +2747,8 @@ export const App: React.FC = () => {
                       onClickQuotation={handleClickQuotation}
                       onFocusMarginQuotation={handleFocusMarginQuotation}
                       onDropCodeOnQuotation={(qid, cid, mode) => void handleDropCodeOnQuotation(qid, cid, mode)}
+                      onResizeQuotation={handleResizeQuotation}
+                      onResizingChange={handleResizingChange}
                       onHoverTurn={setHoveredTurn}
                       onInsertIntoMemo={handleInsertIntoMemo}
                       onStartTrim={handleStartTrim}
@@ -3084,6 +3127,7 @@ export const App: React.FC = () => {
 
       {/* Click-on-Highlight Floating Action Bar */}
       {highlightAction &&
+        !resizingHighlight &&
         !codePicker &&
         !overlapPop &&
         (() => {

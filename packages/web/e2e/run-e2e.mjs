@@ -742,7 +742,33 @@ try {
 
   await page.locator(`mark.span-hl[data-qid="${outerQid}"]`).first().click();
   await page.getByTestId("highlight-action-popover").waitFor();
+  // Verify direct drag-resize handles appear on active highlight and dragging end handle expands span + Undo restores it
+  const endHandle = page.getByTestId(`hl-handle-end-${outerQid}`);
+  await page.getByTestId(`hl-handle-start-${outerQid}`).waitFor();
+  await endHandle.waitFor();
+  const handleBox = await endHandle.boundingBox();
+  assert.ok(handleBox, "End drag handle must have a bounding box");
+  const beforeResizeText = await page.locator(`mark.span-hl[data-qid="${outerQid}"]`).first().innerText();
+  await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + handleBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(handleBox.x + handleBox.width / 2 + 65, handleBox.y + handleBox.height / 2, { steps: 6 });
+  await page.mouse.up();
+  await page.waitForFunction(
+    ({ qid, prev }) => {
+      const el = document.querySelector(`mark.span-hl[data-qid="${qid}"]`);
+      return Boolean(el && el.textContent && el.textContent.length > prev.length);
+    },
+    { qid: outerQid, prev: beforeResizeText },
+  );
   await page.keyboard.press("Escape");
+  await page.getByTestId("undo-btn").click();
+  await page.waitForFunction(
+    ({ qid, prev }) => {
+      const el = document.querySelector(`mark.span-hl[data-qid="${qid}"]`);
+      return Boolean(el && el.textContent === prev);
+    },
+    { qid: outerQid, prev: beforeResizeText },
+  );
 
   // 29. v0.2.1: CodeTree right-click context menu & minimal new-code form (advanced collapsed by default)
   await page.getByTestId("new-code-btn").click();

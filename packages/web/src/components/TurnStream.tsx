@@ -762,6 +762,8 @@ interface BlockViewProps {
     codeId: string,
     mode: "append" | "replace",
   ) => void;
+  onResizeQuotation?: (quotationId: string, newTarget: TextSpanTarget) => Promise<void>;
+  onResizingChange?: (resizing: boolean) => void;
   onClickQuotation: (qid: string, allQids?: string[], anchorRect?: DOMRect) => void;
   expandedFoldIds: ReadonlySet<string>;
   onToggleFold: (blockId: string) => void;
@@ -779,6 +781,8 @@ const BlockView: React.FC<BlockViewProps> = React.memo(
     codeLabelMode,
     quotationMetaMap,
     onDropCodeOnQuotation,
+    onResizeQuotation,
+    onResizingChange,
     onClickQuotation,
     expandedFoldIds,
     onToggleFold,
@@ -938,6 +942,7 @@ const BlockView: React.FC<BlockViewProps> = React.memo(
           </div>
         ))}
         <MarkdownText
+          blockId={block.block_id}
           text={content}
           quotations={spanQuotations}
           pendingSpan={pendingSpan}
@@ -945,6 +950,8 @@ const BlockView: React.FC<BlockViewProps> = React.memo(
           codeLabelMode={codeLabelMode}
           quotationMetaMap={quotationMetaMap}
           onDropCodeOnQuotation={onDropCodeOnQuotation}
+          onResizeQuotation={onResizeQuotation}
+          onResizingChange={onResizingChange}
           onClickQuotation={onClickQuotation}
         />
       </div>
@@ -990,6 +997,8 @@ interface TurnRowProps {
     codeId: string,
     mode: "append" | "replace",
   ) => void;
+  onResizeQuotation?: (quotationId: string, newTarget: TextSpanTarget) => Promise<void>;
+  onResizingChange?: (resizing: boolean) => void;
   onHoverTurn?: (turnIdx: number | null) => void;
   onInsertIntoMemo?: (quotationId: string) => void;
   onStartTrim?: (quotationId: string) => void;
@@ -1040,6 +1049,8 @@ export const TurnRow: React.FC<TurnRowProps> = React.memo(
     onClickQuotation,
     onFocusMarginQuotation,
     onDropCodeOnQuotation,
+    onResizeQuotation,
+    onResizingChange,
     onHoverTurn,
     onInsertIntoMemo,
     onStartTrim,
@@ -1286,6 +1297,8 @@ export const TurnRow: React.FC<TurnRowProps> = React.memo(
                 codeLabelMode={codeLabelMode}
                 quotationMetaMap={quotationMetaMap}
                 onDropCodeOnQuotation={onDropCodeOnQuotation}
+                onResizeQuotation={onResizeQuotation}
+                onResizingChange={onResizingChange}
                 onClickQuotation={onClickQuotation}
                 expandedFoldIds={expandedFoldIds}
                 onToggleFold={onToggleFold}

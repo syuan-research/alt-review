@@ -469,7 +469,7 @@ export function extractSelectionTarget(
 
   let node: Node | null;
   while ((node = walker.nextNode())) {
-    if (node.parentElement?.closest(".reanchor-warn, .code-inline-badge")) continue;
+    if (node.parentElement?.closest(".reanchor-warn, .code-inline-badge, .hl-drag-handle")) continue;
     const val = node.nodeValue ?? "";
     const base = fullText.length;
     if (node === range.startContainer) {
@@ -514,6 +514,108 @@ export function extractSelectionTarget(
       occurrence,
     },
     rect,
+  };
+}
+
+export interface FilteredBlockTextMap {
+  fullText: string;
+  nodes: Array<{ node: Text; start: number; end: number }>;
+}
+
+export function collectFilteredBlockText(container: HTMLElement): FilteredBlockTextMap {
+  const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+  let fullText = "";
+  const nodes: Array<{ node: Text; start: number; end: number }> = [];
+  let node: Node | null;
+  while ((node = walker.nextNode())) {
+    if (node.parentElement?.closest(".reanchor-warn, .code-inline-badge, .hl-drag-handle")) continue;
+    const val = node.nodeValue ?? "";
+    if (!val) continue;
+    const start = fullText.length;
+    fullText += val;
+    nodes.push({ node: node as Text, start, end: fullText.length });
+  }
+  return { fullText, nodes };
+}
+
+export function caretOffsetFromPointInBlock(
+  container: HTMLElement,
+  x: number,
+  y: number,
+  textMap?: FilteredBlockTextMap,
+): number | null {
+  const map = textMap ?? collectFilteredBlockText(container);
+  if (map.nodes.length === 0) return null;
+
+  let hitNode: Node | null = null;
+  let hitOffset = 0;
+
+  const docAny = document as Document & {
+    caretPositionFromPoint?: (px: number, py: number) => { offsetNode: Node; offset: number } | null;
+    caretRangeFromPoint?: (px: number, py: number) => Range | null;
+  };
+  if (typeof docAny.caretPositionFromPoint === "function") {
+    const pos = docAny.caretPositionFromPoint(x, y);
+    if (pos) {
+      hitNode = pos.offsetNode;
+      hitOffset = pos.offset;
+    }
+  } else if (typeof docAny.caretRangeFromPoint === "function") {
+    const rng = docAny.caretRangeFromPoint(x, y);
+    if (rng) {
+      hitNode = rng.startContainer;
+      hitOffset = rng.startOffset;
+    }
+  }
+
+  if (!hitNode || !container.contains(hitNode)) return null;
+  const hitEl = hitNode instanceof HTMLElement ? hitNode : hitNode.parentElement;
+  if (hitEl?.closest(".reanchor-warn, .code-inline-badge, .hl-drag-handle")) return null;
+
+  if (hitNode.nodeType === Node.TEXT_NODE) {
+    const entry = map.nodes.find((n) => n.node === hitNode);
+    if (!entry) return null;
+    return entry.start + Math.max(0, Math.min(hitOffset, entry.end - entry.start));
+  }
+
+  // Element node hit (e.g. pointer slightly past line end or between paragraphs): resolve cleanly via Range
+  try {
+    const ptRange = document.createRange();
+    const maxOff = hitNode.childNodes.length;
+    ptRange.setStart(hitNode, Math.max(0, Math.min(hitOffset, maxOff)));
+    ptRange.collapse(true);
+    for (const entry of map.nodes) {
+      const cmp = ptRange.comparePoint(entry.node, 0);
+      if (cmp >= 0) return entry.start;
+    }
+    return map.fullText.length;
+  } catch {
+    return null;
+  }
+}
+
+export function buildTextSpanFromBlockOffsets(
+  fullText: string,
+  blockId: string,
+  rawStart: number,
+  rawEnd: number,
+): TextSpanTarget | null {
+  const start = Math.max(0, Math.min(rawStart, fullText.length));
+  const end = Math.max(start, Math.min(rawEnd, fullText.length));
+  if (end <= start) return null;
+  const exact = fullText.slice(start, end);
+  if (!exact.trim()) return null;
+  const prefix = fullText.slice(Math.max(0, start - 32), start);
+  const suffix = fullText.slice(end, Math.min(fullText.length, end + 32));
+  const hits = findAll(fullText, exact);
+  const occurrence = Math.max(0, hits.indexOf(start));
+  return {
+    kind: "text_span",
+    block_id: blockId,
+    exact,
+    prefix,
+    suffix,
+    occurrence,
   };
 }
 
