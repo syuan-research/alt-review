@@ -87,6 +87,8 @@ export interface SplitQuotationResult {
     left_target?: QuotationTarget;
     right_target?: QuotationTarget;
     right_coding_id?: string | null;
+    left_coding_id?: string | null;
+    left_coding_updated_at?: string | null;
   };
 }
 

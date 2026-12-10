@@ -434,7 +434,26 @@ function migrateSingleTextSpan(
     }
   }
 
-  // Evaluate joined-document candidates (captures spans split across new chunk boundaries).
+  // Evaluate joined-document candidates (captures spans split across new chunk boundaries,
+  // including when a paragraph gained/lost blank lines while a verbatim duplicate exists elsewhere).
+  const evalJoinedWindow = (winStart: number, winEnd: number) => {
+    const slice = joinedNew.text.slice(winStart, winEnd);
+    const hit = reanchorTextSpan(slice, span);
+    if (!hit.matched) return;
+    const absS = winStart + hit.start_offset;
+    const absE = winStart + hit.end_offset;
+    const segs = sliceJoinedRangeToSegments(joinedNew, absS, absE);
+    if (segs.length === 0) return;
+    const cand: Candidate = {
+      segments: segs,
+      ctx: scoreJoinedContext(joinedNew.text, absS, absE, span.prefix, span.suffix),
+      tier: hit.strategy === "normalized_fuzzy" ? 1 : 2,
+      singleBlock: segs.length === 1 ? 1 : 0,
+      sameId: segs.some((s) => s.block_id === span.block_id) ? 1 : 0,
+    };
+    if (isBetter(cand, best)) best = cand;
+  };
+
   let foundJoinedExact = false;
   if (span.exact) {
     let from = 0;
@@ -458,24 +477,32 @@ function migrateSingleTextSpan(
     }
   }
   if (!foundJoinedExact) {
-    const joinedAnchor = reanchorTextSpan(joinedNew.text, span);
-    if (joinedAnchor.matched) {
-      const segs = sliceJoinedRangeToSegments(joinedNew, joinedAnchor.start_offset, joinedAnchor.end_offset);
-      if (segs.length > 0) {
-        const cand: Candidate = {
-          segments: segs,
-          ctx: scoreJoinedContext(
-            joinedNew.text,
-            joinedAnchor.start_offset,
-            joinedAnchor.end_offset,
-            span.prefix,
-            span.suffix,
-          ),
-          tier: joinedAnchor.strategy === "normalized_fuzzy" ? 1 : 2,
-          singleBlock: segs.length === 1 ? 1 : 0,
-          sameId: segs.some((s) => s.block_id === span.block_id) ? 1 : 0,
-        };
-        if (isBetter(cand, best)) best = cand;
+    evalJoinedWindow(0, joinedNew.text.length);
+  } else {
+    // Also probe tight context-anchored windows so an edited/split original occurrence (e.g. inserted blank line)
+    // still competes against an unrelated verbatim duplicate elsewhere in the document.
+    const prefProbe = span.prefix.trim().slice(-24);
+    if (prefProbe.length >= 4) {
+      let from = 0;
+      while (from <= joinedNew.text.length - prefProbe.length) {
+        const pos = joinedNew.text.indexOf(prefProbe, from);
+        if (pos < 0) break;
+        const wStart = Math.max(0, pos - 4);
+        const wEnd = Math.min(joinedNew.text.length, pos + prefProbe.length + span.exact.length + 20);
+        evalJoinedWindow(wStart, wEnd);
+        from = pos + 1;
+      }
+    }
+    const suffProbe = span.suffix.trim().slice(0, 24);
+    if (suffProbe.length >= 4) {
+      let from = 0;
+      while (from <= joinedNew.text.length - suffProbe.length) {
+        const pos = joinedNew.text.indexOf(suffProbe, from);
+        if (pos < 0) break;
+        const wStart = Math.max(0, pos - span.exact.length - 20);
+        const wEnd = Math.min(joinedNew.text.length, pos + suffProbe.length + 4);
+        evalJoinedWindow(wStart, wEnd);
+        from = pos + 1;
       }
     }
   }
@@ -621,6 +648,8 @@ function migrateTargetToBlocks(
   const oldEndEntry = joinedOld.byId.get(oldTarget.end_block_id);
 
   // Pure re-segmentation: map exact old character span [oldStart.start, oldEnd.end] to covering new blocks.
+  // If re-segmentation merged adjacent blocks so the old boundaries now sit INSIDE a new block,
+  // convert to exact character-level span(s) so unselected neighbor text is NEVER silently absorbed.
   if (joinedOld.text === joinedNew.text && oldStartEntry && oldEndEntry && oldStartEntry.index <= oldEndEntry.index) {
     const first = joinedNew.entries.find((e) => e.end > oldStartEntry.start);
     let last: JoinedBlockEntry | undefined;
@@ -628,10 +657,19 @@ function migrateTargetToBlocks(
       if (e.start < oldEndEntry.end) last = e;
     }
     if (first && last && first.index <= last.index) {
-      return {
-        target: { kind: "block_range", start_block_id: first.block.block_id, end_block_id: last.block.block_id },
-        matched: true,
-      };
+      if (first.start === oldStartEntry.start && last.end === oldEndEntry.end) {
+        return {
+          target: { kind: "block_range", start_block_id: first.block.block_id, end_block_id: last.block.block_id },
+          matched: true,
+        };
+      }
+      const segs = sliceJoinedRangeToSegments(joinedNew, oldStartEntry.start, oldEndEntry.end);
+      if (segs.length > 0) {
+        return {
+          target: segs.length >= 2 ? { kind: "multi_span", segments: segs } : segs[0],
+          matched: true,
+        };
+      }
     }
   }
 
@@ -1171,12 +1209,18 @@ export class WorkspaceStore {
       const newQid = makeId("quot");
       qidMap.set(q.quotation_id, newQid);
       if (migrated.target.kind === "multi_span") migratedMultiSpan++;
-      if (!migrated.matched) unmatchedQuotations++;
+      const prevNeedsReanchor = q.fields?.migration_needs_reanchor === true;
+      const prevUnmatched = Array.isArray(q.fields?.migration_unmatched_segments)
+        ? q.fields.migration_unmatched_segments.filter((x): x is string => typeof x === "string" && x.length > 0)
+        : [];
+      const carriedUnmatched = Array.from(new Set([...prevUnmatched, ...(migrated.unmatchedExcerpts ?? [])]));
+      const stillNeedsReanchor = !migrated.matched || prevNeedsReanchor || carriedUnmatched.length > 0;
+      if (stillNeedsReanchor) unmatchedQuotations++;
       const nextFields: OpenFields = { ...(q.fields ?? {}) };
-      if (!migrated.matched) {
+      if (stillNeedsReanchor) {
         nextFields.migration_needs_reanchor = true;
-        if (migrated.unmatchedExcerpts?.length) {
-          nextFields.migration_unmatched_segments = migrated.unmatchedExcerpts;
+        if (carriedUnmatched.length > 0) {
+          nextFields.migration_unmatched_segments = carriedUnmatched;
         }
       } else {
         delete nextFields.migration_needs_reanchor;
@@ -2008,6 +2052,8 @@ export class WorkspaceStore {
           left_target: leftQuote.target,
           right_target: rightQuote.target,
           right_coding_id: rightCoding?.coding_id ?? null,
+          left_coding_id: leftCoding?.coding_id ?? null,
+          left_coding_updated_at: leftCoding?.updated_at ?? null,
         },
       }));
     });
@@ -2059,8 +2105,23 @@ export class WorkspaceStore {
         }
       }
       const allCodings = this.listCodings(projectSlug);
+      const leftCodingNow = allCodings.find((c) => c.quotation_id === original.quotation_id);
       const rightCoding = allCodings.find((c) => c.quotation_id === rightId);
       if (record.split_updated_at) {
+        if (record.left_coding_id !== undefined) {
+          if (record.left_coding_id === null && leftCodingNow) {
+            throw new StoreError("CONFLICT", "Cannot undo split because a new Coding was added to the left half.");
+          }
+          if (
+            record.left_coding_id !== null &&
+            (!leftCodingNow ||
+              leftCodingNow.coding_id !== record.left_coding_id ||
+              (record.left_coding_updated_at !== undefined &&
+                leftCodingNow.updated_at !== record.left_coding_updated_at))
+          ) {
+            throw new StoreError("CONFLICT", "Cannot undo split because the left half Coding was modified later.");
+          }
+        }
         if (record.right_coding_id === null && rightCoding) {
           throw new StoreError("CONFLICT", "Cannot undo split because a new Coding was added to the right half.");
         }
@@ -3481,6 +3542,15 @@ export class WorkspaceStore {
         name: `before-restore-${target.name}`,
         note: `Automatic safety backup before restoring snapshot ${snapshotId}`,
         auto: true,
+        ...(rollback
+          ? {
+              migration_rollback: {
+                old_source_id: rollback.new_source_id,
+                new_source_id: rollback.old_source_id,
+                old_trashed_at: byId.get(rollback.new_source_id)?.trashed_at ?? null,
+              },
+            }
+          : {}),
       });
 
       const snapDir = this.snapshotDir(projectSlug, snapshotId);

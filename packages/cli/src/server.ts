@@ -161,13 +161,19 @@ async function staticAsset(req: IncomingMessage, res: ServerResponse, root: stri
 
 async function api(
   store: WorkspaceStore, req: IncomingMessage, res: ServerResponse, url: URL, segments: string[],
+  instanceToken?: string,
 ): Promise<void> {
   const [service, slug, resource, id, operation, blockId] = segments;
   const method = req.method;
   const query = url.searchParams;
 
   if (service === "health" && !slug && method === "GET") {
-    json(res, 200, { ok: true, data_root: store.dataRoot, pid: process.pid });
+    json(res, 200, {
+      ok: true,
+      data_root: store.dataRoot,
+      pid: process.pid,
+      ...(instanceToken ? { instance_token: instanceToken } : {}),
+    });
     return;
   }
   if (service === "search" && !slug && method === "GET") {
@@ -578,6 +584,12 @@ async function api(
       quotation: rawQuotation as never,
       coding: rawCoding as never,
       right_quotation_id: rightQuotationId,
+      ...(typeof input.split_updated_at === "string" ? { split_updated_at: input.split_updated_at } : {}),
+      ...(input.left_target && typeof input.left_target === "object" ? { left_target: input.left_target as never } : {}),
+      ...(input.right_target && typeof input.right_target === "object" ? { right_target: input.right_target as never } : {}),
+      ...(input.right_coding_id !== undefined ? { right_coding_id: input.right_coding_id as string | null } : {}),
+      ...(input.left_coding_id !== undefined ? { left_coding_id: input.left_coding_id as string | null } : {}),
+      ...(input.left_coding_updated_at !== undefined ? { left_coding_updated_at: input.left_coding_updated_at as string | null } : {}),
     }));
     return;
   }
@@ -904,7 +916,12 @@ async function api(
   throw new InputError("API route not found.", 404);
 }
 
-export function createTracecraftServer(store: WorkspaceStore, webRoot = webDist, agentOptions?: AgentBridgeOptions) {
+export function createTracecraftServer(
+  store: WorkspaceStore,
+  webRoot = webDist,
+  agentOptions?: AgentBridgeOptions,
+  instanceToken = randomBytes(32).toString("hex"),
+) {
   const agents = createAgentBridge(store, body, json, agentOptions);
   const server = createServer(async (req, res) => {
     try {
@@ -915,7 +932,7 @@ export function createTracecraftServer(store: WorkspaceStore, webRoot = webDist,
       const segments = url.pathname.split("/").filter(Boolean).map((value) => decodeURIComponent(value));
       if (segments[0] === "api") {
         const route = segments.slice(1);
-        if (!(await agents.handle(req, res, url, route))) await api(store, req, res, url, route);
+        if (!(await agents.handle(req, res, url, route))) await api(store, req, res, url, route, instanceToken);
       } else {
         await staticAsset(req, res, webRoot, decodeURIComponent(url.pathname));
       }

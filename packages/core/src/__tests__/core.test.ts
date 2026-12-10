@@ -1264,5 +1264,100 @@ describe("@tracecraft/core WP1 acceptance suite", () => {
     await expect(store.undoSplitQuotation("codex-reg", spRes.undo_record)).rejects.toMatchObject({
       code: "CONFLICT",
     });
+
+    // Round-2 Codex fixes regression checks:
+    // 1) Restoring the safety backup of a migration rollback revives the migrated new source & re-trashes old source
+    const rbSrc = await store.saveImportedSource({
+      project_slug: "codex-reg",
+      title: "回滚往返测试",
+      harness: "markdown",
+      content_kind: "document",
+      source_identity_kind: "content",
+      blocks: [
+        { block_id: "r1", turn_idx: 1, kind: "message", role: "user", content: "导言部分内容。" },
+        { block_id: "r2", turn_idx: 2, kind: "message", role: "user", content: "第二段独立论点。" },
+      ],
+    });
+    // 2) Pure re-seg merging r1+r2 into one block narrows block_range(r2..r2) to text_span instead of absorbing r1!
+    await store.upsertCoding("codex-reg", {
+      source_id: rbSrc.meta.source_id,
+      target: { kind: "block_range", start_block_id: "r2", end_block_id: "r2" },
+      code_ids: [code.code_id],
+    });
+    const mergedRes = await store.forkMigrateSourceBlocks("codex-reg", rbSrc.meta.source_id, {
+      blocks: [{ block_id: "r1", turn_idx: 1, kind: "message", role: "user", content: "导言部分内容。第二段独立论点。" }],
+    });
+    const mergedDetail = store.getSourceDetail("codex-reg", mergedRes.meta.source_id);
+    expect(mergedDetail.quotations[0].target.kind).toBe("text_span");
+    if (mergedDetail.quotations[0].target.kind === "text_span") {
+      expect(mergedDetail.quotations[0].target.exact).toBe("第二段独立论点。");
+    }
+    const rb1 = await store.restoreSnapshot("codex-reg", mergedRes.migration!.backup_snapshot_id);
+    expect(store.getSourceMeta("codex-reg", rbSrc.meta.source_id).trashed_at ?? null).toBeNull();
+    expect(store.getSourceMeta("codex-reg", mergedRes.meta.source_id).trashed_at).toBeTruthy();
+    // Now restore the safety backup created by rb1 -> switches cleanly back to mergedRes!
+    await store.restoreSnapshot("codex-reg", rb1.backup.snapshot_id);
+    expect(store.getSourceMeta("codex-reg", mergedRes.meta.source_id).trashed_at ?? null).toBeNull();
+    expect(store.getSourceMeta("codex-reg", rbSrc.meta.source_id).trashed_at).toBeTruthy();
+
+    // 3) Second migration preserves unresolved migration_unmatched_segments from first migration
+    const secondMig = await store.forkMigrateSourceBlocks("codex-reg", partialMig.meta.source_id, {
+      blocks: [{ block_id: "b1", turn_idx: 1, kind: "message", role: "user", content: "只剩下证据B内容在这里。再次补充。" }],
+    });
+    expect(secondMig.migration!.unmatched_quotations).toBe(1);
+    const secondDetail = store.getSourceDetail("codex-reg", secondMig.meta.source_id);
+    expect(secondDetail.quotations[0].anchor.matched).toBe(false);
+    expect(secondDetail.quotations[0].fields.migration_unmatched_segments).toContain("证据A内容");
+
+    // 4) Blank-line edit + split across blocks on occurrence #1 still beats verbatim duplicate in appendix
+    const appSentence = "核心命题第一句。核心命题第二句。";
+    const appRaw = `正文前导：${appSentence}正文收束。\n\n附录重复：${appSentence}附录收束。\n`;
+    const appSrc = await store.saveImportedSource({
+      project_slug: "codex-reg",
+      title: "空行跨块重复句",
+      harness: "markdown",
+      content_kind: "document",
+      source_identity_kind: "content",
+      blocks: [{ block_id: "a1", turn_idx: 1, kind: "message", role: "user", content: appRaw }],
+    });
+    const appStart = appRaw.indexOf(appSentence);
+    await store.upsertCoding("codex-reg", {
+      source_id: appSrc.meta.source_id,
+      target: buildTextSpanAnchor(appRaw, appStart, appStart + appSentence.length, "a1"),
+      code_ids: [code.code_id],
+    });
+    const appMig = await store.forkMigrateSourceBlocks("codex-reg", appSrc.meta.source_id, {
+      blocks: [
+        { block_id: "a1", turn_idx: 1, kind: "message", role: "user", content: "正文前导：核心命题第一句。\n\n" },
+        { block_id: "a2", turn_idx: 2, kind: "message", role: "user", content: "核心命题第二句。正文收束。\n\n" },
+        { block_id: "a3", turn_idx: 3, kind: "message", role: "user", content: `附录重复：${appSentence}附录收束。\n` },
+      ],
+    });
+    const appDetail = store.getSourceDetail("codex-reg", appMig.meta.source_id);
+    expect(appDetail.quotations[0].target.kind).toBe("multi_span");
+    if (appDetail.quotations[0].target.kind === "multi_span") {
+      expect(appDetail.quotations[0].target.segments.map((s) => s.block_id)).toEqual(["a1", "a2"]);
+    }
+
+    // 5) Editing left half coding after split causes undoSplitQuotation to throw CONFLICT
+    const leftSp = await store.upsertCoding("codex-reg", {
+      source_id: appMig.meta.source_id,
+      target: buildTextSpanAnchor("核心命题第二句。正文收束。\n\n", 0, 12, "a2"),
+      code_ids: [code.code_id],
+      memo: "原始备注",
+    });
+    const leftSplitRes = await store.splitQuotation("codex-reg", leftSp.quotation.quotation_id, {
+      split_offset: 6,
+      coding_policy: "keep_left",
+    });
+    await store.upsertCoding("codex-reg", {
+      source_id: appMig.meta.source_id,
+      quotation_id: leftSplitRes.left.quotation_id,
+      code_ids: [code.code_id],
+      memo: "后来改过的左半段备注",
+    });
+    await expect(store.undoSplitQuotation("codex-reg", leftSplitRes.undo_record)).rejects.toMatchObject({
+      code: "CONFLICT",
+    });
   });
 });

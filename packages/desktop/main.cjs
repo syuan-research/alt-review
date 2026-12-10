@@ -7,7 +7,7 @@
  */
 const { app, BrowserWindow, dialog, ipcMain, Menu, shell } = require("electron");
 const { spawn } = require("node:child_process");
-const { createHash } = require("node:crypto");
+const { createHash, randomBytes } = require("node:crypto");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -108,20 +108,53 @@ function listenWithFallback(server, preferredPort) {
   });
 }
 
-async function probeExistingTracecraftServer(port, expectedDataRoot) {
-  if (!Number.isInteger(port) || port < 1 || port > 65535) return false;
+function isPidAlive(pid) {
+  if (!Number.isSafeInteger(pid) || pid < 1) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err && err.code === "EPERM";
+  }
+}
+
+async function probeVerifiedTracecraftServer(lockRecord, expectedDataRoot) {
+  const port = Number(lockRecord?.port);
+  const pid = Number(lockRecord?.pid);
+  const token = typeof lockRecord?.instance_token === "string" ? lockRecord.instance_token : "";
+  if (!Number.isInteger(port) || port < 1 || port > 65535 || !token || !isPidAlive(pid)) return false;
   try {
     const res = await fetch(`http://127.0.0.1:${port}/api/health`, {
       signal: AbortSignal.timeout(1200),
     });
     if (!res.ok) return false;
     const data = await res.json();
-    if (!data || data.ok !== true || typeof data.data_root !== "string") return false;
+    if (!data || data.ok !== true || data.pid !== pid || data.instance_token !== token) return false;
+    if (typeof data.data_root !== "string") return false;
     const actual = path.resolve(data.data_root);
     const expected = path.resolve(expectedDataRoot);
     return process.platform === "win32"
       ? actual.toLowerCase() === expected.toLowerCase()
       : actual === expected;
+  } catch {
+    return false;
+  }
+}
+
+async function isLegacyTracecraftServer(port) {
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return false;
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/api/projects`, {
+      signal: AbortSignal.timeout(1200),
+    });
+    if (!res.ok) return false;
+    const data = await res.json();
+    if (!Array.isArray(data)) return false;
+    // Empty array or Tracecraft ProjectSummary[] objects (slug + name + created_at)
+    return (
+      data.length === 0 ||
+      data.every((p) => p && typeof p === "object" && typeof p.slug === "string" && typeof p.name === "string")
+    );
   } catch {
     return false;
   }
@@ -135,35 +168,35 @@ async function startInProcessBackend() {
   const { WorkspaceStore, resolveDefaultIndexPath } = await import(coreEntry);
   const { createTracecraftServer } = await import(serverEntry);
 
-  let dataRoot;
-  let indexPath;
-  let rootKey;
+  const research = [
+    process.env.OneDriveConsumer,
+    process.env.OneDrive,
+    process.env.OneDriveCommercial,
+    path.join(os.homedir(), "Library", "CloudStorage", "OneDrive-Personal"),
+  ]
+    .filter((candidate) => Boolean(candidate))
+    .map((candidate) => path.join(candidate, "<private-workspace>", "<research-workspace>"))
+    .find((candidate) => fs.statSync(candidate, { throwIfNoEntry: false })?.isDirectory());
+  const defaultRoot = path.resolve(research ?? os.homedir(), "tracecraft-data-collection");
 
-  if (isSmokeTest && !process.env.TRACECRAFT_DATA_DIR && !process.env.TRACECRAFT_INDEX_PATH) {
-    // Isolate smoke runs in an OS temp directory so default smoke never touches real OneDrive data/SQLite.
+  if (isSmokeTest && (!process.env.TRACECRAFT_DATA_DIR || !process.env.TRACECRAFT_INDEX_PATH)) {
     smokeTempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "tracecraft-desktop-smoke-"));
-    dataRoot = path.join(smokeTempRoot, "data");
-    indexPath = path.join(smokeTempRoot, "index.sqlite");
-    rootKey = createHash("sha256").update(dataRoot).digest("hex").slice(0, 16);
-  } else {
-    // Match CLI openStore() resolution verbatim so Desktop & CLI share one OneDrive workspace + index
-    const research = [
-      process.env.OneDriveConsumer,
-      process.env.OneDrive,
-      process.env.OneDriveCommercial,
-      path.join(os.homedir(), "Library", "CloudStorage", "OneDrive-Personal"),
-    ]
-      .filter((candidate) => Boolean(candidate))
-      .map((candidate) => path.join(candidate, "<private-workspace>", "<research-workspace>"))
-      .find((candidate) => fs.statSync(candidate, { throwIfNoEntry: false })?.isDirectory());
-    const defaultRoot = path.resolve(research ?? os.homedir(), "tracecraft-data-collection");
-    dataRoot = path.resolve(process.env.TRACECRAFT_DATA_DIR || defaultRoot);
-    const defaultIndex = resolveDefaultIndexPath();
-    rootKey = createHash("sha256").update(dataRoot).digest("hex").slice(0, 16);
-    indexPath =
-      process.env.TRACECRAFT_INDEX_PATH ||
-      (dataRoot === defaultRoot ? defaultIndex : path.join(path.dirname(defaultIndex), `index-${rootKey}.sqlite`));
   }
+
+  const dataRoot = process.env.TRACECRAFT_DATA_DIR
+    ? path.resolve(process.env.TRACECRAFT_DATA_DIR)
+    : isSmokeTest
+      ? path.join(smokeTempRoot, "data")
+      : defaultRoot;
+  const defaultIndex = resolveDefaultIndexPath();
+  const rootKey = createHash("sha256").update(dataRoot).digest("hex").slice(0, 16);
+  const indexPath = process.env.TRACECRAFT_INDEX_PATH
+    ? path.resolve(process.env.TRACECRAFT_INDEX_PATH)
+    : isSmokeTest
+      ? path.join(smokeTempRoot, "index.sqlite")
+      : dataRoot === defaultRoot
+        ? defaultIndex
+        : path.join(path.dirname(defaultIndex), `index-${rootKey}.sqlite`);
 
   const requestedPort = Number.parseInt(process.env.TRACECRAFT_PORT || "", 10);
   const preferredPort = isSmokeTest
@@ -172,34 +205,34 @@ async function startInProcessBackend() {
       ? requestedPort
       : DEFAULT_PORT;
 
-  // Prevent two Tracecraft backends from writing the same dataRoot concurrently:
-  // if another Tracecraft server (e.g. CLI `tracecraft serve` or legacy launcher) already serves this dataRoot,
-  // reuse that live loopback port instead of spinning up a second WorkspaceStore with its own write queue.
+  // Prevent two Tracecraft backends from writing the same dataRoot concurrently AND
+  // never trust an unverified listener with desktop preload IPC:
+  // only reuse an existing backend if its per-workspace lockfile's random instance_token + pid match `/api/health`.
   const lockFile = path.join(path.dirname(indexPath), `server-${rootKey}.json`);
   if (!isSmokeTest) {
-    const candidatePorts = [];
-    if (preferredPort > 0) candidatePorts.push(preferredPort);
     try {
       if (fs.existsSync(lockFile)) {
-        const parsed = JSON.parse(fs.readFileSync(lockFile, "utf8"));
-        const p = Number(parsed?.port);
-        if (Number.isInteger(p) && p > 0 && !candidatePorts.includes(p)) candidatePorts.push(p);
+        const record = JSON.parse(fs.readFileSync(lockFile, "utf8"));
+        if (await probeVerifiedTracecraftServer(record, dataRoot)) {
+          activePort = Number(record.port);
+          return activePort;
+        }
       }
     } catch {
-      // ignore corrupt lock file
+      // ignore corrupt or stale lock file
     }
-    for (const p of candidatePorts) {
-      if (await probeExistingTracecraftServer(p, dataRoot)) {
-        activePort = p;
-        return activePort;
-      }
+    if (preferredPort > 0 && (await isLegacyTracecraftServer(preferredPort))) {
+      throw new Error(
+        `检测到旧版 Tracecraft 后台正在端口 ${preferredPort} 运行。请先关闭旧窗口或终端里的 tracecraft serve 再启动，以避免双后端同时写入同一工作区。`,
+      );
     }
   }
 
+  const instanceToken = randomBytes(32).toString("hex");
   const store = new WorkspaceStore({ dataRoot, indexPath });
   storeInstance = store;
 
-  const server = createTracecraftServer(store);
+  const server = createTracecraftServer(store, undefined, undefined, instanceToken);
   httpServer = server;
 
   activePort = await listenWithFallback(server, preferredPort);
@@ -208,7 +241,17 @@ async function startInProcessBackend() {
       fs.mkdirSync(path.dirname(lockFile), { recursive: true });
       fs.writeFileSync(
         lockFile,
-        JSON.stringify({ pid: process.pid, port: activePort, data_root: dataRoot, started_at: new Date().toISOString() }, null, 2) + "\n",
+        JSON.stringify(
+          {
+            pid: process.pid,
+            port: activePort,
+            data_root: dataRoot,
+            instance_token: instanceToken,
+            started_at: new Date().toISOString(),
+          },
+          null,
+          2,
+        ) + "\n",
         "utf8",
       );
       workspaceLockFile = lockFile;
@@ -322,6 +365,10 @@ function registerIpcHandlers() {
         const child = spawn("open", ["-t", normalized], { detached: true, stdio: "ignore" });
         child.unref();
       } else {
+        if (runsOnOpen(normalized)) {
+          shell.showItemInFolder(normalized);
+          return { ok: true, revealedOnly: true, error: "该文件为可执行类型，已在文件浏览器中定位而非直接打开" };
+        }
         const err = await shell.openPath(normalized);
         if (err) return { ok: false, error: err };
       }

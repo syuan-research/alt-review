@@ -8,12 +8,14 @@ For the full CLI command syntax and HTTP REST endpoint table, see [packages/cli/
 
 ## High-Level Module Map
 
-Tracecraft is a 4-package TypeScript (`pnpm`) monorepo built on Node's built-in `node:sqlite` (zero native C++ addon builds):
+Tracecraft is a 5-package TypeScript/Electron (`pnpm`) monorepo built on Node's built-in `node:sqlite` (zero native C++ addon builds):
 
 ```
 packages/adapters  ──►  packages/core  ◄──  packages/cli (CLI + HTTP server)  ◄──  packages/web (React UI)
   (decode & raw          (plain-file          (JSON CLI, REST API, 2s /poll,         (served from
    archiving)             store + FTS5)        static dist hosting)                   packages/web/dist)
+                                                    ▲
+                                            packages/desktop (Electron shell, in-process server + native IPC)
 ```
 
 ---
@@ -38,7 +40,7 @@ packages/adapters  ──►  packages/core  ◄──  packages/cli (CLI + HTTP
       blocks.jsonl                       # Lossless NormalizedBlock stream (never truncated on disk)
     memos/<memo-id>.md                   # Analytical Memos (YAML frontmatter + Markdown body + [[quote:<qid>]] links)
     annotations/
-      quotations.jsonl                   # Independent 3-level Quotations (whole_source | block_range | text_span)
+      quotations.jsonl                   # Independent 4-kind Quotations (whole_source | block_range | text_span | multi_span)
       codings.jsonl                      # Human-confirmed Codings (1:1 per quotation, multi-code + memo + fields)
       exemplars.jsonl                    # Single-code Key Cases (typical | atypical | close_but_no) unique per (code_id, quotation_id)
       staging.jsonl                      # Append-only agent, exemplar_proposal, & snapshot-conflict proposals
@@ -49,10 +51,10 @@ packages/adapters  ──►  packages/core  ◄──  packages/cli (CLI + HTTP
 ### Implemented Behavior Invariants
 - **Single-project write serialization & atomic I/O:** `WorkspaceStore` serializes all mutations for a project behind a per-project in-memory queue (`project:<slug>`) and writes files via temp-file rename with Windows `EPERM`/`EBUSY` retries (`fs-io.ts`). Cross-process locking between independent CLI appends and snapshot restores is intentionally not implemented in v0.1.
 - **Immutable staging reduction:** `staging.jsonl` and `calibration.jsonl` are append-only; effective item status (`pending | approved | reassigned | dismissed`) is folded by `staging_id` (`calibration.ts`), supporting clean `retract` Undo and cold-start gating (`human_coded_sources >= 5` unless `--force`).
-- **Graded trash, safe continued-session updates, & reversible codebook merges:** `trashSource` soft-hides a source via `trashed_at` while preserving files/quotations for recovery; `previewPurgeSource` reports broken Memo `[[quote:<qid>]]` refs prior to confirmed `purgeSource`; `saveImportedSource` surfaces structured `TRASHED_DUPLICATE`, `REVIEWED_APPEND_CONFIRM`, `HISTORY_DIVERGED`, and `AMBIGUOUS_IMPORT_TARGET` conflicts rather than silently mutating reviewed or diverged sources; `previewMergeCode` + `mergeCode` persist full inverse rollback records so `undoCodebookOp` restores merged codes, codings, criteria, exemplars, and memos losslessly.
-- **Analytical Memos, single-code Key Cases, Quotation splitting, & Offline HTML export:** Memos persist as plain `.md` files with optimistic-lock `expected_updated_at` (HTTP `409` on external disk edits) and 3-state `resolveMemoLinks` (`active | trashed | purged`); `exportCodeJudgeSlice` emits single-code `typical / atypical / close_but_no` slices with imbalance warnings; `splitQuotation` splits `text_span` or `block_range` quotations with 3 coding policies (`duplicate | keep_left | keep_right`) and atomic `undoSplitQuotation` rollback; `exportProjectHtml` generates zero-dependency offline interactive HTML bundles (Code/Source filters, `[[quote]]` jumps, collapsible thinking/tools/meta blocks, strict CSP, trashed sources excluded).
-- **Lightweight QDA snapshots:** `saveSnapshot` generates an ASCII-safe `snapshot_id` while preserving Unicode display names (`meta.name`) and includes `annotations/exemplars.jsonl` plus `memos/*.md`. `restoreSnapshot` and `importFromSnapshot` take an automatic safety backup first and report trashed/purged referenced sources (supporting optional atomic `also_restore_trashed_sources`); conflicting codings on the same Quotation default to staging a `merge_conflict` item whose approval atomically applies `incoming_code_ids`, `incoming_memo`, and `incoming_fields` while returning `previous_coding` for Undo. Scoped `--codes` imports compare and merge strictly within the selected code set without deleting out-of-scope codes.
-- **Rebuildable local SQLite index & discovery cache:** `LocalSqliteIndex` lives outside `<dataRoot>` (local app cache, explicitly refusing OneDrive-synced locations for `discovery_cache_v1`). It maintains FTS5 indices for blocks and Memos, P90 outlier baselines, and an `mtime + size` metadata cache (`discovery_cache_v1`) for fast multi-harness scanning. Deleting the SQLite file and calling `reindex()` reconstructs all derived indices cleanly.
+- **Graded trash, safe continued-session updates, snapshot-safe `Fork & Migrate`, & reversible codebook merges:** `trashSource` soft-hides a source via `trashed_at` while preserving files/quotations for recovery; `previewPurgeSource` reports broken Memo `[[quote:<qid>]]` refs prior to confirmed `purgeSource`; `saveImportedSource` surfaces structured `TRASHED_DUPLICATE`, `REVIEWED_APPEND_CONFIRM`, `HISTORY_DIVERGED`, and `AMBIGUOUS_IMPORT_TARGET` conflicts rather than silently mutating reviewed or diverged sources; `forkMigrateSourceBlocks` and `update_policy: "fork_migrate"` never mutate `sources/<oldId>/blocks.jsonl` in place — instead they take a `migration_rollback`-tagged safety backup, create a new Source, migrate Quotations (promoting cross-cut spans to `multi_span`, narrowing merged `block_range` to exact spans, carrying unresolved `migration_unmatched_segments`, and preserving `imported-marks.jsonl` tombstones), rewrite Memo `[[quote]]` links, and soft-trash the old Source (with symmetric visibility rollback when restoring the backup); `previewMergeCode` + `mergeCode` persist full inverse rollback records so `undoCodebookOp` restores merged codes, codings, criteria, exemplars, and memos losslessly.
+- **Analytical Memos, single-code Key Cases, Quotation splitting, & Offline HTML export:** Memos persist as plain `.md` files with optimistic-lock `expected_updated_at` (HTTP `409` on external disk edits) and 3-state `resolveMemoLinks` (`active | trashed | purged`); `exportCodeJudgeSlice` emits single-code `typical / atypical / close_but_no` slices with imbalance warnings; `splitQuotation` splits `text_span`, `multi_span`, or `block_range` quotations with 3 coding policies (`duplicate | keep_left | keep_right`) and conflict-checked `undoSplitQuotation` rollback (`409` if either half was modified or referenced later); `exportProjectHtml` generates zero-dependency offline interactive HTML bundles (Code/Source filters, `[[quote]]` jumps, collapsible thinking/tools/meta blocks, strict CSP, trashed sources excluded).
+- **Lightweight QDA snapshots:** `saveSnapshot` generates an ASCII-safe `snapshot_id` while preserving Unicode display names (`meta.name`) and includes `annotations/exemplars.jsonl` plus `memos/*.md`. `restoreSnapshot` and `importFromSnapshot` take an automatic safety backup first (carrying reverse `migration_rollback` metadata when undoing a migration) and report trashed/purged referenced sources (supporting optional atomic `also_restore_trashed_sources`); `importFromSnapshot` compares Quotation targets in addition to Code IDs and Memos, staging a `merge_conflict` item (with `incoming_target`, `incoming_code_ids`, `incoming_memo`, `incoming_fields`) by default. Scoped `--codes` imports compare and merge strictly within the selected code set without deleting out-of-scope codes.
+- **Rebuildable local SQLite index & discovery cache:** `LocalSqliteIndex` lives outside `<dataRoot>` (local app cache, explicitly refusing OneDrive-synced locations for `discovery_cache_v1`), sets `PRAGMA busy_timeout = 5000` before `PRAGMA journal_mode = WAL`, and maintains FTS5 indices for blocks and Memos, P90 outlier baselines, and an `mtime + size` metadata cache (`discovery_cache_v1`) for fast multi-harness scanning. Deleting the SQLite file and calling `reindex()` reconstructs all derived indices cleanly.
 
 ---
 
@@ -71,9 +73,11 @@ packages/adapters  ──►  packages/core  ◄──  packages/cli (CLI + HTTP
 
 ---
 
-## 3. CLI, Local HTTP Server, Agent Skill & Web Workbench (`packages/cli`, `skills/tracecraft`, `packages/web`)
+## 3. CLI, Local HTTP Server, Desktop Shell, Agent Skill & Web Workbench (`packages/cli`, `packages/desktop`, `skills/tracecraft`, `packages/web`)
 
-**Code anchors:** `packages/cli/src/main.ts`, `server.ts`, `views.ts`; `skills/tracecraft/SKILL.md`; `packages/web/src/App.tsx`, `api.ts`, `components/*`.
+**Code anchors:** `packages/cli/src/main.ts`, `server.ts`, `views.ts`; `packages/desktop/main.cjs`, `preload.cjs`; `skills/tracecraft/SKILL.md`; `packages/web/src/App.tsx`, `api.ts`, `desktop.ts`, `components/*`.
+
+- **Electron desktop shell (`packages/desktop`):** Runs `WorkspaceStore` and `createTracecraftServer` in-process with CLI-identical `dataRoot` / hashed `indexPath` resolution, coordinates single-writer access per workspace via an authenticated `server-<rootKey>.json` instance token checked against `GET /api/health` (and refuses to dual-write if an older Tracecraft server holds the default port), exposes trusted-origin-gated native IPC (`pickDirectory`, `pickFiles`, `revealPath`, `openPath` with executable safety guard, `openInEditor`, `openExternal`, `webUtils.getPathForFile`), blocks cross-origin `will-navigate` file drops, and isolates `TRACECRAFT_DESKTOP_SMOKE=1` defaults inside `os.tmpdir()`.
 
 - **Local Agent bridge:** `packages/cli/src/agent-bridge/` connects to Alt Theory over loopback HTTP/SSE and launches Codex app-server over stdio. Tracecraft persists project-to-thread pointers in a per-workspace local SQLite cache. Providers own their conversation history, tools, and approvals. Agent replies leave the QDA records to the existing Tracecraft CLI and Staging workflow. See the [Agent API](../../packages/cli/README.md#local-agent-api).
 

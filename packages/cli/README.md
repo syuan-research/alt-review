@@ -38,7 +38,7 @@ For QDA version checkpoints, use `tracecraft snapshot list | save <name> | resto
 | `stage add --kind exemplar_proposal --source <id> --quotation <qid> --code <id> --role <role> --rationale <text>`, `stage decide <id> approve\|reassign\|dismiss [--code <id>]`, `stage retract <id>` | Propose and approve Key Cases through Staging. A proposal may also use `--target` in place of `--quotation`. Approval records an Exemplar and a Calibration event. |
 | `code judge-slice <code-id>` | Export examples grouped by role, with the Code definition, Source context and warnings. A fourfold role skew can emit `IMBALANCED_ROLES`. An absent close counterexample emits `MISSING_CLOSE_BUT_NO`. |
 
-For `import`, the policy options are `--trashed-policy restore|import_new` and `--update-policy auto|append_in_progress|fork_new|skip`. Use `--target-source <id>` or REST `target_source_id` when refreshing a specific Source, including a saved fork. Import conflicts surface as JSON with a machine-readable `code` and exit status 1, or HTTP 409.
+For `import`, the policy options are `--trashed-policy restore|import_new` and `--update-policy auto|append_in_progress|fork_new|fork_migrate|skip`. Use `--target-source <id>` or REST `target_source_id` when refreshing a specific Source, including a saved fork. `fork_migrate` creates an immutable-snapshot new Source, migrates Quotations/Codings/Exemplars/Memo links/mark tombstones, and soft-trashes the old Source after an automatic `migration_rollback` safety snapshot. Import conflicts surface as JSON with a machine-readable `code` and exit status 1, or HTTP 409.
 
 - **`TRASHED_DUPLICATE`** includes `existing_source_id`, `trashed_at` and `coding_count` when the only match is in the trash. Choose `restore` to reuse the existing Source and its mark history, or `import_new` to create a fresh Source. Add `--import-marks` to bring in external marks.
 - **`AMBIGUOUS_IMPORT_TARGET`** returns `candidates` with Source IDs, import dates, review states, and block counts when several Sources match. Choose one with `--target-source` or `target_source_id`; the normal trash and review policies still apply to the chosen Source.
@@ -49,7 +49,7 @@ For `import`, the policy options are `--trashed-policy restore|import_new` and `
 
 `tracecraft serve` listens at `http://127.0.0.1:4318` by default and serves `packages/web/dist` at the same origin. `--port` selects another port. JSON response and mutation shapes use the types in [core DTOs](../core/src/dto.ts) and [domain types](../core/src/types.ts). Send JSON mutation bodies with `Content-Type: application/json`. Errors have an `{ "error": "…" }` body.
 
-Project routes below are relative to `/api/projects/<project-slug>`. The global routes are `GET /api/projects`, `POST /api/projects` with `{name, slug?, description?}`, `GET /api/search?q=…&project=…&role=…&limit=…` (filters optional), `POST /api/reindex`, `POST /api/system/pick-folder` (OS native folder picker → `{path, cancelled}`), and `POST /api/system/pick-files` (OS native multi-file picker → `{paths, cancelled}`).
+Project routes below are relative to `/api/projects/<project-slug>`. The global routes are `GET /api/health` (`{ok, data_root, pid, instance_token}`), `GET /api/projects`, `POST /api/projects` with `{name, slug?, description?}`, `GET /api/search?q=…&project=…&role=…&limit=…` (filters optional), `POST /api/reindex`, `POST /api/system/pick-folder` (OS native folder picker → `{path, cancelled}`), and `POST /api/system/pick-files` (OS native multi-file picker → `{paths, cancelled}`).
 
 | Method and path | Request or response |
 |---|---|
@@ -70,6 +70,7 @@ Project routes below are relative to `/api/projects/<project-slug>`. The global 
 | `GET /sources/<id>/outline` | `{meta, turn_outline, outlier_flags}` |
 | `PATCH /sources/<id>` | `UpdateSourceStateRequest` → `SourceMeta` |
 | `POST /sources/<id>/trash`, `POST /sources/<id>/restore` | `SourceMeta` |
+| `POST /sources/<id>/fork-resegment` | Snapshot-safe `Fork & Migrate` re-segmentation for Markdown documents using current structural chunk rules (`SaveImportedSourceResult` with `migration` report) |
 | `GET /sources/<id>/purge-preview`, `POST /sources/<id>/purge` | `PurgeSourcePreview`. The POST accepts `{confirm: true}` and requires a trashed Source. |
 | `GET /poll?source_id=…` | `PollCursorDto` (`etag`, `blocks_etag`, `watched_files`) and `ETag` |
 | `GET /codes` | `CodebookFile` |

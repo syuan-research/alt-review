@@ -4,6 +4,30 @@
 
 ---
 
+## v0.2.2 — 2026-12-11
+
+上线 **Electron 桌面端**、**Zotero 式跨块字符级编码（`multi_span`）与高亮边界直接拖拽缩放**、**快照不可变 `Fork & Migrate` 无损更新/重切**、**Option A 英文 `Memo` 术语统一**，并完成首轮真实桌面端走查修复与两轮 Codex 核心后端复核闭环。
+
+### Electron 桌面端与本机系统集成
+
+- **独立桌面应用（`packages/desktop` + `Start-Tracecraft.cmd`）**：进程内嵌 `WorkspaceStore` 与本地 HTTP 网关（与 CLI 同构的 OneDrive + hashed `indexPath` 路径解析，无黑窗直启、单实例锁、macOS `activate` 重建窗口、`will-navigate` 防误拖文件导航走）。
+- **单写者保护与本地凭证复用**：CLI `tracecraft serve` 与 Electron 共享按工作区隔离的 `server-<rootKey>.json` 实例凭证，经 `GET /api/health` 校验 `pid` + `data_root` + `instance_token` 后安全复用，拒绝信任未验证页面并拦截与旧版后台同时写同一工作区；`TRACECRAFT_DESKTOP_SMOKE=1` 按路径独立隔离至 `os.tmpdir()`。
+- **拖拽保留真实磁盘路径与本地文件直开 IPC**：拖拽文件/文件夹经 `webUtils.getPathForFile` 保留真实 `raw_ref.original_path`（使 Obsidian 本地修改的 `检查更新` 完整生效）；新增 `tc:openPath`（对齐 Alt Theory 可执行文件安全守卫）与 `tc:openInEditor`（优先 VS Code / 记事本）。
+
+### 跨块字符级编码、边界拖拽与快照安全 `Fork & Migrate`
+
+- **Zotero 式跨块字符级编码（`multi_span`）**：取消“选区不可跨段/跨块”的限制，全链路支持 `MultiSpanTarget`（强校验 `>=2` 段且块序严格递增、单段自动降级 `text_span`、`anchoring.ts` 追踪代码围栏内外跳过 Markdown 前缀但不破坏代码内 `# comment`、Outline 与离线 HTML 导出完整投影）；单块高亮选中后可直接拖拽两端圆点实时扩大/缩小边界。
+- **快照不可变 `Fork & Migrate`（无损重切与源文件更新）**：严格坚守 `sources/<oldId>/blocks.jsonl` 永不原地改写；自动保存带 `migration_rollback` 的安全备份 → 建新源 → 纯重切按精确绝对偏移映射（避免重复句被偷走、合并块自动收窄 `block_range` 防吞邻段）、正文编辑按全文上下文竞争与跨块升级 `multi_span`、局部失锚保留活证据且持续携带 `migration_unmatched_segments` 与 `migration_needs_reanchor` → 同步迁移 `imported-marks.jsonl` 账本防已排除书签复活 → 自动重写 Memo `[[quote:old]]` → 软回收旧源；通过自动备份回滚（及再撤回滚）同步对称切回新旧源活跃态与 SQLite 索引。
+- **后端稳健性加固**：`importFromSnapshot` 将 `target` 纳入冲突判断（`overwrite` 与 `stage` 审批均同步恢复选区）；`undoSplitQuotation` 在 REST 与 Core 层校验左右两半修改时间、target、Exemplar、Memo 引用与 Coding 变更（有后续工作返回 `409`）；`LocalSqliteIndex` 将 `PRAGMA busy_timeout = 5000` 提前至 `WAL` 初始化之前消除并发 CLI 锁冲突。
+
+### Memo 术语收敛、Agent 侧栏可用性与走查打磨
+
+- **Option A 英文 `Memo` 术语统一与 `Definition` 拆分**：全站统一使用 `Memo`（`Segment Memo` / `Code Memo` / `Free Memo`），分离 `Code.definition`（正式定义）与 `Code Memo`（左栏编码树右键一键在右栏打开）；空 `Segment Memo` 卡片 1 行紧凑自增高。
+- **Agent 侧栏 P0 可用性补齐**：恢复右栏 Agent 自由选字、接上 `marked` GFM Markdown/表格（横向滚动）/带一键复制的代码块/流式 `splitFinishedAndTail` 冻结防闪烁/选区复制保留 Markdown 链接/链接与行内反引号本地路径右键菜单（默认应用/文本编辑器/文件浏览器/复制路径）；修复 Alt Theory `TranscriptWindow { messages }` 历史加载错配与 `↻` / 窗口聚焦自动同步。
+- **走查界面细节**：暂定去圆角复古直角风格；高亮默认 **`short` 简标**并持久化；非进度滑轨侧阅读区留白减半；段落底 `.inline-footer` 仅保留整段编码去重；左栏编码树新增 **「仅本篇」** 过滤；右栏「全文」编码筛选条对标 Alt Theory `MarksPanel`（色点 + 计数、单行横滚、底部抓手、有界网格与双击空白收起）；原生选区统一浅蓝并在 `mouseup` 清空防双蓝割裂。
+
+---
+
 ## v0.2.1 — 2026-12-10
 
 基于首轮真实 Markdown 笔记与质性标注上手反馈的 QDA 核心工作流与交互细节打磨，彻底打通阅读与 Memo 并存、编码树 QDA 手感、跨段落划词重锚与全局界面降噪。

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -514,15 +514,45 @@ async function main(): Promise<void> {
     try {
       const port = integer(v.port ?? 4318, "--port");
       if (port > 65535) throw new InputError("--port must be at most 65535.");
-      const server = createTracecraftServer(store);
+      const rootKey = createHash("sha256").update(store.dataRoot).digest("hex").slice(0, 16);
+      const lockFile = path.join(path.dirname(store.index.dbPath), `server-${rootKey}.json`);
+      const instanceToken = randomBytes(32).toString("hex");
+      const server = createTracecraftServer(store, undefined, undefined, instanceToken);
       await new Promise<void>((resolve, reject) => {
         server.once("error", reject);
         server.listen(port, "127.0.0.1", resolve);
       });
       const address = server.address();
       if (!address || typeof address === "string") throw new Error("Tracecraft failed to bind a TCP port.");
+      try {
+        fs.mkdirSync(path.dirname(lockFile), { recursive: true });
+        atomicWriteTextSync(
+          lockFile,
+          JSON.stringify(
+            {
+              pid: process.pid,
+              port: address.port,
+              data_root: store.dataRoot,
+              instance_token: instanceToken,
+              started_at: new Date().toISOString(),
+            },
+            null,
+            2,
+          ) + "\n",
+        );
+      } catch {
+        // non-fatal
+      }
       output(process.stdout, { url: `http://127.0.0.1:${address.port}`, data_dir: store.dataRoot }, v.pretty);
-      server.once("close", () => store.close());
+      server.once("close", () => {
+        try {
+          const cur = JSON.parse(fs.readFileSync(lockFile, "utf8"));
+          if (cur?.pid === process.pid) fs.unlinkSync(lockFile);
+        } catch {
+          // ignore
+        }
+        store.close();
+      });
       process.once("SIGINT", () => server.close());
       process.once("SIGTERM", () => server.close());
     } catch (error) {
