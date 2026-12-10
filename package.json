@@ -10,7 +10,8 @@
     "build": "pnpm -r build",
     "typecheck": "pnpm -r typecheck",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "desktop": "pnpm --filter @tracecraft/desktop start"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",

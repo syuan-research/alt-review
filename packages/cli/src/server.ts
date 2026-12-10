@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   checkSourceUpdates,
+  decodeMarkdownText,
   discoverLocalSessions,
   discoveryExclusionPredicate,
   importedDiscoveryKeys,
@@ -66,6 +67,8 @@ function importPolicies(input: OpenFields) {
     target_source_id: input.target_source_id === undefined ? undefined : sourceId(required(input.target_source_id, "Target Source ID")),
     update_policy: input.update_policy === undefined ? undefined : choice(input.update_policy, sourceUpdatePolicies, "Update policy"),
     trashed_policy: input.trashed_policy === undefined ? undefined : choice(input.trashed_policy, trashedSourcePolicies, "Trash policy"),
+    ...(input.rewrite_memo_links === undefined ? {} : { rewrite_memo_links: input.rewrite_memo_links === true }),
+    ...(input.trash_old_source === undefined ? {} : { trash_old_source: input.trash_old_source === true }),
   };
 }
 
@@ -513,6 +516,35 @@ async function api(
     if (method === "POST" && operation === "purge") {
       const input = await body(req);
       json(res, 200, await store.purgeSource(project, source, { confirm: input.confirm === true }));
+      return;
+    }
+    if (method === "POST" && operation === "fork-resegment") {
+      const input = hasBody(req) ? await body(req) : {};
+      const meta = store.getSourceMeta(project, source);
+      if (meta.harness !== "markdown") {
+        throw new InputError("Only Markdown Sources can be re-segmented with Markdown rules.");
+      }
+      const oldBlocks = store.getSourceBlocks(project, source);
+      const rawText = oldBlocks.map((b) => b.content).join("");
+      const rawPath = meta.raw_ref?.original_path ?? meta.raw_ref?.path;
+      const decoded = decodeMarkdownText(rawText, meta.title, rawPath);
+      if (decoded.blocks.length === 0) {
+        throw new InputError("Re-segmentation produced no blocks.");
+      }
+      if (
+        decoded.blocks.length === oldBlocks.length &&
+        decoded.blocks.every((b, idx) => b.block_id === oldBlocks[idx].block_id && b.content === oldBlocks[idx].content)
+      ) {
+        throw new InputError("该文档已符合当前分段规则，无需重新分段。");
+      }
+      json(res, 200, await store.forkMigrateSourceBlocks(project, source, {
+        blocks: decoded.blocks,
+        title: decoded.title || meta.title,
+        content_kind: decoded.content_kind ?? "document",
+        raw_ref: meta.raw_ref,
+        rewrite_memo_links: input.rewrite_memo_links === undefined ? true : input.rewrite_memo_links === true,
+        trash_old_source: input.trash_old_source === undefined ? true : input.trash_old_source === true,
+      }));
       return;
     }
   }

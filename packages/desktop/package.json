@@ -1,0 +1,19 @@
+{
+  "name": "@tracecraft/desktop",
+  "version": "0.2.1",
+  "private": true,
+  "description": "Tracecraft Electron desktop shell (in-process local server + native file path bridge)",
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron main.cjs",
+    "typecheck": "node --check main.cjs && node --check preload.cjs",
+    "build": "node --check main.cjs && node --check preload.cjs"
+  },
+  "dependencies": {
+    "@tracecraft/cli": "workspace:*",
+    "@tracecraft/core": "workspace:*"
+  },
+  "devDependencies": {
+    "electron": "^43.2.0"
+  }
+}

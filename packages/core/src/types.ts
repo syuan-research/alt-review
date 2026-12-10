@@ -9,8 +9,23 @@ export type SourceIdentityKind = "native" | "location" | "content" | "synthetic"
 
 export type ReviewState = "unreviewed" | "in_progress" | "reviewed" | "deferred";
 
-export type SourceUpdatePolicy = "auto" | "append_in_progress" | "fork_new" | "skip";
+export type SourceUpdatePolicy = "auto" | "append_in_progress" | "fork_new" | "fork_migrate" | "skip";
 export type TrashedSourcePolicy = "restore" | "import_new";
+
+export interface ForkMigrateReport {
+  old_source_id: string;
+  new_source_id: string;
+  backup_snapshot_id: string;
+  old_block_count: number;
+  new_block_count: number;
+  migrated_quotations: number;
+  migrated_multi_span: number;
+  unmatched_quotations: number;
+  migrated_codings: number;
+  migrated_exemplars: number;
+  updated_memos: number;
+  trashed_old_source: boolean;
+}
 
 export type BinaryVerdict = "pass" | "fail";
 
@@ -129,7 +144,17 @@ export interface TextSpanTarget {
   occurrence?: number;
 }
 
-export type QuotationTarget = WholeSourceTarget | BlockRangeTarget | TextSpanTarget;
+export interface MultiSpanTarget {
+  kind: "multi_span";
+  /** 2+ single-block spans in strictly ascending block order (1-segment spans normalize to `text_span`). */
+  segments: TextSpanTarget[];
+}
+
+export type QuotationTarget =
+  | WholeSourceTarget
+  | BlockRangeTarget
+  | TextSpanTarget
+  | MultiSpanTarget;
 
 export interface Quotation {
   quotation_id: string;

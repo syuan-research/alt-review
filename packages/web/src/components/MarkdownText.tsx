@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { AnchoredQuotationDto, TextSpanTarget } from "@tracecraft/core";
+import type { AnchoredQuotationDto, ReanchorResult, TextSpanTarget } from "@tracecraft/core";
 import {
   buildTextSpanFromBlockOffsets,
   caretOffsetFromPointInBlock,
@@ -16,15 +16,26 @@ export interface QuotationHighlightMeta {
   memo?: string;
 }
 
+export interface ProjectedBlockSpan {
+  quotation_id: string;
+  target: TextSpanTarget;
+  anchor: ReanchorResult;
+  /** Render inline code badges only on the final segment of a multi_span. */
+  showEndingBadges?: boolean;
+  /** Disable single-block drag-resize handles on multi_span segments (use 重框边界 instead). */
+  disableResize?: boolean;
+}
+
 interface HighlightedTextProps {
   blockId?: string;
   text: string;
-  quotations: AnchoredQuotationDto[];
+  quotations: Array<AnchoredQuotationDto | ProjectedBlockSpan>;
   pendingSpan: TextSpanTarget | null;
   activeQuotationId: string | null;
   codeLabelMode?: CodeLabelDisplayMode;
   quotationMetaMap?: Map<string, QuotationHighlightMeta>;
   onClickQuotation: (quotationId: string, allQuotationIds?: string[], anchorRect?: DOMRect) => void;
+  onClickQuotationBadge?: (quotationId: string, anchorRect: DOMRect) => void;
   onDropCodeOnQuotation?: (quotationId: string, codeId: string, mode: "append" | "replace") => void;
   onResizeQuotation?: (quotationId: string, newTarget: TextSpanTarget) => Promise<void>;
   onResizingChange?: (resizing: boolean) => void;
@@ -147,11 +158,14 @@ interface RenderCtx {
   quotationMetaMap?: Map<string, QuotationHighlightMeta>;
   spanStartsMap: Map<string, number>;
   spanEndsMap: Map<string, number>;
+  badgeAllowedIds: Set<string>;
+  resizeDisabledIds: Set<string>;
   dragHoverQid: string | null;
   setDragHoverQid: (qid: string | null) => void;
   canResize: boolean;
   onStartHandleDrag: (qid: string, edge: "start" | "end", e: React.PointerEvent<HTMLSpanElement>) => void;
   onClickQuotation: (quotationId: string, allQuotationIds?: string[], anchorRect?: DOMRect) => void;
+  onClickQuotationBadge?: (quotationId: string, anchorRect: DOMRect) => void;
   onDropCodeOnQuotation?: (quotationId: string, codeId: string, mode: "append" | "replace") => void;
 }
 
@@ -184,17 +198,17 @@ function renderSegmentMark(
   if (meta?.codes.length) {
     tipParts.push(`编码：${meta.codes.map((c) => c.name).join(" · ")}`);
   } else {
-    tipParts.push("仅短评（点击可添加编码或编辑）");
+    tipParts.push("仅 Memo（点击可添加编码或编辑）");
   }
   if (meta?.memo?.trim()) {
-    tipParts.push(`短评：${meta.memo.trim().slice(0, 80)}`);
+    tipParts.push(`Memo：${meta.memo.trim().slice(0, 80)}`);
   }
 
   // Render inline code badges strictly at the final character of each ending quotation
   const endingBadges: React.ReactNode[] = [];
   if (ctx.codeLabelMode !== "none") {
     for (const qid of savedIds) {
-      if (ctx.spanEndsMap.get(qid) !== seg.absEnd) continue;
+      if (!ctx.badgeAllowedIds.has(qid) || ctx.spanEndsMap.get(qid) !== seg.absEnd) continue;
       const qMeta = ctx.quotationMetaMap?.get(qid);
       if (!qMeta || qMeta.codes.length === 0) continue;
       for (const c of qMeta.codes) {
@@ -213,7 +227,12 @@ function renderSegmentMark(
             }}
             onClick={(e) => {
               e.stopPropagation();
-              ctx.onClickQuotation(qid, [qid], e.currentTarget.getBoundingClientRect());
+              const rect = e.currentTarget.getBoundingClientRect();
+              if (ctx.onClickQuotationBadge) {
+                ctx.onClickQuotationBadge(qid, rect);
+              } else {
+                ctx.onClickQuotation(qid, [qid], rect);
+              }
             }}
           >
             {label}
@@ -239,11 +258,13 @@ function renderSegmentMark(
   const showStartHandle =
     ctx.canResize &&
     activeId !== null &&
+    !ctx.resizeDisabledIds.has(activeId) &&
     savedIds.includes(activeId) &&
     ctx.spanStartsMap.get(activeId) === seg.absStart;
   const showEndHandle =
     ctx.canResize &&
     activeId !== null &&
+    !ctx.resizeDisabledIds.has(activeId) &&
     savedIds.includes(activeId) &&
     ctx.spanEndsMap.get(activeId) === seg.absEnd;
 
@@ -409,6 +430,7 @@ export const MarkdownText: React.FC<HighlightedTextProps> = React.memo(
     codeLabelMode = "none",
     quotationMetaMap,
     onClickQuotation,
+    onClickQuotationBadge,
     onDropCodeOnQuotation,
     onResizeQuotation,
     onResizingChange,
@@ -448,13 +470,18 @@ export const MarkdownText: React.FC<HighlightedTextProps> = React.memo(
       return { blockOffsets: offsets, flatVisible: combined };
     }, [blocks]);
 
-    const { allSpans, spanStartsMap, spanEndsMap, unmatchedLocalQuotations } = useMemo(() => {
+    const { allSpans, spanStartsMap, spanEndsMap, badgeAllowedIds, resizeDisabledIds, unmatchedLocalQuotations } = useMemo(() => {
       const spans: HighlightSpan[] = [];
       const starts = new Map<string, number>();
       const ends = new Map<string, number>();
-      const unmatched: AnchoredQuotationDto[] = [];
+      const badgeAllowed = new Set<string>();
+      const resizeDisabled = new Set<string>();
+      const unmatched: Array<AnchoredQuotationDto | ProjectedBlockSpan> = [];
       for (const q of quotations) {
         if (q.target.kind !== "text_span") continue;
+        const allowBadge = "showEndingBadges" in q ? q.showEndingBadges !== false : true;
+        if (allowBadge) badgeAllowed.add(q.quotation_id);
+        if ("disableResize" in q && q.disableResize) resizeDisabled.add(q.quotation_id);
         if (dragPreview && dragPreview.quotationId === q.quotation_id) {
           spans.push({
             start: dragPreview.start,
@@ -495,6 +522,8 @@ export const MarkdownText: React.FC<HighlightedTextProps> = React.memo(
         allSpans: spans,
         spanStartsMap: starts,
         spanEndsMap: ends,
+        badgeAllowedIds: badgeAllowed,
+        resizeDisabledIds: resizeDisabled,
         unmatchedLocalQuotations: unmatched,
       };
     }, [flatVisible, quotations, pendingSpan, dragPreview]);
@@ -603,11 +632,14 @@ export const MarkdownText: React.FC<HighlightedTextProps> = React.memo(
       quotationMetaMap,
       spanStartsMap,
       spanEndsMap,
+      badgeAllowedIds,
+      resizeDisabledIds,
       dragHoverQid,
       setDragHoverQid,
       canResize: Boolean(onResizeQuotation),
       onStartHandleDrag: handleStartHandleDrag,
       onClickQuotation,
+      onClickQuotationBadge,
       onDropCodeOnQuotation,
     };
 

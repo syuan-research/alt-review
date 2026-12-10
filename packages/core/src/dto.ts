@@ -64,6 +64,8 @@ export interface SourceListItemDto {
 
 export interface AnchoredQuotationDto extends Quotation {
   anchor: ReanchorResult;
+  /** Per-segment re-anchor results aligned 1:1 with `target.segments` when `target.kind === "multi_span"`. */
+  segment_anchors?: ReanchorResult[];
 }
 
 export const quotationSplitCodingPolicies = ["duplicate", "keep_left", "keep_right"] as const;

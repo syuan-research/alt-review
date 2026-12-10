@@ -75,6 +75,7 @@ import type {
   CriterionGradeEvent,
   EvalMethod,
   ExemplarRole,
+  ForkMigrateReport,
   NormalizedBlock,
   OpenFields,
   ProjectConfig,
@@ -88,6 +89,7 @@ import type {
   SourceUpdatePolicy,
   StagingItem,
   StagingTarget,
+  TextSpanTarget,
   TurnOutlineEntry,
   TrashedSourcePolicy,
 } from "./types.js";
@@ -126,12 +128,17 @@ export interface SaveImportedSourceInput {
   target_source_id?: string;
   update_policy?: SourceUpdatePolicy;
   trashed_policy?: TrashedSourcePolicy;
+  /** Used with `update_policy: "fork_migrate"`. Defaults to `true`. */
+  rewrite_memo_links?: boolean;
+  /** Used with `update_policy: "fork_migrate"`. Defaults to `true`. */
+  trash_old_source?: boolean;
 }
 
 export interface SaveImportedSourceResult {
   meta: SourceMeta;
   action: "created" | "unchanged" | "appended" | "skipped";
   added_blocks: number;
+  migration?: ForkMigrateReport;
 }
 
 export interface AddStagingItemInput {
@@ -256,7 +263,268 @@ function targetsEqual(a: QuotationTarget, b: QuotationTarget): boolean {
       (a.occurrence ?? 0) === (b.occurrence ?? 0)
     );
   }
+  if (a.kind === "multi_span" && b.kind === "multi_span") {
+    return (
+      a.segments.length === b.segments.length &&
+      a.segments.every((seg, idx) => targetsEqual(seg, b.segments[idx]))
+    );
+  }
   return false;
+}
+
+interface JoinedBlockEntry {
+  block: NormalizedBlock;
+  index: number;
+  start: number;
+  end: number;
+}
+
+interface JoinedBlocks {
+  text: string;
+  entries: JoinedBlockEntry[];
+  byId: Map<string, JoinedBlockEntry>;
+}
+
+function buildJoinedBlocks(blocks: readonly NormalizedBlock[]): JoinedBlocks {
+  let text = "";
+  const entries: JoinedBlockEntry[] = [];
+  const byId = new Map<string, JoinedBlockEntry>();
+  for (let i = 0; i < blocks.length; i++) {
+    const block = blocks[i];
+    const start = text.length;
+    text += block.content;
+    const entry: JoinedBlockEntry = { block, index: i, start, end: text.length };
+    entries.push(entry);
+    byId.set(block.block_id, entry);
+  }
+  return { text, entries, byId };
+}
+
+function scoreJoinedContext(
+  haystack: string,
+  start: number,
+  end: number,
+  prefix: string,
+  suffix: string,
+): number {
+  let score = 0;
+  if (prefix) {
+    const before = haystack.slice(Math.max(0, start - prefix.length), start);
+    const minLen = Math.min(before.length, prefix.length);
+    for (let i = 1; i <= minLen; i++) {
+      if (before[before.length - i] === prefix[prefix.length - i]) score++;
+      else break;
+    }
+  }
+  if (suffix) {
+    const after = haystack.slice(end, Math.min(haystack.length, end + suffix.length));
+    const minLen = Math.min(after.length, suffix.length);
+    for (let i = 0; i < minLen; i++) {
+      if (after[i] === suffix[i]) score++;
+      else break;
+    }
+  }
+  return score;
+}
+
+function migrateSingleTextSpan(
+  span: TextSpanTarget,
+  joinedNew: JoinedBlocks,
+): { segments: TextSpanTarget[]; matched: boolean } {
+  // Pass 1: search each individual new block and break ties by joined-document context.
+  let best:
+    | { entry: JoinedBlockEntry; start: number; end: number; tier: number; ctx: number; sameId: number }
+    | null = null;
+  for (const entry of joinedNew.entries) {
+    const anchor = reanchorTextSpan(entry.block.content, span);
+    if (!anchor.matched) continue;
+    const tier = anchor.strategy === "normalized_fuzzy" ? 1 : 2;
+    const ctx = scoreJoinedContext(
+      joinedNew.text,
+      entry.start + anchor.start_offset,
+      entry.start + anchor.end_offset,
+      span.prefix,
+      span.suffix,
+    );
+    const sameId = entry.block.block_id === span.block_id ? 1 : 0;
+    if (
+      !best ||
+      tier > best.tier ||
+      (tier === best.tier && ctx > best.ctx) ||
+      (tier === best.tier && ctx === best.ctx && sameId > best.sameId)
+    ) {
+      best = { entry, start: anchor.start_offset, end: anchor.end_offset, tier, ctx, sameId };
+    }
+  }
+  if (best) {
+    return {
+      segments: [buildTextSpanAnchor(best.entry.block.content, best.start, best.end, best.entry.block.block_id)],
+      matched: true,
+    };
+  }
+
+  // Pass 2: match across joined blocks (handles re-chunking where an old single-block span crosses a new boundary).
+  const joinedAnchor = reanchorTextSpan(joinedNew.text, span);
+  if (joinedAnchor.matched) {
+    const segs: TextSpanTarget[] = [];
+    for (const entry of joinedNew.entries) {
+      if (entry.end <= joinedAnchor.start_offset) continue;
+      if (entry.start >= joinedAnchor.end_offset) break;
+      let ls = Math.max(0, joinedAnchor.start_offset - entry.start);
+      let le = Math.min(entry.block.content.length, joinedAnchor.end_offset - entry.start);
+      while (ls < le && /\s/.test(entry.block.content[ls])) ls++;
+      while (le > ls && /\s/.test(entry.block.content[le - 1])) le--;
+      if (le > ls) {
+        segs.push(buildTextSpanAnchor(entry.block.content, ls, le, entry.block.block_id));
+      }
+    }
+    if (segs.length > 0) {
+      return { segments: segs, matched: true };
+    }
+  }
+
+  // Pass 3: truly deleted/rewritten text — preserve quote & attach to closest fallback block so UI flags "需重新定位".
+  let fallback = joinedNew.byId.get(span.block_id)?.block;
+  if (!fallback && (span.prefix.trim() || span.suffix.trim())) {
+    const probe = span.prefix.trim().slice(-24) || span.suffix.trim().slice(0, 24);
+    fallback = joinedNew.entries.find((e) => e.block.content.includes(probe))?.block;
+  }
+  fallback ??= joinedNew.entries[0].block;
+  return {
+    segments: [
+      {
+        kind: "text_span",
+        block_id: fallback.block_id,
+        exact: span.exact,
+        prefix: span.prefix,
+        suffix: span.suffix,
+        ...(span.occurrence !== undefined ? { occurrence: span.occurrence } : {}),
+      },
+    ],
+    matched: false,
+  };
+}
+
+function migrateTargetToBlocks(
+  oldTarget: QuotationTarget,
+  oldBlocks: readonly NormalizedBlock[],
+  joinedNew: JoinedBlocks,
+): { target: QuotationTarget; matched: boolean } {
+  if (joinedNew.entries.length === 0) {
+    return { target: { kind: "whole_source" }, matched: false };
+  }
+  if (oldTarget.kind === "whole_source") {
+    return { target: { kind: "whole_source" }, matched: true };
+  }
+  if (oldTarget.kind === "text_span") {
+    const res = migrateSingleTextSpan(oldTarget, joinedNew);
+    const target: QuotationTarget =
+      res.segments.length >= 2 ? { kind: "multi_span", segments: res.segments } : res.segments[0];
+    return { target, matched: res.matched };
+  }
+  if (oldTarget.kind === "multi_span") {
+    const collected: Array<{ seg: TextSpanTarget; entry: JoinedBlockEntry; matched: boolean }> = [];
+    let allMatched = true;
+    for (const seg of oldTarget.segments) {
+      const res = migrateSingleTextSpan(seg, joinedNew);
+      if (!res.matched) allMatched = false;
+      for (const s of res.segments) {
+        const entry = joinedNew.byId.get(s.block_id);
+        if (entry) collected.push({ seg: s, entry, matched: res.matched });
+      }
+    }
+    if (collected.length === 0) {
+      return { target: { kind: "whole_source" }, matched: false };
+    }
+    collected.sort((a, b) => a.entry.index - b.entry.index);
+    // Deduplicate/merge segments that landed inside the same new block to uphold strictly ascending block order.
+    const merged: TextSpanTarget[] = [];
+    const usedBlockIds = new Set<string>();
+    for (const item of collected) {
+      const prev = merged[merged.length - 1];
+      if (!prev || prev.block_id !== item.seg.block_id) {
+        merged.push(item.seg);
+        usedBlockIds.add(item.seg.block_id);
+        continue;
+      }
+      const blkText = item.entry.block.content;
+      const a1 = reanchorTextSpan(blkText, prev);
+      const a2 = reanchorTextSpan(blkText, item.seg);
+      if (a1.matched && a2.matched) {
+        const minS = Math.min(a1.start_offset, a2.start_offset);
+        const maxE = Math.max(a1.end_offset, a2.end_offset);
+        merged[merged.length - 1] = buildTextSpanAnchor(blkText, minS, maxE, item.seg.block_id);
+      } else if (!item.matched) {
+        // Never silently drop an unmatched segment whose fallback collided with a matched block!
+        const altEntry = joinedNew.entries.find((e) => !usedBlockIds.has(e.block.block_id));
+        if (altEntry) {
+          const reassigned: TextSpanTarget = { ...item.seg, block_id: altEntry.block.block_id };
+          merged.push(reassigned);
+          usedBlockIds.add(altEntry.block.block_id);
+        } else {
+          // Single-block target: keep an explicit unmatched span combining both excerpts so UI flags "需重新定位".
+          merged[merged.length - 1] = {
+            ...item.seg,
+            exact: `${prev.exact}\n…\n${item.seg.exact}`,
+          };
+        }
+      }
+    }
+    merged.sort((a, b) => (joinedNew.byId.get(a.block_id)?.index ?? 0) - (joinedNew.byId.get(b.block_id)?.index ?? 0));
+    const target: QuotationTarget =
+      merged.length >= 2 ? { kind: "multi_span", segments: merged } : merged[0];
+    return { target, matched: allMatched };
+  }
+
+  // block_range
+  if (
+    oldBlocks.length > 0 &&
+    oldTarget.start_block_id === oldBlocks[0].block_id &&
+    oldTarget.end_block_id === oldBlocks[oldBlocks.length - 1].block_id
+  ) {
+    return {
+      target: {
+        kind: "block_range",
+        start_block_id: joinedNew.entries[0].block.block_id,
+        end_block_id: joinedNew.entries[joinedNew.entries.length - 1].block.block_id,
+      },
+      matched: true,
+    };
+  }
+  const oldStart = oldBlocks.find((b) => b.block_id === oldTarget.start_block_id);
+  const oldEnd = oldBlocks.find((b) => b.block_id === oldTarget.end_block_id);
+  const sameStart = joinedNew.byId.get(oldTarget.start_block_id);
+  const sameEnd = joinedNew.byId.get(oldTarget.end_block_id);
+  if (
+    sameStart &&
+    sameEnd &&
+    sameStart.index <= sameEnd.index &&
+    (!oldStart || sameStart.block.content === oldStart.content) &&
+    (!oldEnd || sameEnd.block.content === oldEnd.content)
+  ) {
+    return { target: oldTarget, matched: true };
+  }
+  const locateBlock = (blk: NormalizedBlock | undefined): JoinedBlockEntry | undefined => {
+    if (!blk) return undefined;
+    const probe = blk.content.trim().slice(0, 120);
+    if (!probe) return undefined;
+    const probeSpan: TextSpanTarget = { kind: "text_span", block_id: blk.block_id, exact: probe, prefix: "", suffix: "" };
+    const hit = migrateSingleTextSpan(probeSpan, joinedNew);
+    return hit.matched ? joinedNew.byId.get(hit.segments[0].block_id) : undefined;
+  };
+  const newStart = locateBlock(oldStart);
+  const newEnd = locateBlock(oldEnd);
+  if (newStart && newEnd && newStart.index <= newEnd.index) {
+    return {
+      target: {
+        kind: "block_range",
+        start_block_id: newStart.block.block_id,
+        end_block_id: newEnd.block.block_id,
+      },
+      matched: true,
+    };
+  }
+  return { target: { kind: "whole_source" }, matched: false };
 }
 
 /**
@@ -551,6 +819,9 @@ export class WorkspaceStore {
           const meta = existing.trashed_at ? this.setSourceTrashSync(slug, existing, null) : existing;
           return { meta, action: "unchanged", added_blocks: 0 };
         }
+        if (input.update_policy === "fork_migrate") {
+          return this.performForkMigrateSync(slug, existing, input);
+        }
         if (input.update_policy === "fork_new") {
           forkParent = existing;
         } else {
@@ -639,6 +910,227 @@ export class WorkspaceStore {
         if (restored) this.index.indexSource(restored, this.getSourceBlocks(slug, restored.source_id), true);
       }));
       return { meta, action: "created", added_blocks: input.blocks.length };
+    });
+  }
+
+  private performForkMigrateSync(
+    slug: string,
+    existing: SourceMeta,
+    incoming: {
+      title?: string;
+      harness?: string;
+      content_kind?: SourceMeta["content_kind"];
+      source_identity_kind?: SourceIdentityKind;
+      native_session_id?: string | null;
+      raw_ref?: SourceMeta["raw_ref"];
+      primary_model?: string | null;
+      lineage?: SourceMeta["lineage"];
+      source_truncated?: boolean;
+      blocks: NormalizedBlock[];
+      fields?: OpenFields;
+      rewrite_memo_links?: boolean;
+      trash_old_source?: boolean;
+    },
+  ): SaveImportedSourceResult {
+    if (incoming.blocks.length === 0) {
+      throw new StoreError("INVALID_INPUT", "Cannot migrate into an empty Source.");
+    }
+    const backup = this.saveSnapshotSync(slug, {
+      name: `auto-before-migrate-${existing.title.slice(0, 20)}`,
+      note: `Before Fork & Migrate of ${existing.source_id}`,
+      auto: true,
+    });
+    const oldBlocks = this.getSourceBlocks(slug, existing.source_id);
+    const joinedNew = buildJoinedBlocks(incoming.blocks);
+    const now = nowIso();
+    const newSourceId = makeId("src");
+    const harness = incoming.harness ?? existing.harness;
+    const nativeSessionId = incoming.native_session_id !== undefined ? incoming.native_session_id : existing.native_session_id ?? null;
+    const contentHash = hashBlocks(incoming.blocks);
+    const baseKey = nativeSessionId ? `${harness}:${nativeSessionId}` : `${harness}:sha256:${contentHash}`;
+    const shouldTrashOld = incoming.trash_old_source !== false;
+    const otherActiveWithKey = this.listSourceMetas(slug).some(
+      (m) => m.dedupe_key === baseKey && (!shouldTrashOld || m.source_id !== existing.source_id),
+    );
+    const dedupeKey = otherActiveWithKey ? `${baseKey}:fork:${newSourceId}` : baseKey;
+    const turnIndices = new Set(incoming.blocks.map((b) => b.turn_idx));
+
+    const newMeta: SourceMeta = {
+      source_id: newSourceId,
+      project_slug: slug,
+      title: incoming.title || existing.title,
+      harness,
+      ...(incoming.content_kind ?? existing.content_kind
+        ? { content_kind: incoming.content_kind ?? existing.content_kind }
+        : {}),
+      source_identity_kind: incoming.source_identity_kind ?? existing.source_identity_kind,
+      dedupe_key: dedupeKey,
+      native_session_id: nativeSessionId,
+      content_hash: contentHash,
+      raw_ref: incoming.raw_ref ?? existing.raw_ref,
+      primary_model: incoming.primary_model !== undefined ? incoming.primary_model : existing.primary_model ?? null,
+      lineage: {
+        ...incoming.lineage,
+        parent_session_id: existing.source_id,
+        origin: "fork_migrate",
+      },
+      review_state: existing.review_state === "reviewed" ? "in_progress" : existing.review_state,
+      reviewed_at: null,
+      verdict: existing.verdict ?? null,
+      source_truncated: incoming.source_truncated ?? existing.source_truncated ?? false,
+      block_count: incoming.blocks.length,
+      turn_count: turnIndices.size,
+      imported_at: now,
+      updated_at: now,
+      fields: incoming.fields ? mergeOpenFields(existing.fields ?? {}, incoming.fields) : { ...(existing.fields ?? {}) },
+    };
+
+    const allQuotations = this.listQuotations(slug);
+    const oldQuotations = allQuotations.filter((q) => q.source_id === existing.source_id);
+    const qidMap = new Map<string, string>();
+    const migratedQuotations: Quotation[] = [];
+    let migratedMultiSpan = 0;
+    let unmatchedQuotations = 0;
+
+    for (const q of oldQuotations) {
+      const migrated = migrateTargetToBlocks(q.target, oldBlocks, joinedNew);
+      const newQid = makeId("quot");
+      qidMap.set(q.quotation_id, newQid);
+      if (migrated.target.kind === "multi_span") migratedMultiSpan++;
+      if (!migrated.matched) unmatchedQuotations++;
+      migratedQuotations.push({
+        ...q,
+        quotation_id: newQid,
+        source_id: newSourceId,
+        target: migrated.target,
+        updated_at: now,
+      });
+    }
+
+    const allCodings = this.listCodings(slug);
+    const oldCodings = allCodings.filter((c) => c.source_id === existing.source_id);
+    const migratedCodings: Coding[] = [];
+    for (const c of oldCodings) {
+      const mappedQid = qidMap.get(c.quotation_id);
+      if (!mappedQid) continue;
+      migratedCodings.push({
+        ...c,
+        coding_id: makeId("cod"),
+        source_id: newSourceId,
+        quotation_id: mappedQid,
+        updated_at: now,
+      });
+    }
+
+    const allExemplars = this.readExemplars(slug);
+    const oldExemplars = allExemplars.filter((e) => e.source_id === existing.source_id);
+    const migratedExemplars: CodeExemplar[] = [];
+    for (const ex of oldExemplars) {
+      const mappedQid = qidMap.get(ex.quotation_id);
+      if (!mappedQid) continue;
+      migratedExemplars.push({
+        ...ex,
+        exemplar_id: makeId("ex"),
+        source_id: newSourceId,
+        quotation_id: mappedQid,
+        updated_at: now,
+      });
+    }
+
+    const files = new Map<string, string>([
+      [this.sourceBlocksPath(slug, newSourceId), jsonlText(incoming.blocks)],
+      [this.sourceMetaPath(slug, newSourceId), JSON.stringify(newMeta, null, 2) + "\n"],
+    ]);
+    if (migratedQuotations.length > 0) {
+      files.set(this.quotationsPath(slug), jsonlText([...allQuotations, ...migratedQuotations]));
+    }
+    if (migratedCodings.length > 0) {
+      files.set(this.codingsPath(slug), jsonlText([...allCodings, ...migratedCodings]));
+    }
+    if (migratedExemplars.length > 0) {
+      files.set(this.exemplarsPath(slug), jsonlText([...allExemplars, ...migratedExemplars]));
+    }
+
+    const updatedMemos: AnalyticalMemo[] = [];
+    if (incoming.rewrite_memo_links !== false && qidMap.size > 0) {
+      for (const file of memoFiles(this.memosDir(slug))) {
+        let memo: AnalyticalMemo;
+        try {
+          memo = readMemoFile(file);
+        } catch {
+          continue;
+        }
+        let changed = false;
+        const nextMd = memo.markdown.replace(/\[\[quote:([a-zA-Z0-9_-]+)\]\]/g, (full, qid: string) => {
+          const replacement = qidMap.get(qid);
+          if (!replacement) return full;
+          changed = true;
+          return `[[quote:${replacement}]]`;
+        });
+        if (changed) {
+          const updatedMemo: AnalyticalMemo = { ...memo, markdown: nextMd, updated_at: now };
+          files.set(file, serializeMemo(updatedMemo));
+          updatedMemos.push(updatedMemo);
+        }
+      }
+    }
+
+    const trashedOld = shouldTrashOld && !existing.trashed_at
+      ? { ...existing, trashed_at: now, updated_at: now }
+      : null;
+    if (trashedOld) {
+      files.set(this.sourceMetaPath(slug, existing.source_id), JSON.stringify(trashedOld, null, 2) + "\n");
+    }
+
+    this.blocksCache = null;
+    writeFileBatchSync(files, () => this.index.runInTransaction(() => {
+      this.index.indexSource(newMeta, incoming.blocks, true);
+      for (const memo of updatedMemos) {
+        this.index.indexMemo(slug, memo, true);
+      }
+      if (trashedOld) {
+        this.index.deleteSource(slug, existing.source_id);
+      }
+    }));
+
+    const migration: ForkMigrateReport = {
+      old_source_id: existing.source_id,
+      new_source_id: newSourceId,
+      backup_snapshot_id: backup.snapshot_id,
+      old_block_count: oldBlocks.length,
+      new_block_count: incoming.blocks.length,
+      migrated_quotations: migratedQuotations.length,
+      migrated_multi_span: migratedMultiSpan,
+      unmatched_quotations: unmatchedQuotations,
+      migrated_codings: migratedCodings.length,
+      migrated_exemplars: migratedExemplars.length,
+      updated_memos: updatedMemos.length,
+      trashed_old_source: Boolean(trashedOld),
+    };
+    return { meta: newMeta, action: "created", added_blocks: incoming.blocks.length, migration };
+  }
+
+  /**
+   * Snapshot-safe Fork & Migrate for re-segmenting or replacing an existing Source's blocks
+   * without mutating `sources/<oldId>/blocks.jsonl` in place.
+   */
+  async forkMigrateSourceBlocks(
+    projectSlug: string,
+    oldSourceId: string,
+    input: {
+      blocks: NormalizedBlock[];
+      title?: string;
+      content_kind?: SourceMeta["content_kind"];
+      raw_ref?: SourceMeta["raw_ref"];
+      fields?: OpenFields;
+      rewrite_memo_links?: boolean;
+      trash_old_source?: boolean;
+    },
+  ): Promise<SaveImportedSourceResult> {
+    this.assertProjectExists(projectSlug);
+    return this.writeQueue.enqueue(this.projectLock(projectSlug), () => {
+      const existing = this.getSourceMeta(projectSlug, oldSourceId);
+      return this.performForkMigrateSync(projectSlug, existing, input);
     });
   }
 
@@ -1133,6 +1625,38 @@ export class WorkspaceStore {
             reanchorTextSpan(block.content, target).matched) return;
         break;
       }
+      case "multi_span": {
+        if (Array.isArray(target.segments) && target.segments.length >= 2) {
+          const posById = new Map(blocks.map((b, idx) => [b.block_id, idx]));
+          let prevIdx = -1;
+          let allOk = true;
+          for (const seg of target.segments) {
+            if (!seg || seg.kind !== "text_span") {
+              allOk = false;
+              break;
+            }
+            const idx = posById.get(seg.block_id);
+            const block = byId.get(seg.block_id);
+            if (
+              idx === undefined ||
+              idx <= prevIdx ||
+              !block ||
+              typeof seg.exact !== "string" ||
+              !seg.exact.trim() ||
+              typeof seg.prefix !== "string" ||
+              typeof seg.suffix !== "string" ||
+              (seg.occurrence !== undefined && (!Number.isSafeInteger(seg.occurrence) || seg.occurrence < 0)) ||
+              !reanchorTextSpan(block.content, seg).matched
+            ) {
+              allOk = false;
+              break;
+            }
+            prevIdx = idx;
+          }
+          if (allOk) return;
+        }
+        break;
+      }
     }
     throw new StoreError("INVALID_INPUT", "Quotation target does not match a valid selection in this Source.");
   }
@@ -1162,7 +1686,7 @@ export class WorkspaceStore {
       this.getSourceMeta(projectSlug, original.source_id);
       const { blocks, byId } = this.loadBlocksCached(projectSlug, original.source_id);
       const target = original.target;
-      let parts: Array<Pick<AnchoredQuotationDto, "target" | "anchor">>;
+      let parts: Array<Pick<AnchoredQuotationDto, "target" | "anchor" | "segment_anchors">>;
       if (target.kind === "text_span" && input.split_before_block_id === undefined && input.split_offset !== undefined) {
         const offset = input.split_offset;
         if (!Number.isSafeInteger(offset) || offset <= 0 || offset >= target.exact.length) {
@@ -1194,8 +1718,35 @@ export class WorkspaceStore {
           target: { kind: "block_range", start_block_id: blocks[first].block_id, end_block_id: blocks[last].block_id },
           anchor: { matched: true, strategy: "exact", start_offset: 0, end_offset: 0 },
         }));
+      } else if (target.kind === "multi_span" && input.split_offset === undefined && input.split_before_block_id !== undefined) {
+        const cutIdx = target.segments.findIndex((seg) => seg.block_id === input.split_before_block_id);
+        if (cutIdx <= 0 || cutIdx >= target.segments.length) {
+          throw new StoreError("INVALID_INPUT", "The split block must follow the first segment and be inside the multi-span.");
+        }
+        const halves = [target.segments.slice(0, cutIdx), target.segments.slice(cutIdx)];
+        parts = halves.map((segs) => {
+          const segAnchors = segs.map((s) => {
+            const blk = byId.get(s.block_id);
+            return blk
+              ? reanchorTextSpan(blk.content, s)
+              : { matched: false, start_offset: 0, end_offset: 0, strategy: "fallback_block" as const };
+          });
+          if (segs.length === 1) {
+            return { target: segs[0], anchor: segAnchors[0] };
+          }
+          return {
+            target: { kind: "multi_span", segments: segs },
+            anchor: {
+              matched: segAnchors.every((a) => a.matched),
+              start_offset: segAnchors[0]?.start_offset ?? 0,
+              end_offset: segAnchors[0]?.end_offset ?? 0,
+              strategy: segAnchors.every((a) => a.matched) ? "exact" : "fallback_block",
+            },
+            segment_anchors: segAnchors,
+          };
+        });
       } else {
-        throw new StoreError("INVALID_INPUT", "Use a text offset for a text span or a block ID for a block range.");
+        throw new StoreError("INVALID_INPUT", "Use a text offset for a text span or a block ID for a block range / multi-span.");
       }
 
       const now = nowIso();
@@ -1221,8 +1772,16 @@ export class WorkspaceStore {
         files.set(this.codingsPath(projectSlug), jsonlText(codings));
       }
       return writeFileBatchSync(files, () => ({
-        left: { ...leftQuote, anchor: parts[0].anchor },
-        right: { ...rightQuote, anchor: parts[1].anchor },
+        left: {
+          ...leftQuote,
+          anchor: parts[0].anchor,
+          ...(parts[0].segment_anchors ? { segment_anchors: parts[0].segment_anchors } : {}),
+        },
+        right: {
+          ...rightQuote,
+          anchor: parts[1].anchor,
+          ...(parts[1].segment_anchors ? { segment_anchors: parts[1].segment_anchors } : {}),
+        },
         codings: { left: leftCoding, right: rightCoding },
         undo_record: { quotation: original, coding: originalCoding, right_quotation_id: rightQuote.quotation_id },
       }));
@@ -1288,6 +1847,9 @@ export class WorkspaceStore {
       quotation = quotations.find((q) => q.quotation_id === req.quotation_id);
       if (!quotation) throw new StoreError("NOT_FOUND", `Quotation not found: ${req.quotation_id}`);
     } else if (req.target) {
+      if (req.target.kind === "multi_span") {
+        this.validateQuotationTarget(projectSlug, req.source_id, req.target);
+      }
       // Dedupe identical whole_source or block_range targets cleanly
       if (req.target.kind === "whole_source" || req.target.kind === "block_range") {
         quotation = quotations.find(
@@ -1476,6 +2038,18 @@ export class WorkspaceStore {
         context: block ? blocks.filter((b) => b.turn_idx === block.turn_idx) : [],
       };
     }
+    if (target.kind === "multi_span") {
+      const touchedTurns = new Set<number>();
+      for (const seg of target.segments) {
+        const blk = blocks.find((b) => b.block_id === seg.block_id);
+        if (blk) touchedTurns.add(blk.turn_idx);
+      }
+      return {
+        excerpt: target.segments.map((s) => s.exact).join("\n…\n"),
+        block_id: target.segments[0]?.block_id,
+        context: blocks.filter((b) => touchedTurns.has(b.turn_idx)),
+      };
+    }
     if (target.kind === "block_range") {
       const start = blocks.findIndex((b) => b.block_id === target.start_block_id);
       const end = blocks.findIndex((b) => b.block_id === target.end_block_id);
@@ -1643,6 +2217,9 @@ export class WorkspaceStore {
         if (seen.has(mark.origin_mark_id)) continue;
         const target = mark.target;
         if (target.kind === "text_span" && !byId.has(target.block_id)) continue;
+        if (target.kind === "multi_span" && (!target.segments.length || !target.segments.every((s) => byId.has(s.block_id)))) {
+          continue;
+        }
         if (target.kind === "block_range" && !(byId.has(target.start_block_id) && byId.has(target.end_block_id))) {
           continue;
         }
@@ -2089,6 +2666,28 @@ export class WorkspaceStore {
           : { matched: false, start_offset: 0, end_offset: 0, strategy: "fallback_block" as const };
         return { ...q, anchor };
       }
+      if (q.target.kind === "multi_span") {
+        blockMap ??= blocks
+          ? new Map(blocks.map((b) => [b.block_id, b]))
+          : this.loadBlocksCached(projectSlug, sourceId).byId;
+        const segment_anchors = q.target.segments.map((seg) => {
+          const blk = blockMap!.get(seg.block_id);
+          return blk
+            ? reanchorTextSpan(blk.content, seg)
+            : { matched: false, start_offset: 0, end_offset: 0, strategy: "fallback_block" as const };
+        });
+        const allMatched = segment_anchors.length > 0 && segment_anchors.every((a) => a.matched);
+        return {
+          ...q,
+          anchor: {
+            matched: allMatched,
+            start_offset: segment_anchors[0]?.start_offset ?? 0,
+            end_offset: segment_anchors[0]?.end_offset ?? 0,
+            strategy: allMatched ? (segment_anchors[0]?.strategy ?? "exact") : "fallback_block",
+          },
+          segment_anchors,
+        };
+      }
       return {
         ...q,
         anchor: { matched: true, start_offset: 0, end_offset: 0, strategy: "exact" as const },
@@ -2240,6 +2839,8 @@ export class WorkspaceStore {
       let excerpt = m?.title ?? c.source_id;
       if (q?.target.kind === "text_span") {
         excerpt = q.target.exact;
+      } else if (q?.target.kind === "multi_span") {
+        excerpt = q.target.segments.map((s) => s.exact).join(" … ").slice(0, 240);
       } else if (q?.target.kind === "block_range") {
         let map = blocksBySource.get(c.source_id);
         if (!map) {

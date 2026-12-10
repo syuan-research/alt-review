@@ -137,9 +137,11 @@ export const CodeDetailPanel: React.FC<CodeDetailPanelProps> = ({
 
         {/* Definition & Templates */}
         <div className="code-detail-card">
-          <div style={{ fontSize: "var(--fs-xs)", fontWeight: 600, color: "var(--text-3)" }}>说明 / 定义</div>
+          <div style={{ fontSize: "var(--fs-xs)", fontWeight: 600, color: "var(--text-3)" }}>
+            正式定义 · Definition
+          </div>
           <div style={{ fontSize: "var(--fs-sm)", color: "var(--ink)", lineHeight: 1.55 }}>
-            {code.definition || "（尚未填写说明，可在左侧编码树右键编辑补充）"}
+            {code.definition || "（尚未定稿正式定义；可先在下方写 Code Memo 记录过程思考，后期再沉淀或由 AI 辅助拟定）"}
           </div>
           {code.templates.length > 0 && (
             <div className="wc-templates">
@@ -183,7 +185,7 @@ export const CodeDetailPanel: React.FC<CodeDetailPanelProps> = ({
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
             <strong style={{ fontSize: "var(--fs-sm)" }}>单 Code 代表案例 · Key Cases ({exemplars.length})</strong>
             <span style={{ fontSize: "var(--fs-xs)", color: "var(--text-3)" }}>
-              在阅读器右栏任意批注点「★ 代表案例」即可加入
+              在阅读器右栏任意卡片点「☆ 案例」即可加入
             </span>
           </div>
 
@@ -211,11 +213,13 @@ export const CodeDetailPanel: React.FC<CodeDetailPanelProps> = ({
                         const excerpt =
                           q?.target.kind === "text_span"
                             ? `「${q.target.exact}」`
-                            : q?.target.kind === "whole_source"
-                              ? "【整条轨迹】"
-                              : q?.target.kind === "block_range"
-                                ? "【轮次片段】"
-                                : "【标注片段】";
+                            : q?.target.kind === "multi_span"
+                              ? `「${q.target.segments.map((s) => s.exact).join(" … ")}」`
+                              : q?.target.kind === "whole_source"
+                                ? "【整篇/整条】"
+                                : q?.target.kind === "block_range"
+                                  ? "【轮次片段】"
+                                  : "【标注片段】";
                         return (
                           <div key={ex.exemplar_id} className="trash-row">
                             <div style={{ fontSize: "var(--fs-sm)", color: "var(--ink)" }}>{excerpt}</div>
@@ -257,19 +261,19 @@ export const CodeDetailPanel: React.FC<CodeDetailPanelProps> = ({
         {/* Code-Level Analytical Memos */}
         <div className="code-detail-card">
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-            <strong style={{ fontSize: "var(--fs-sm)" }}>关联编码 Memo ({codeMemos.length})</strong>
+            <strong style={{ fontSize: "var(--fs-sm)" }}>Code Memo ({codeMemos.length})</strong>
             <button
               type="button"
               className="micro-btn"
               data-testid="create-code-memo-btn"
               onClick={() => void handleCreateCodeMemo()}
             >
-              + 新建此编码 Memo
+              + 新建 Code Memo
             </button>
           </div>
           {codeMemos.length === 0 ? (
             <div style={{ fontSize: "var(--fs-xs)", color: "var(--text-3)" }}>
-              尚未为该编码建立长文分析 Memo。
+              尚未为该编码记录 Code Memo（可随时记录边界疑惑、演化过程，作为沉淀 Definition 的上游素材）。
             </div>
           ) : (
             codeMemos.map((m) => (
@@ -277,7 +281,7 @@ export const CodeDetailPanel: React.FC<CodeDetailPanelProps> = ({
                 key={m.memo_id}
                 type="button"
                 className="f-row"
-                style={{ borderRadius: 4, textAlign: "left" }}
+                style={{ textAlign: "left" }}
                 onClick={() => onOpenMemo(m.memo_id)}
               >
                 <span className="lbl">{m.title}</span>

@@ -52,7 +52,8 @@ const ROLE_LABELS: Record<CodeExemplar["role"], string> = {
 function quotationPreviewText(q: Quotation | undefined): string {
   if (!q) return "（片段缺失）";
   if (q.target.kind === "text_span") return `「${q.target.exact}」`;
-  if (q.target.kind === "whole_source") return "[整条轨迹]";
+  if (q.target.kind === "multi_span") return `「${q.target.segments.map((s) => s.exact).join(" … ")}」`;
+  if (q.target.kind === "whole_source") return "[整篇/整条]";
   return `[块区间 ${q.target.start_block_id}..${q.target.end_block_id}]`;
 }
 
@@ -482,7 +483,7 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
                   {activeCoding && (
                     <div className="wc-chips" style={{ marginBottom: 6 }}>
                       {activeCoding.code_ids.length === 0 ? (
-                        <span className="uncoded-pill">仅短评</span>
+                        <span className="uncoded-pill">仅 Memo</span>
                       ) : (
                         activeCoding.code_ids.map((cid) => {
                           const node = codeMap.get(cid);
@@ -515,7 +516,7 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
                   )}
                   {activeCoding?.memo && (
                     <div style={{ fontSize: "var(--fs-xs)", color: "var(--text-2)" }}>
-                      短评：{activeCoding.memo}
+                      Memo：{activeCoding.memo}
                     </div>
                   )}
                 </div>
@@ -624,7 +625,7 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
             <input
               className="flat-input"
               style={{ width: 210 }}
-              placeholder={view === "triage" ? "筛选会话标题 / 模型…" : "搜索摘录 / 编码 / 短评…"}
+              placeholder={view === "triage" ? "筛选会话标题 / 模型…" : "搜索摘录 / 编码 / Memo…"}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
@@ -640,7 +641,7 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
                 data-testid="sheet-code-filter"
               >
                 <option value="">全部编码（含子树）</option>
-                <option value="__uncoded__">仅看无编码短评</option>
+                <option value="__uncoded__">仅看无编码 Memo</option>
                 {activeCodes.map((c) => (
                   <option key={c.code_id} value={c.code_id}>
                     {c.name}
@@ -735,7 +736,7 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
                   <tr>
                     <th>摘录 / 目标</th>
                     <th>编码</th>
-                    <th>行内短评（点击可改）</th>
+                    <th>Segment Memo（点击可改）</th>
                     <th>来源会话</th>
                   </tr>
                 </thead>
@@ -758,7 +759,7 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
                         <td>
                           <div className="wc-chips">
                             {c.code_ids.length === 0 ? (
-                              <span className="uncoded-pill">仅短评</span>
+                              <span className="uncoded-pill">仅 Memo</span>
                             ) : (
                               c.code_ids.map((cid) => {
                                 const node = codeMap.get(cid);
@@ -794,7 +795,7 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
                         <td onClick={(e) => e.stopPropagation()}>
                           <input
                             className="sheet-memo-input"
-                            placeholder="补一句短评…"
+                            placeholder="补一条 Memo…"
                             value={draft}
                             onChange={(e) =>
                               setMemoDrafts((prev) => ({ ...prev, [c.coding_id]: e.target.value }))
@@ -951,7 +952,7 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
                     <tr>
                       <th>代表性</th>
                       <th>摘录</th>
-                      <th>短评 / 理由</th>
+                      <th>Memo / 理由</th>
                       <th>来源</th>
                     </tr>
                   </thead>

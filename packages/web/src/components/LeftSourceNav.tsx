@@ -391,7 +391,7 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
                         style={{
                           fontSize: 10,
                           padding: "0 4px",
-                          borderRadius: 3,
+                          borderRadius: 0,
                           background: "var(--ai-ground)",
                           color: "var(--ai-ink)",
                           border: "1px solid var(--ai-border)",

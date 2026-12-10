@@ -8,6 +8,7 @@ import type {
   Criterion,
   EvalMethod,
   ExemplarRole,
+  MultiSpanTarget,
   OpenFields,
   OutlierFlag,
   ProjectConfig,
@@ -28,6 +29,7 @@ import type {
   TurnOutlineEntry,
 } from "@tracecraft/core";
 import { api, isImportConflictError } from "./api.js";
+import { extractDesktopFilePaths } from "./desktop.js";
 import { AnalysisSheet } from "./components/AnalysisSheet.js";
 import { CodeDetailPanel } from "./components/CodeDetailPanel.js";
 import { DualTraceReader, type DualRightMode } from "./components/DualTraceReader.js";
@@ -73,11 +75,12 @@ import {
   buildCodingByQuotation,
   buildQuotationLookup,
   describeQuotationTarget,
-  extractSelectionTarget,
+  extractMultiBlockSelectionTarget,
   groupBlocksByTurn,
   isDocumentSource,
   MUTED_CODE_COLORS,
   resolveStagingTarget,
+  targetFirstTurn,
   targetTouchesTurn,
   type TurnGroup,
   type UndoEntry,
@@ -87,7 +90,7 @@ const EMPTY_ANNOTATIONS: TurnAnnotationItem[] = [];
 const EMPTY_STAGING: ResolvedStagingItem[] = [];
 
 interface PendingSelectionState {
-  target: TextSpanTarget;
+  target: TextSpanTarget | MultiSpanTarget;
   rect: DOMRect;
   truncatedBlockId?: string;
 }
@@ -217,6 +220,7 @@ export const App: React.FC = () => {
   const [importConflict, setImportConflict] = useState<ImportConflictState | null>(null);
   const [resolvingConflict, setResolvingConflict] = useState(false);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [resegmentingDoc, setResegmentingDoc] = useState(false);
   const [filterCodeId, setFilterCodeId] = useState<string | null>(null);
   const [rangeFilter, setRangeFilter] = useState<[number, number] | null>(null);
   const [multiSelectedTurns, setMultiSelectedTurns] = useState<Set<number>>(new Set());
@@ -296,6 +300,12 @@ export const App: React.FC = () => {
 
   const isCurrentDocument = useMemo(() => isDocumentSource(sourceMeta), [sourceMeta]);
 
+  const canResegmentCurrentDoc = useMemo(() => {
+    if (!sourceMeta || sourceMeta.harness !== "markdown") return false;
+    const msgBlocks = blocks.filter((b) => b.kind === "message");
+    return msgBlocks.some((b) => (b.content_length ?? b.content.length) > 1000);
+  }, [sourceMeta, blocks]);
+
   const quotationMetaMap = useMemo(() => {
     const map = new Map<string, QuotationHighlightMeta>();
     for (const { quotation, coding } of allAnnotations) {
@@ -373,10 +383,46 @@ export const App: React.FC = () => {
     return map;
   }, [turns, staging, quotationMap, blockToTurn]);
 
-  const pendingSpanTurn = useMemo(
-    () => (pendingSelection ? (blockToTurn.get(pendingSelection.target.block_id) ?? null) : null),
-    [pendingSelection, blockToTurn],
-  );
+  const [selectingProse, setSelectingProse] = useState(false);
+  const stageScrollRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!selectingProse) return;
+    const clear = () => setSelectingProse(false);
+    window.addEventListener("mouseup", clear);
+    window.addEventListener("blur", clear);
+    window.addEventListener("dragend", clear);
+    return () => {
+      window.removeEventListener("mouseup", clear);
+      window.removeEventListener("blur", clear);
+      window.removeEventListener("dragend", clear);
+    };
+  }, [selectingProse]);
+
+  const handleStageMouseDown = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    const el = e.target as HTMLElement | null;
+    if (!el) return;
+    if (el.closest(".margin-track, button, input, textarea, select, a, .hl-drag-handle")) return;
+    if (el.closest(".turn-main")) {
+      setSelectingProse(true);
+    }
+  }, []);
+
+  const pendingSpanTurns = useMemo(() => {
+    const set = new Set<number>();
+    if (!pendingSelection) return set;
+    if (pendingSelection.target.kind === "text_span") {
+      const t = blockToTurn.get(pendingSelection.target.block_id);
+      if (t !== undefined) set.add(t);
+    } else {
+      for (const seg of pendingSelection.target.segments) {
+        const t = blockToTurn.get(seg.block_id);
+        if (t !== undefined) set.add(t);
+      }
+    }
+    return set;
+  }, [pendingSelection, blockToTurn]);
 
   // Precompute persistent continued-session append dividers per turn (keeps TurnRow React.memo stable!)
   const appendMarkerByTurn = useMemo(() => {
@@ -504,6 +550,7 @@ export const App: React.FC = () => {
         const q = detail.quotations.find((item) => item.quotation_id === pendingQuotation.quotationId);
         if (q) {
           if (q.target.kind === "text_span") forced = b2t.get(q.target.block_id) ?? null;
+          else if (q.target.kind === "multi_span") forced = b2t.get(q.target.segments[0]?.block_id ?? "") ?? null;
           else if (q.target.kind === "block_range") forced = b2t.get(q.target.start_block_id) ?? null;
           else forced = fallbackTurn;
         }
@@ -720,10 +767,80 @@ export const App: React.FC = () => {
       const dt = e.dataTransfer;
       if (!dt || (dt.files.length === 0 && dt.items.length === 0)) return;
       try {
-        const files = await collectUploadPayloadFromDataTransfer(dt);
-        if (files.length === 0) return;
         const archiveRaw =
           projects.find((p) => p.slug === activeSlug)?.fields?.archive_raw !== false;
+        const desktopPaths = extractDesktopFilePaths(dt.files);
+        if (desktopPaths.length > 0) {
+          let lastId: string | null = null;
+          let lastTitle = "";
+          let okCount = 0;
+          const errs: string[] = [];
+          for (const p of desktopPaths) {
+            try {
+              const res = await api.importPath(activeSlug, {
+                path: p,
+                import_marks: true,
+                archive_raw: archiveRaw,
+              });
+              lastId = res.meta.source_id;
+              lastTitle = res.meta.title;
+              okCount++;
+              } catch (err) {
+              if (isImportConflictError(err)) {
+                setImportConflict({
+                  code: err.code,
+                  message: err.message,
+                  importPath: p,
+                  title: p.split(/[\\/]/).pop() || p,
+                  importMarks: true,
+                  archiveRaw,
+                  details: err.details ?? {},
+                });
+                return;
+              }
+              // In Electron Desktop, a dropped folder path fails direct importPath -> scan folder for importables!
+              let folderImported = false;
+              try {
+                const scan = await api.scanImportFolder(activeSlug, p);
+                if (scan.sessions.length > 0) {
+                  for (const sess of scan.sessions) {
+                    try {
+                      const subRes = await api.importPath(activeSlug, {
+                        path: sess.import_target,
+                        import_marks: true,
+                        archive_raw: archiveRaw,
+                      });
+                      lastId = subRes.meta.source_id;
+                      lastTitle = subRes.meta.title;
+                      okCount++;
+                      folderImported = true;
+                    } catch (subErr) {
+                      errs.push(subErr instanceof Error ? subErr.message : String(subErr));
+                    }
+                  }
+                }
+              } catch {
+                // Not a scannable folder; keep original importPath error
+              }
+              if (!folderImported) {
+                errs.push(err instanceof Error ? err.message : String(err));
+              }
+            }
+          }
+          if (okCount === 0) {
+            showToast(errs[0] || "未能识别拖入的文件格式", true);
+            return;
+          }
+          await handleImportedDone(
+            lastId,
+            okCount === 1
+              ? `已导入并关联原路径：${lastTitle}`
+              : `已导入并关联原路径：${okCount} 个文件`,
+          );
+          return;
+        }
+        const files = await collectUploadPayloadFromDataTransfer(dt);
+        if (files.length === 0) return;
         const res = await api.uploadImportFiles(activeSlug, {
           files,
           import_marks: true,
@@ -1145,6 +1262,7 @@ export const App: React.FC = () => {
           const q = quotationMap.get(opts.quotationId);
           if (q) {
             if (q.target.kind === "text_span") targetTurn = blockToTurn.get(q.target.block_id);
+            else if (q.target.kind === "multi_span") targetTurn = blockToTurn.get(q.target.segments[0]?.block_id ?? "");
             else if (q.target.kind === "block_range") targetTurn = blockToTurn.get(q.target.start_block_id);
             else targetTurn = turnOutline[0]?.turn_idx ?? 1;
           }
@@ -1321,9 +1439,55 @@ export const App: React.FC = () => {
     [activeSlug, activeSourceId, codings, quotationMap, activeQuotationId, pushUndo, refreshLight, showToast],
   );
 
+  const scrollToQuotationMark = useCallback(
+    (qid: string) => {
+      const q = quotationMap.get(qid);
+      const fallbackTurn = q ? targetFirstTurn(q.target, blockToTurn) : null;
+      const tryScrollMark = (): boolean => {
+        const container = stageScrollRef.current;
+        if (!container) return false;
+        const marks = container.querySelectorAll<HTMLElement>("mark.span-hl[data-qid]");
+        let targetEl: HTMLElement | null = null;
+        for (const el of marks) {
+          if (el.getAttribute("data-qid") === qid) {
+            targetEl = el;
+            break;
+          }
+        }
+        if (!targetEl) return false;
+        targetEl.scrollIntoView({ behavior: "smooth", block: "center" });
+        targetEl.classList.remove("jump-flash");
+        void targetEl.offsetWidth;
+        targetEl.classList.add("jump-flash");
+        window.setTimeout(() => targetEl?.classList.remove("jump-flash"), 950);
+        if (fallbackTurn !== null) handleFocusTurn(fallbackTurn);
+        return true;
+      };
+      if (tryScrollMark()) return;
+      if (fallbackTurn !== null) {
+        jumpToTurn(fallbackTurn);
+        window.setTimeout(() => {
+          tryScrollMark();
+        }, 120);
+      }
+    },
+    [quotationMap, blockToTurn, handleFocusTurn, jumpToTurn],
+  );
+
   const handleApplyCodeToFocused = useCallback(
     async (codeId: string) => {
-      if (!focusedTurnTarget || !activeSlug || !activeSourceId) return;
+      if (!activeSlug || !activeSourceId) return;
+      // If text is currently selected in the reader, apply directly to that selection!
+      if (pendingSelection && !pendingSelection.truncatedBlockId) {
+        const target = pendingSelection.target;
+        const codeName = codeMap.get(codeId)?.name ?? codeId;
+        setPendingSelection(null);
+        window.getSelection()?.removeAllRanges();
+        await handleUpsertCoding(target, null, [codeId], "");
+        showToast(`已将「${codeName}」应用到当前选区`);
+        return;
+      }
+      if (!focusedTurnTarget) return;
       const existing = allAnnotations.find(
         (a) =>
           a.quotation.target.kind === "block_range" &&
@@ -1343,7 +1507,7 @@ export const App: React.FC = () => {
         existing?.coding.memo ?? "",
       );
     },
-    [focusedTurnTarget, activeSlug, activeSourceId, allAnnotations, handleUpsertCoding],
+    [pendingSelection, focusedTurnTarget, activeSlug, activeSourceId, codeMap, allAnnotations, handleUpsertCoding, showToast],
   );
 
   // ---- Staging Decisions + Undo ----
@@ -1593,8 +1757,9 @@ export const App: React.FC = () => {
     [multiSelectedTurns, turns, openCodePicker],
   );
 
-  // ---- Text-Span Selection with `pending-highlight` Guard ----
+  // ---- Text-Span & Multi-Block Selection with `pending-highlight` Guard ----
   const handleStageMouseUp = useCallback(() => {
+    setSelectingProse(false);
     if (resizingHighlightRef.current) return;
     const sel = window.getSelection();
     if (!sel || sel.isCollapsed || !sel.toString().trim()) {
@@ -1602,26 +1767,20 @@ export const App: React.FC = () => {
       if (!codePicker) setPendingSelection(null);
       return;
     }
-    const anchorNode = sel.anchorNode;
-    const anchorEl =
-      anchorNode instanceof HTMLElement ? anchorNode : anchorNode?.parentElement ?? null;
-    const blockContainer = anchorEl?.closest<HTMLElement>("[data-block-id]");
-    if (!blockContainer) {
+    const stageEl = stageScrollRef.current;
+    if (!stageEl) return;
+    const extracted = extractMultiBlockSelectionTarget(stageEl, sel);
+    if (!extracted) {
       if (!codePicker) setPendingSelection(null);
       return;
     }
-    const blockId = blockContainer.dataset.blockId;
-    if (!blockId) return;
-
-    const extracted = extractSelectionTarget(blockContainer, blockId, sel);
-    if (!extracted) return;
-
-    const isTruncated = blockContainer.dataset.truncated === "true";
     justSelectedAtRef.current = Date.now();
+    // Clear browser's native ::selection so React's uniform <mark class="pending-hl"> takes over cleanly across bullets/blocks
+    sel.removeAllRanges();
     setPendingSelection({
       target: extracted.target,
       rect: extracted.rect,
-      truncatedBlockId: isTruncated ? blockId : undefined,
+      truncatedBlockId: extracted.truncatedBlockId,
     });
   }, [codePicker]);
 
@@ -1662,6 +1821,18 @@ export const App: React.FC = () => {
     setActiveQuotationId(qid);
   }, []);
 
+  const handleClickQuotationBadge = useCallback(
+    (qid: string, anchorRect: DOMRect) => {
+      const q = quotationMap.get(qid);
+      if (!q) return;
+      setOverlapPop(null);
+      setHighlightAction(null);
+      setActiveQuotationId(qid);
+      openCodePicker(q.target, qid, anchorRect);
+    },
+    [quotationMap, openCodePicker],
+  );
+
   const handleClickQuotation = useCallback(
     (qid: string, allQids?: string[], anchorRect?: DOMRect) => {
       if (allQids && allQids.length > 1 && anchorRect) {
@@ -1675,11 +1846,10 @@ export const App: React.FC = () => {
         setHighlightAction({ rect: anchorRect, quotationId: qid });
       } else {
         setHighlightAction(null);
-        setRightTab("focus");
-        setRightFolded(false);
+        scrollToQuotationMark(qid);
       }
     },
-    [],
+    [scrollToQuotationMark],
   );
 
   const handleStartTrim = useCallback(
@@ -1865,8 +2035,34 @@ export const App: React.FC = () => {
     await handleUpsertCoding(target, null, [], "");
     setRightTab("focus");
     setRightFolded(false);
-    showToast("已保存为仅短评片段，可在右栏补充短评或随时添加编码");
+    showToast("已保存为仅 Memo 片段，可在右栏补充 Memo 或随时添加编码");
   }, [pendingSelection, handleUpsertCoding, showToast]);
+
+  const handleOpenCodeMemo = useCallback(
+    async (code: CodeNode) => {
+      if (!activeSlug) return;
+      try {
+        const existing = await api.listMemos(activeSlug, { scope: "code", code_id: code.code_id });
+        if (existing.length > 0) {
+          setActiveMemoId(existing[0].memo_id);
+        } else {
+          const created = await api.createMemo(activeSlug, {
+            title: `${code.name} — Code Memo`,
+            scope: "code",
+            code_id: code.code_id,
+            markdown: `## 过程思考与边界疑惑\n\n`,
+          });
+          setActiveMemoId(created.memo_id);
+          await refreshLight(activeSlug, activeSourceId);
+        }
+        setRightTab("memo");
+        setRightFolded(false);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "打开 Code Memo 失败", true);
+      }
+    },
+    [activeSlug, activeSourceId, refreshLight, showToast],
+  );
 
   const handleCheckSourceUpdate = useCallback(async () => {
     if (!activeSlug || !sourceMeta || checkingUpdate) return;
@@ -1895,6 +2091,7 @@ export const App: React.FC = () => {
       } else {
         await loadProjectMeta(activeSlug);
         await loadFullSource(activeSlug, res.meta.source_id);
+        if (res.migration) setDataVersion((v) => v + 1);
         const added = res.added_blocks ?? res.appended_blocks ?? 0;
         showToast(added > 0 ? `已追加 ${added} 个续聊片段` : `已更新：${res.meta.title}`);
       }
@@ -1917,6 +2114,31 @@ export const App: React.FC = () => {
       setCheckingUpdate(false);
     }
   }, [activeSlug, sourceMeta, checkingUpdate, activeProjectConfig, loadProjectMeta, loadFullSource, showToast]);
+
+  const handleForkResegment = useCallback(async () => {
+    if (!activeSlug || !sourceMeta || resegmentingDoc) return;
+    setResegmentingDoc(true);
+    try {
+      const res = await api.forkResegmentSource(activeSlug, sourceMeta.source_id);
+      await loadProjectMeta(activeSlug);
+      await loadFullSource(activeSlug, res.meta.source_id);
+      setDataVersion((v) => v + 1);
+      const m = res.migration;
+      if (m) {
+        const multiNote = m.migrated_multi_span > 0 ? `（含 ${m.migrated_multi_span} 条跨段）` : "";
+        const warnNote = m.unmatched_quotations > 0 ? `，${m.unmatched_quotations} 条需核对定位` : "";
+        showToast(
+          `已按新规则切为 ${m.new_block_count} 段，迁移 ${m.migrated_codings} 条编码${multiNote}${warnNote}（已自动快照备份）`,
+        );
+      } else {
+        showToast(`已按新规则分段：${res.meta.title}`);
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "重新分段失败", true);
+    } finally {
+      setResegmentingDoc(false);
+    }
+  }, [activeSlug, sourceMeta, resegmentingDoc, loadProjectMeta, loadFullSource, showToast]);
 
   const handleResolveImportConflict = useCallback(
     async (opts: {
@@ -1948,8 +2170,16 @@ export const App: React.FC = () => {
         });
         await loadProjectMeta(activeSlug);
         await loadFullSource(activeSlug, res.meta.source_id);
+        if (res.migration) setDataVersion((v) => v + 1);
         const added = res.added_blocks ?? res.appended_blocks ?? 0;
-        if (res.action === "appended") {
+        if (res.migration) {
+          const m = res.migration;
+          const multiNote = m.migrated_multi_span > 0 ? `（含 ${m.migrated_multi_span} 条跨段）` : "";
+          const warnNote = m.unmatched_quotations > 0 ? `，${m.unmatched_quotations} 条需核对定位` : "";
+          showToast(
+            `已分叉新版并迁移 ${m.migrated_codings} 条编码${multiNote}${warnNote}（已自动快照备份）`,
+          );
+        } else if (res.action === "appended") {
           showToast(`已追加 ${added} 个续聊片段`);
         } else if (mergedPolicies.trashed_policy === "restore") {
           showToast(`已从回收站恢复：${res.meta.title}`);
@@ -2167,7 +2397,6 @@ export const App: React.FC = () => {
         }
       }}
       onDragOver={(e) => {
-        if (!activeSlug || importDialogOpen) return;
         if (e.dataTransfer?.types?.includes("Files")) {
           e.preventDefault();
         }
@@ -2226,6 +2455,7 @@ export const App: React.FC = () => {
           setInspectedCodeId(cid);
           setCenterMode("code");
         }}
+        onOpenCodeMemo={(c) => void handleOpenCodeMemo(c)}
         onApplyCodeToFocused={(cid) => void handleApplyCodeToFocused(cid)}
         onAddCode={handleAddCode}
         onPatchCode={handlePatchCode}
@@ -2285,134 +2515,171 @@ export const App: React.FC = () => {
           }}
           data-testid="whisper-corner"
         >
-          <span
-            className="whisper-handle"
-            role="button"
-            tabIndex={0}
-            data-testid="whisper-fold-handle"
-            title="点击或向右拖动收起工具托盘（30 秒无操作自动收起）"
-            aria-label="收起工具托盘"
-            onPointerDown={(e) => {
-              whisperDragRef.current = { x: e.clientX, moved: false };
-              e.currentTarget.setPointerCapture(e.pointerId);
-            }}
-            onPointerMove={(e) => {
-              const st = whisperDragRef.current;
-              if (!st || !(e.buttons & 1)) return;
-              if (e.clientX - st.x > 6) st.moved = true;
-            }}
-            onPointerUp={(e) => {
-              const st = whisperDragRef.current;
-              whisperDragRef.current = null;
-              if (st && st.moved && e.clientX - st.x > 36) {
-                setWhisperAway(true);
-              }
-            }}
-            onClick={(e) => {
-              e.stopPropagation();
-              if (!whisperDragRef.current?.moved) setWhisperAway(true);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === " ") {
-                e.preventDefault();
-                setWhisperAway(true);
-              }
-            }}
-          />
-          {progress && progress.total > 0 && (
-            <>
-              <span className="w-progress" title="已审阅 / 总计 · 暂缓">
-                已看 {progress.reviewed}/{progress.total}
-                {progress.deferred > 0 ? ` · 暂缓 ${progress.deferred}` : ""}
-              </span>
-              <span className="w-sep" />
-            </>
-          )}
-          {activeSlug && (
-            <>
-              <button
-                type="button"
-                className={`w-pill${centerMode === "reader" ? " on" : ""}`}
-                onClick={() => setCenterMode("reader")}
-                data-testid="mode-reader-btn"
-              >
-                阅读器
-              </button>
-              <button
-                type="button"
-                className={`w-pill${centerMode === "dual" ? " on" : ""}`}
-                onClick={() => {
-                  setDualInitialRightMode("trace");
-                  setCenterMode("dual");
-                }}
-                data-testid="mode-dual-btn"
-                title="打开双轨模式（支持对比另一条轨迹，或切换为「并排写 Memo」）"
-              >
-                双轨
-              </button>
-              <button
-                type="button"
-                className={`w-pill${centerMode === "sheet" ? " on" : ""}`}
-                onClick={() => setCenterMode("sheet")}
-                data-testid="mode-sheet-btn"
-                title="打开多视图分析总表（片段表 / 会话 Triage / 单 Code 聚焦）"
-              >
-                总表
-              </button>
-              <button
-                type="button"
-                className={`w-pill${centerMode === "memo" ? " on" : ""}`}
-                onClick={() => setCenterMode("memo")}
-                data-testid="mode-memo-btn"
-                title="打开独立分析 Memo 工作区（TipTap 所见即所得 + Markdown 源码 + 证据芯片）"
-              >
-                Memo
-              </button>
-              <span className="w-sep" />
-            </>
-          )}
-          <button
-            type="button"
-            className="w-pill"
-            onClick={() => setSearchOpen(true)}
-            title="跨项目全文搜索 (Ctrl+K)"
-            data-testid="open-search-btn"
-          >
-            <SearchIcon size={11} />
-            <span>⌘K</span>
-          </button>
-          {centerMode === "reader" && sourceMeta && (
-            <>
-              <button
-                type="button"
-                className={`w-pill${scanAllMargin ? " on" : ""}`}
-                onClick={() => setScanAllMargin((v) => !v)}
-                title="在正文右侧按高亮位置对齐展开完整批注卡片（快捷键 m）"
-                data-testid="toggle-scan-margin"
-              >
-                正文展开批注
-              </button>
-              <button
-                type="button"
-                className={`w-pill${codeLabelMode !== "none" ? " on" : ""}`}
-                data-testid="code-label-mode-btn"
-                onClick={() =>
-                  setCodeLabelMode((m) =>
-                    m === "none" ? "short" : m === "short" ? "full" : "none",
-                  )
+          <div className="whisper-row">
+            <span
+              className="whisper-handle"
+              role="button"
+              tabIndex={0}
+              data-testid="whisper-fold-handle"
+              title="点击或向右拖动收起工具托盘（30 秒无操作自动收起）"
+              aria-label="收起工具托盘"
+              onPointerDown={(e) => {
+                whisperDragRef.current = { x: e.clientX, moved: false };
+                e.currentTarget.setPointerCapture(e.pointerId);
+              }}
+              onPointerMove={(e) => {
+                const st = whisperDragRef.current;
+                if (!st || !(e.buttons & 1)) return;
+                if (e.clientX - st.x > 6) st.moved = true;
+              }}
+              onPointerUp={(e) => {
+                const st = whisperDragRef.current;
+                whisperDragRef.current = null;
+                if (st && st.moved && e.clientX - st.x > 36) {
+                  setWhisperAway(true);
                 }
-                title="切换高亮文本旁的编码名称显示：仅高亮 → 简标 → 全名"
+              }}
+              onClick={(e) => {
+                e.stopPropagation();
+                if (!whisperDragRef.current?.moved) setWhisperAway(true);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  setWhisperAway(true);
+                }
+              }}
+            />
+            {progress && progress.total > 0 && (
+              <>
+                <span className="w-progress" title="已审阅 / 总计 · 暂缓">
+                  已看 {progress.reviewed}/{progress.total}
+                  {progress.deferred > 0 ? ` · 暂缓 ${progress.deferred}` : ""}
+                </span>
+                <span className="w-sep" />
+              </>
+            )}
+            {activeSlug && (
+              <>
+                <button
+                  type="button"
+                  className={`w-pill${centerMode === "reader" ? " on" : ""}`}
+                  onClick={() => setCenterMode("reader")}
+                  data-testid="mode-reader-btn"
+                >
+                  阅读器
+                </button>
+                <button
+                  type="button"
+                  className={`w-pill${centerMode === "dual" ? " on" : ""}`}
+                  onClick={() => {
+                    setDualInitialRightMode("trace");
+                    setCenterMode("dual");
+                  }}
+                  data-testid="mode-dual-btn"
+                  title="打开双轨模式（支持对比另一条轨迹，或切换为「并排写 Memo」）"
+                >
+                  双轨
+                </button>
+                <button
+                  type="button"
+                  className={`w-pill${centerMode === "sheet" ? " on" : ""}`}
+                  onClick={() => setCenterMode("sheet")}
+                  data-testid="mode-sheet-btn"
+                  title="打开多视图分析总表（片段表 / 会话 Triage / 单 Code 聚焦）"
+                >
+                  总表
+                </button>
+                <button
+                  type="button"
+                  className={`w-pill${centerMode === "memo" ? " on" : ""}`}
+                  onClick={() => setCenterMode("memo")}
+                  data-testid="mode-memo-btn"
+                  title="打开独立分析 Memo 工作区（TipTap 所见即所得 + Markdown 源码 + 证据芯片）"
+                >
+                  Memo
+                </button>
+                <span className="w-sep" />
+              </>
+            )}
+            <button
+              type="button"
+              className="w-pill"
+              onClick={() => setSearchOpen(true)}
+              title="跨项目全文搜索 (Ctrl+K)"
+              data-testid="open-search-btn"
+            >
+              <SearchIcon size={11} />
+              <span>⌘K</span>
+            </button>
+            {activeSlug && (summary?.sources.length ?? 0) > 0 && (
+              <button
+                type="button"
+                className="w-pill"
+                data-testid="snapshot-btn"
+                onClick={(e) => void openSnapshotsPopover(e.currentTarget.getBoundingClientRect())}
+                title="保存、对比或挑回轻量 QDA 快照"
               >
-                {codeLabelMode === "none"
-                  ? "高亮:纯色"
-                  : codeLabelMode === "short"
-                    ? "高亮:简标"
-                    : "高亮:全名"}
+                快照
               </button>
-            </>
-          )}
-          {sourceMeta && (
-            <>
+            )}
+            {!(centerMode === "reader" && sourceMeta) && undoStack.length > 0 && (
+              <button
+                type="button"
+                className="w-pill"
+                onClick={() => void handleUndo()}
+                title={`撤销：${undoStack[undoStack.length - 1]?.label ?? ""} (u)`}
+                data-testid="undo-btn"
+              >
+                撤销
+              </button>
+            )}
+            <button
+              type="button"
+              className="w-pill"
+              onClick={() => setHelpOpen(true)}
+              title="快捷键一览 (?)"
+            >
+              ?
+            </button>
+            <span
+              className="whisper-tail-blank"
+              data-testid="whisper-tail-blank"
+              title="双击此处可收起顶部工具托盘"
+            />
+          </div>
+          {centerMode === "reader" && sourceMeta && (
+            <div className="whisper-row whisper-row-sub">
+              {centerMode === "reader" && (
+                <>
+                  <button
+                    type="button"
+                    className={`w-pill${scanAllMargin ? " on" : ""}`}
+                    onClick={() => setScanAllMargin((v) => !v)}
+                    title="在正文右侧按高亮位置对齐展开完整 Memo 卡片（快捷键 m）"
+                    data-testid="toggle-scan-margin"
+                  >
+                    展开边注
+                  </button>
+                  <button
+                    type="button"
+                    className={`w-pill${codeLabelMode !== "none" ? " on" : ""}`}
+                    data-testid="code-label-mode-btn"
+                    onClick={() =>
+                      setCodeLabelMode((m) =>
+                        m === "none" ? "short" : m === "short" ? "full" : "none",
+                      )
+                    }
+                    title="切换高亮文本旁的编码名称显示：仅高亮 → 简标 → 全名"
+                  >
+                    {codeLabelMode === "none"
+                      ? "高亮:纯色"
+                      : codeLabelMode === "short"
+                        ? "高亮:简标"
+                        : "高亮:全名"}
+                  </button>
+                </>
+              )}
               <button
                 type="button"
                 className={`w-pill${evalMode ? " on" : ""}`}
@@ -2434,77 +2701,53 @@ export const App: React.FC = () => {
                   AI 建议{aiEnabled && pendingStagingCountOnSource > 0 ? ` ${pendingStagingCountOnSource}` : ""}
                 </span>
               </button>
-            </>
-          )}
-          {activeSlug && (summary?.sources.length ?? 0) > 0 && (
-            <button
-              type="button"
-              className="w-pill"
-              data-testid="snapshot-btn"
-              onClick={(e) => void openSnapshotsPopover(e.currentTarget.getBoundingClientRect())}
-              title="保存、对比或挑回轻量 QDA 快照"
-            >
-              快照
-            </button>
-          )}
-          {centerMode === "reader" && sourceMeta && (
-            <>
-              <span className="w-sep" />
-              {sourceMeta.review_state === "in_progress" && (
-                <span className="w-progress" style={{ color: "var(--steel)" }}>
-                  审阅中
-                </span>
+              {centerMode === "reader" && (
+                <>
+                  <span className="w-sep" />
+                  {sourceMeta.review_state === "in_progress" && (
+                    <span className="w-progress" style={{ color: "var(--steel)" }}>
+                      审阅中
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    className={`w-pill${sourceMeta.review_state === "deferred" ? " on" : ""}`}
+                    onClick={() =>
+                      void handleUpdateSourceState({
+                        review_state: sourceMeta.review_state === "deferred" ? "unreviewed" : "deferred",
+                      })
+                    }
+                    title="暂缓当前轨迹 (f)"
+                  >
+                    暂缓
+                  </button>
+                  <button
+                    type="button"
+                    className={`w-pill${sourceMeta.review_state === "reviewed" ? " on" : ""}`}
+                    onClick={() =>
+                      void handleUpdateSourceState({
+                        review_state: sourceMeta.review_state === "reviewed" ? "unreviewed" : "reviewed",
+                      })
+                    }
+                    title="标记已看 (Space)"
+                  >
+                    已看
+                  </button>
+                </>
               )}
-              <button
-                type="button"
-                className={`w-pill${sourceMeta.review_state === "deferred" ? " on" : ""}`}
-                onClick={() =>
-                  void handleUpdateSourceState({
-                    review_state: sourceMeta.review_state === "deferred" ? "unreviewed" : "deferred",
-                  })
-                }
-                title="暂缓当前轨迹 (f)"
-              >
-                暂缓
-              </button>
-              <button
-                type="button"
-                className={`w-pill${sourceMeta.review_state === "reviewed" ? " on" : ""}`}
-                onClick={() =>
-                  void handleUpdateSourceState({
-                    review_state: sourceMeta.review_state === "reviewed" ? "unreviewed" : "reviewed",
-                  })
-                }
-                title="标记已看 (Space)"
-              >
-                已看
-              </button>
-            </>
+              {undoStack.length > 0 && (
+                <button
+                  type="button"
+                  className="w-pill"
+                  onClick={() => void handleUndo()}
+                  title={`撤销：${undoStack[undoStack.length - 1]?.label ?? ""} (u)`}
+                  data-testid="undo-btn"
+                >
+                  撤销
+                </button>
+              )}
+            </div>
           )}
-          {undoStack.length > 0 && (
-            <button
-              type="button"
-              className="w-pill"
-              onClick={() => void handleUndo()}
-              title={`撤销：${undoStack[undoStack.length - 1]?.label ?? ""} (u)`}
-              data-testid="undo-btn"
-            >
-              撤销
-            </button>
-          )}
-          <button
-            type="button"
-            className="w-pill"
-            onClick={() => setHelpOpen(true)}
-            title="快捷键一览 (?)"
-          >
-            ?
-          </button>
-          <span
-            className="whisper-tail-blank"
-            data-testid="whisper-tail-blank"
-            title="双击此处可收起顶部工具托盘"
-          />
         </div>
         )}
 
@@ -2649,13 +2892,15 @@ export const App: React.FC = () => {
         {/* Main Viewport + Bound Navigation Pair */}
         <div className="stage-wrap">
           <div
-            className={`stage-scroll${
+            ref={stageScrollRef}
+            className={`stage-scroll${selectingProse ? " selecting-prose" : ""}${
               dshDock === "attached"
                 ? navSnapSide === "left"
                   ? " pad-dsh-left"
                   : " pad-dsh-right"
                 : ""
             }`}
+            onMouseDown={handleStageMouseDown}
             onMouseUp={handleStageMouseUp}
           >
             {!sourceMeta ? (
@@ -2702,6 +2947,9 @@ export const App: React.FC = () => {
                   onCopySourceRef={handleCopySourceRef}
                   onCheckSourceUpdate={handleCheckSourceUpdate}
                   checkingUpdate={checkingUpdate}
+                  canResegment={canResegmentCurrentDoc}
+                  onForkResegment={handleForkResegment}
+                  resegmenting={resegmentingDoc}
                 />
 
                 {turns.map((turn, idx) => {
@@ -2736,7 +2984,7 @@ export const App: React.FC = () => {
                       codeMap={codeMap}
                       blockToTurn={blockToTurn}
                       activeQuotationId={activeQuotationId}
-                      pendingSpan={pendingSpanTurn === turn.turn_idx ? (pendingSelection?.target ?? null) : null}
+                      pendingSpan={pendingSpanTurns.has(turn.turn_idx) ? (pendingSelection?.target ?? null) : null}
                       fullBlockCache={fullBlockCache}
                       loadingBlockIds={loadingBlockIds}
                       expandedFoldIds={expandedFoldIds}
@@ -2745,6 +2993,7 @@ export const App: React.FC = () => {
                       onFocusTurn={handleFocusTurn}
                       onToggleMultiSelect={handleToggleMultiSelect}
                       onClickQuotation={handleClickQuotation}
+                      onClickQuotationBadge={handleClickQuotationBadge}
                       onFocusMarginQuotation={handleFocusMarginQuotation}
                       onDropCodeOnQuotation={(qid, cid, mode) => void handleDropCodeOnQuotation(qid, cid, mode)}
                       onResizeQuotation={handleResizeQuotation}
@@ -2937,7 +3186,7 @@ export const App: React.FC = () => {
                 data-testid="selection-uncoded-note-btn"
                 onClick={() => void handleQuickUncodedNote()}
               >
-                + 仅写短评
+                + 仅写 Memo
               </button>
             </>
           )}
@@ -3146,7 +3395,7 @@ export const App: React.FC = () => {
                 openCodePicker(q.target, q.quotation_id, r);
               }}
               onStartTrim={
-                q.target.kind === "text_span"
+                q.target.kind === "text_span" || q.target.kind === "multi_span"
                   ? () => {
                       setHighlightAction(null);
                       handleStartTrim(q.quotation_id);

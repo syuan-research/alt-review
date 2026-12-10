@@ -33,26 +33,49 @@ export function buildTurnOutline(
     list.push(b);
   }
 
+  const targetTurnIndices = (target: Quotation["target"]): number[] => {
+    if (target.kind === "whole_source") return [];
+    if (target.kind === "text_span") {
+      const t = blockToTurn.get(target.block_id);
+      return t === undefined ? [] : [t];
+    }
+    if (target.kind === "multi_span") {
+      const set = new Set<number>();
+      for (const seg of target.segments) {
+        const t = blockToTurn.get(seg.block_id);
+        if (t !== undefined) set.add(t);
+      }
+      return Array.from(set);
+    }
+    const s = blockToTurn.get(target.start_block_id);
+    const e = blockToTurn.get(target.end_block_id);
+    if (s === undefined && e === undefined) return [];
+    if (s === undefined) return [e!];
+    if (e === undefined) return [s];
+    const lo = Math.min(s, e);
+    const hi = Math.max(s, e);
+    const out: number[] = [];
+    for (const t of turnsMap.keys()) {
+      if (t >= lo && t <= hi) out.push(t);
+    }
+    return out;
+  };
+
   const turnColors = new Map<number, Set<string>>();
   const quotById = new Map(quotations.map((q) => [q.quotation_id, q]));
   for (const cod of codings) {
     const q = quotById.get(cod.quotation_id);
     if (!q || q.target.kind === "whole_source") continue;
-    const tIdx =
-      q.target.kind === "text_span"
-        ? blockToTurn.get(q.target.block_id)
-        : q.target.kind === "block_range"
-          ? blockToTurn.get(q.target.start_block_id)
-          : undefined;
-    if (tIdx === undefined) continue;
-    let set = turnColors.get(tIdx);
-    if (!set) {
-      set = new Set();
-      turnColors.set(tIdx, set);
-    }
-    for (const cid of cod.code_ids) {
-      const col = codeColorsById.get(cid);
-      if (col) set.add(col);
+    for (const tIdx of targetTurnIndices(q.target)) {
+      let set = turnColors.get(tIdx);
+      if (!set) {
+        set = new Set();
+        turnColors.set(tIdx, set);
+      }
+      for (const cid of cod.code_ids) {
+        const col = codeColorsById.get(cid);
+        if (col) set.add(col);
+      }
     }
   }
 
@@ -62,13 +85,7 @@ export function buildTurnOutline(
     const tTarget =
       "quotation_id" in s.target ? quotById.get(s.target.quotation_id)?.target : s.target.inline_target;
     if (!tTarget || tTarget.kind === "whole_source") continue;
-    const tIdx =
-      tTarget.kind === "text_span"
-        ? blockToTurn.get(tTarget.block_id)
-        : tTarget.kind === "block_range"
-          ? blockToTurn.get(tTarget.start_block_id)
-          : undefined;
-    if (tIdx !== undefined) {
+    for (const tIdx of targetTurnIndices(tTarget)) {
       pendingAiByTurn.set(tIdx, (pendingAiByTurn.get(tIdx) ?? 0) + 1);
     }
   }

@@ -121,6 +121,12 @@ function normalizeCompactWithMap(raw: string): { norm: string; rawOffsets: numbe
     }
     if (lineStart) {
       const rest = raw.slice(i);
+      const fenceLine = rest.match(/^[ \t]*(?:`{3,}|~{3,})[^\r\n]*/);
+      if (fenceLine) {
+        i += fenceLine[0].length - 1;
+        lineStart = false;
+        continue;
+      }
       const m = rest.match(/^[ \t]*(?:#{1,6}[ \t]+|(?:>[ \t]*)+|[-*+][ \t]+|\d+\.[ \t]+)/);
       if (m) {
         i += m[0].length - 1;

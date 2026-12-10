@@ -1,6 +1,7 @@
 import type {
   AnchoredQuotationDto,
   Coding,
+  MultiSpanTarget,
   Quotation,
   QuotationTarget,
   ResolvedStagingItem,
@@ -110,6 +111,19 @@ export function roleLabel(role: string): string {
   }
 }
 
+export function quotationExcerpt(target: QuotationTarget): string {
+  switch (target.kind) {
+    case "text_span":
+      return target.exact;
+    case "multi_span":
+      return target.segments.map((s) => s.exact).join(" … ");
+    case "block_range":
+      return "";
+    case "whole_source":
+      return "";
+  }
+}
+
 export function targetTouchesTurn(
   target: QuotationTarget | null | undefined,
   turnIdx: number,
@@ -119,6 +133,9 @@ export function targetTouchesTurn(
   if (target.kind === "whole_source") return false;
   if (target.kind === "text_span") {
     return blockToTurn.get(target.block_id) === turnIdx;
+  }
+  if (target.kind === "multi_span") {
+    return target.segments.some((seg) => blockToTurn.get(seg.block_id) === turnIdx);
   }
   const s = blockToTurn.get(target.start_block_id);
   const e = blockToTurn.get(target.end_block_id);
@@ -136,6 +153,14 @@ export function targetFirstTurn(
   if (target.kind === "text_span") {
     return blockToTurn.get(target.block_id) ?? null;
   }
+  if (target.kind === "multi_span") {
+    let minTurn: number | null = null;
+    for (const seg of target.segments) {
+      const t = blockToTurn.get(seg.block_id);
+      if (t !== undefined && (minTurn === null || t < minTurn)) minTurn = t;
+    }
+    return minTurn;
+  }
   const s = blockToTurn.get(target.start_block_id);
   const e = blockToTurn.get(target.end_block_id);
   if (s === undefined && e === undefined) return null;
@@ -148,11 +173,24 @@ export function describeQuotationTarget(
   target: QuotationTarget,
   blockToTurn: Map<string, number>,
 ): string {
-  if (target.kind === "whole_source") return "整条轨迹";
+  if (target.kind === "whole_source") return "整篇/整条";
   if (target.kind === "text_span") {
     const t = blockToTurn.get(target.block_id);
     const clip = target.exact.length > 26 ? `${target.exact.slice(0, 26)}…` : target.exact;
     return `${t ? `#${t} ` : ""}「${clip}」`;
+  }
+  if (target.kind === "multi_span") {
+    const firstT = blockToTurn.get(target.segments[0]?.block_id ?? "");
+    const lastT = blockToTurn.get(target.segments[target.segments.length - 1]?.block_id ?? "");
+    const rangeLbl =
+      firstT !== undefined && lastT !== undefined
+        ? firstT === lastT
+          ? `#${firstT} `
+          : `#${Math.min(firstT, lastT)}–#${Math.max(firstT, lastT)} `
+        : "";
+    const joined = target.segments.map((s) => s.exact).join(" … ");
+    const clip = joined.length > 26 ? `${joined.slice(0, 26)}…` : joined;
+    return `${rangeLbl}「${clip}」`;
   }
   const s = blockToTurn.get(target.start_block_id);
   const e = blockToTurn.get(target.end_block_id);
@@ -619,6 +657,125 @@ export function buildTextSpanFromBlockOffsets(
   };
 }
 
+function visibleSelectionAnchorRect(range: Range): DOMRect {
+  const rects = Array.from(range.getClientRects()).filter((r) => r.width > 0 || r.height > 0);
+  for (let i = rects.length - 1; i >= 0; i--) {
+    const r = rects[i];
+    if (r.top >= 40 && r.bottom <= window.innerHeight - 20) return r;
+  }
+  return rects[rects.length - 1] ?? range.getBoundingClientRect();
+}
+
+function extractSpanFromRangeInBlock(
+  container: HTMLElement,
+  blockId: string,
+  subRange: Range,
+): TextSpanTarget | null {
+  const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+  let fullText = "";
+  let startOffset = -1;
+  let endOffset = -1;
+  let endResolvedExact = false;
+
+  let node: Node | null;
+  while ((node = walker.nextNode())) {
+    if (node.parentElement?.closest(".reanchor-warn, .code-inline-badge, .hl-drag-handle")) continue;
+    const val = node.nodeValue ?? "";
+    const base = fullText.length;
+    if (node === subRange.startContainer) {
+      startOffset = base + subRange.startOffset;
+    } else if (startOffset < 0 && val.length > 0 && subRange.comparePoint(node, 0) === 0) {
+      startOffset = base;
+    }
+    if (node === subRange.endContainer) {
+      endOffset = base + subRange.endOffset;
+      endResolvedExact = true;
+    } else if (!endResolvedExact && val.length > 0 && subRange.comparePoint(node, val.length) === 0) {
+      endOffset = base + val.length;
+    }
+    fullText += val;
+  }
+
+  if (startOffset < 0 || endOffset <= startOffset) return null;
+  return buildTextSpanFromBlockOffsets(fullText, blockId, startOffset, endOffset);
+}
+
+/**
+ * Extract single-block `TextSpanTarget` OR cross-block Zotero-style `MultiSpanTarget`
+ * from a live DOM Selection inside a reading stage.
+ */
+export function extractMultiBlockSelectionTarget(
+  stageRoot: HTMLElement,
+  selection: Selection,
+): { target: TextSpanTarget | MultiSpanTarget; rect: DOMRect; truncatedBlockId?: string } | null {
+  if (selection.isCollapsed || selection.rangeCount === 0) return null;
+  const range = selection.getRangeAt(0);
+  if (!stageRoot.contains(range.startContainer) || !stageRoot.contains(range.endContainer)) {
+    return null;
+  }
+  if (!range.toString().trim()) return null;
+
+  const startEl =
+    range.startContainer instanceof HTMLElement
+      ? range.startContainer
+      : range.startContainer.parentElement;
+  const endEl =
+    range.endContainer instanceof HTMLElement
+      ? range.endContainer
+      : range.endContainer.parentElement;
+  const startBlock = startEl?.closest<HTMLElement>("[data-block-id]") ?? null;
+  const endBlock = endEl?.closest<HTMLElement>("[data-block-id]") ?? null;
+
+  if (startBlock && startBlock === endBlock && stageRoot.contains(startBlock)) {
+    const bid = startBlock.dataset.blockId;
+    if (!bid) return null;
+    const single = extractSelectionTarget(startBlock, bid, selection);
+    if (!single) return null;
+    return {
+      target: single.target,
+      rect: single.rect,
+      truncatedBlockId: startBlock.dataset.truncated === "true" ? bid : undefined,
+    };
+  }
+
+  const proseBlocks = Array.from(stageRoot.querySelectorAll<HTMLElement>(".t-prose[data-block-id]"));
+  const segments: TextSpanTarget[] = [];
+
+  for (const el of proseBlocks) {
+    const bid = el.dataset.blockId;
+    if (!bid) continue;
+    const blockRange = document.createRange();
+    blockRange.selectNodeContents(el);
+    if (range.compareBoundaryPoints(Range.END_TO_START, blockRange) >= 0) continue;
+    if (range.compareBoundaryPoints(Range.START_TO_END, blockRange) <= 0) continue;
+
+    const sub = document.createRange();
+    if (range.compareBoundaryPoints(Range.START_TO_START, blockRange) > 0) {
+      sub.setStart(range.startContainer, range.startOffset);
+    } else {
+      sub.setStart(blockRange.startContainer, blockRange.startOffset);
+    }
+    if (range.compareBoundaryPoints(Range.END_TO_END, blockRange) < 0) {
+      sub.setEnd(range.endContainer, range.endOffset);
+    } else {
+      sub.setEnd(blockRange.endContainer, blockRange.endOffset);
+    }
+
+    const seg = extractSpanFromRangeInBlock(el, bid, sub);
+    if (seg) segments.push(seg);
+  }
+
+  if (segments.length === 0) return null;
+  const rect = visibleSelectionAnchorRect(range);
+  if (segments.length === 1) {
+    return { target: segments[0], rect };
+  }
+  return {
+    target: { kind: "multi_span", segments },
+    rect,
+  };
+}
+
 export function isQuotationTargetEqual(a: QuotationTarget, b: QuotationTarget): boolean {
   if (a.kind !== b.kind) return false;
   if (a.kind === "whole_source") return true;
@@ -632,6 +789,12 @@ export function isQuotationTargetEqual(a: QuotationTarget, b: QuotationTarget): 
       a.prefix === b.prefix &&
       a.suffix === b.suffix &&
       (a.occurrence ?? 0) === (b.occurrence ?? 0)
+    );
+  }
+  if (a.kind === "multi_span" && b.kind === "multi_span") {
+    return (
+      a.segments.length === b.segments.length &&
+      a.segments.every((seg, i) => isQuotationTargetEqual(seg, b.segments[i]))
     );
   }
   return false;

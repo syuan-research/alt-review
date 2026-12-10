@@ -100,8 +100,30 @@ export function quotation(value: unknown, blocks: readonly NormalizedBlock[]): Q
         suffix: typeof target.suffix === "string" ? target.suffix : "",
         ...(target.occurrence === undefined ? {} : { occurrence: integer(target.occurrence, "Occurrence") }),
       };
+    case "multi_span": {
+      if (!Array.isArray(target.segments) || target.segments.length === 0) {
+        throw new InputError("Multi-span target requires at least one segment.");
+      }
+      const segments = target.segments.map((rawSeg) => {
+        const s = object(rawSeg, "Multi-span segment");
+        return {
+          kind: "text_span" as const,
+          block_id: blockId(s.block_id),
+          exact: required(s.exact, "Quoted text"),
+          prefix: typeof s.prefix === "string" ? s.prefix : "",
+          suffix: typeof s.suffix === "string" ? s.suffix : "",
+          ...(s.occurrence === undefined ? {} : { occurrence: integer(s.occurrence, "Occurrence") }),
+        };
+      });
+      for (let i = 1; i < segments.length; i++) {
+        if (positions.get(segments[i].block_id)! <= positions.get(segments[i - 1].block_id)!) {
+          throw new InputError("Multi-span segments must be in strictly ascending block order.");
+        }
+      }
+      return segments.length === 1 ? segments[0] : { kind: "multi_span", segments };
+    }
     default:
-      throw new InputError("Use a whole_source, block_range, or text_span target.");
+      throw new InputError("Use a whole_source, block_range, text_span, or multi_span target.");
   }
 }
 
@@ -169,7 +191,7 @@ export const reviewStates = ["unreviewed", "in_progress", "reviewed", "deferred"
 export const verdicts = ["pass", "fail"] as const;
 export const evalMethods = ["code", "llm_judge"] as const;
 export const stagingStates = ["pending", "approved", "reassigned", "dismissed"] as const;
-export const sourceUpdatePolicies = ["auto", "append_in_progress", "fork_new", "skip"] as const;
+export const sourceUpdatePolicies = ["auto", "append_in_progress", "fork_new", "fork_migrate", "skip"] as const;
 export const trashedSourcePolicies = ["restore", "import_new"] as const;
 export const memoScopes = ["code", "free"] as const;
 export const exemplarRoles = ["typical", "atypical", "close_but_no"] as const;

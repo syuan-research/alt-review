@@ -33,7 +33,8 @@ interface MemoWorkspaceProps {
 
 function formatQuotationPreview(q: Quotation): string {
   if (q.target.kind === "text_span") return `「${q.target.exact.slice(0, 48)}」`;
-  if (q.target.kind === "whole_source") return "【整条轨迹】";
+  if (q.target.kind === "multi_span") return `「${q.target.segments.map((s) => s.exact).join(" … ").slice(0, 48)}」`;
+  if (q.target.kind === "whole_source") return "【整篇/整条】";
   return "【轮次片段】";
 }
 
@@ -656,7 +657,12 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
     return projectQuotes
       .filter((q) => {
         if (!needle) return true;
-        const txt = q.target.kind === "text_span" ? q.target.exact.toLowerCase() : q.quotation_id.toLowerCase();
+        const txt =
+          q.target.kind === "text_span"
+            ? q.target.exact.toLowerCase()
+            : q.target.kind === "multi_span"
+              ? q.target.segments.map((s) => s.exact).join(" ").toLowerCase()
+              : q.quotation_id.toLowerCase();
         const srcTitle = (sourceMap.get(q.source_id)?.title ?? "").toLowerCase();
         return txt.includes(needle) || srcTitle.includes(needle) || q.quotation_id.toLowerCase().includes(needle);
       })
@@ -1131,7 +1137,7 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
                         key={q.quotation_id}
                         type="button"
                         className="f-row"
-                        style={{ textAlign: "left", borderRadius: 4, background: "var(--surface)" }}
+                        style={{ textAlign: "left", background: "var(--surface)" }}
                         data-testid={`memo-pick-quote-${q.quotation_id}`}
                         onClick={() => insertQuotationToken(q.quotation_id)}
                       >

@@ -193,3 +193,4 @@ export {
   type LocalSessionSearchHit, type LocalSessionSearchOptions,
 } from "./discovery-search.js";
 export { checkSourceUpdates, type SourceUpdateCheck } from "./source-updates.js";
+export { decodeMarkdownText } from "./markdown.js";

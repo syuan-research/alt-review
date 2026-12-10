@@ -72,9 +72,17 @@ export function exportProjectHtml(store: WorkspaceStore, projectSlug: string, op
         quotations: quotations.filter((quote) => quote.source_id === source_id).map(({ quotation_id, target }) => {
           const coding = codingByQuote.get(quotation_id);
           const block = target.kind === "text_span" ? byId.get(target.block_id) : undefined;
+          const segment_anchors =
+            target.kind === "multi_span"
+              ? target.segments.map((seg) => {
+                  const blk = byId.get(seg.block_id);
+                  return blk ? reanchorTextSpan(blk.content, seg) : null;
+                })
+              : undefined;
           return {
             quotation_id, target,
             anchor: block && target.kind === "text_span" ? reanchorTextSpan(block.content, target) : null,
+            ...(segment_anchors ? { segment_anchors } : {}),
             coding: coding ? { code_ids: coding.code_ids.filter((id) => codeIds.has(id)), memo: coding.memo } : null,
           };
         }),
@@ -296,27 +304,47 @@ const script = String.raw`
     transcript.append(element("h2", source.title), element("p", source.harness, "label"));
     const matchedCases = new Set(data.exemplars.filter(item => !branch || branch.has(item.code_id)).map(item => item.quotation_id));
     const positions = new Map(source.blocks.map((block, index) => [block.block_id, index]));
-    const startAt = new Map(), ranges = [];
+    const startAt = new Map(), spansByBlock = new Map(), ranges = [];
     for (const quote of source.quotations) {
       if (quote.quotation_id !== focus && !matchedCases.has(quote.quotation_id) &&
           (!quote.coding || (branch && !quote.coding.code_ids.some(id => branch.has(id))))) continue;
       const target = quote.target;
       const start = target.kind === "text_span" ? positions.get(target.block_id)
+        : target.kind === "multi_span" ? positions.get(target.segments[0]?.block_id)
         : target.kind === "block_range" ? positions.get(target.start_block_id) : undefined;
       const key = start ?? -1;
       const notes = startAt.get(key) || [];
       notes.push(quote);
       startAt.set(key, notes);
-      if (target.kind === "block_range") ranges.push([key, positions.get(target.end_block_id) ?? key]);
+      if (target.kind === "text_span" && quote.anchor?.matched && start !== undefined) {
+        const list = spansByBlock.get(start) || [];
+        list.push(quote);
+        spansByBlock.set(start, list);
+      } else if (target.kind === "multi_span") {
+        target.segments.forEach((seg, sIdx) => {
+          const pos = positions.get(seg.block_id);
+          const anc = quote.segment_anchors?.[sIdx];
+          if (pos !== undefined) {
+            ranges.push([pos, pos]);
+            if (anc?.matched) {
+              const list = spansByBlock.get(pos) || [];
+              list.push({ ...quote, anchor: anc });
+              spansByBlock.set(pos, list);
+            }
+          }
+        });
+      } else if (target.kind === "block_range") {
+        ranges.push([key, positions.get(target.end_block_id) ?? key]);
+      }
     }
     addNotes(transcript, startAt.get(-1) || [], focus, branch);
     for (const [i, block] of source.blocks.entries()) {
       const quotes = startAt.get(i) || [];
-      if (block.kind === "meta" && !block.content.trim() && !quotes.length) continue;
-      const spans = quotes.filter(quote => quote.anchor?.matched);
+      const spans = spansByBlock.get(i) || [];
+      if (block.kind === "meta" && !block.content.trim() && !quotes.length && !spans.length) continue;
       const collapsed = ["thinking", "tool_call", "tool_result", "meta"].includes(block.kind);
       const row = element(collapsed ? "details" : "article", undefined, "block");
-      if (quotes.length || ranges.some(([start, end]) => i >= start && i <= end)) row.classList.add("cited");
+      if (quotes.length || spans.length || ranges.some(([start, end]) => i >= start && i <= end)) row.classList.add("cited");
       const label = "Turn " + block.turn_idx + " · " + (block.kind === "message" ? block.role : block.kind) +
         (block.tool_name ? " · " + block.tool_name : "") +
         (block.kind === "meta" && block.meta_kind ? " · " + block.meta_kind : "");

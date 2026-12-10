@@ -35,6 +35,12 @@ export function windowAnnotations(detail: SourceDetailDto, start: number, end: n
       const position = positions.get(target.block_id);
       return position !== undefined && position >= first && position <= last;
     }
+    if (target.kind === "multi_span") {
+      return target.segments.some((seg) => {
+        const position = positions.get(seg.block_id);
+        return position !== undefined && position >= first && position <= last;
+      });
+    }
     const left = positions.get(target.start_block_id);
     const right = positions.get(target.end_block_id);
     return left !== undefined && right !== undefined && left <= last && right >= first;

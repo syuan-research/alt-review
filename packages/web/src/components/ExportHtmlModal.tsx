@@ -89,7 +89,7 @@ export const ExportHtmlModal: React.FC<ExportHtmlModalProps> = ({
           <div
             style={{
               padding: "8px 10px",
-              borderRadius: 6,
+              borderRadius: 0,
               background: "var(--canvas)",
               border: "1px solid var(--hairline-soft)",
               fontSize: "var(--fs-xs)",

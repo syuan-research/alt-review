@@ -807,11 +807,130 @@ try {
   const scrollbarWidth = await page.evaluate(() => getComputedStyle(document.querySelector(".stage-scroll")).scrollbarWidth);
   assert.equal(scrollbarWidth, "thin", "Global Alt Theory narrow scrollbar-width: thin must apply everywhere");
 
+  // 32. v0.2.2: Compact 2-row sharp-corner whisper-corner, empty Memo card auto-grow, Code Memo menu, cross-block multi_span, & fork-resegment
+  // (a) Compact <=2-row sharp-corner whisper-corner
+  const wcBox = await page.getByTestId("whisper-corner").boundingBox();
+  assert.ok(wcBox && wcBox.height <= 64, `whisper-corner must stay <= 2 compact rows (got height=${wcBox?.height})`);
+  assert.ok(wcBox && wcBox.width <= 520, `whisper-corner must stay compact width (got width=${wcBox?.width})`);
+  const wcRadius = await page.evaluate(() => getComputedStyle(document.querySelector('[data-testid="whisper-corner"]')).borderRadius);
+  assert.equal(wcRadius, "0px", "Retro sharp-corner style must have border-radius: 0px on whisper-corner");
+
+  // (b) CodeTree right-click -> "写 Code Memo" opens Code Memo right in RightRail without leaving Reader
+  await page.getByTestId(`code-row-${code1.code_id}`).click({ button: "right" });
+  await page.getByTestId("ctx-open-code-memo").click();
+  await page.getByTestId("right-rail-memo-workspace").waitFor();
+
+  // (c) Empty Memo card compact height + auto-grow on focus & typing
+  await page.getByTestId("left-col-1").getByText(importedTrace.meta.title).first().click();
+  await page.waitForFunction(
+    (t) => document.querySelector(".doc-title")?.textContent?.includes(t),
+    importedTrace.meta.title,
+  );
+  await page.getByTestId("tab-focus").click();
+  const firstTraceBlockId = store.getSourceBlocks(project.slug, importedTrace.meta.source_id)[0].block_id;
+  const emptyCardRes = await page.evaluate(async ({ slug, sid, bid, cid }) => {
+    const r = await fetch(`/api/projects/${slug}/codings`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        source_id: sid,
+        target: { kind: "block_range", start_block_id: bid, end_block_id: bid },
+        code_ids: [cid],
+        memo: "",
+      }),
+    });
+    return r.json();
+  }, { slug: project.slug, sid: importedTrace.meta.source_id, bid: firstTraceBlockId, cid: code1.code_id });
+  assert.ok(emptyCardRes.coding?.coding_id, "Empty memo coding should be created");
+  await page.reload();
+  await page.getByTestId("left-col-1").getByText(importedTrace.meta.title).first().click();
+  await page.waitForFunction(
+    (t) => document.querySelector(".doc-title")?.textContent?.includes(t),
+    importedTrace.meta.title,
+  );
+  await page.locator("#turn-1 .turn-main").click();
+  const emptyMemoArea = page.locator('[data-testid="right-col"] textarea.wc-memo.is-empty').first();
+  await emptyMemoArea.waitFor();
+  const emptyMemoH = await emptyMemoArea.evaluate((el) => el.getBoundingClientRect().height);
+  assert.ok(emptyMemoH <= 28, `Empty Memo textarea must be compact 1-line (got ${emptyMemoH}px)`);
+  await emptyMemoArea.click();
+  await page.keyboard.type("第一行思考");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("第二行展开");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("第三行总结");
+  const focusedMemoArea = page.locator('[data-testid="right-col"] textarea.wc-memo:focus').first();
+  const grownMemoH = await focusedMemoArea.evaluate((el) => el.getBoundingClientRect().height);
+  assert.ok(grownMemoH > emptyMemoH + 20, `Memo textarea must auto-grow on multi-line input (${emptyMemoH} -> ${grownMemoH})`);
+  await focusedMemoArea.blur();
+
+  // (d) Cross-block Zotero-style multi_span selection across Turn 1 prose -> Turn 2 prose
+  await page.evaluate(() => {
+    const p1 = document.querySelector("#turn-1 .t-prose");
+    const p2 = document.querySelector("#turn-2 .t-prose");
+    const walkFirstText = (root) => {
+      const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      let n;
+      while ((n = w.nextNode())) {
+        if (n.textContent && n.textContent.trim().length > 3) return n;
+      }
+      return null;
+    };
+    const t1 = walkFirstText(p1);
+    const t2 = walkFirstText(p2);
+    const range = document.createRange();
+    range.setStart(t1, 1);
+    range.setEnd(t2, Math.min(8, t2.textContent.length));
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+    p2.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+  });
+  await page.getByTestId("selection-bar").waitFor();
+  await page.getByTestId("selection-code-btn").click();
+  await page.getByTestId("code-picker-popover").waitFor();
+  await page.getByTestId("code-picker-popover").getByText(code1.name).first().click();
+  await page.getByTestId("code-picker-save").click();
+  await page.getByTestId("code-picker-popover").waitFor({ state: "detached" });
+  // Wait for reload & verify multi_span highlights appear in BOTH turn 1 and turn 2
+  const multiQid = await page.waitForFunction(() => {
+    const m1 = Array.from(document.querySelectorAll("#turn-1 mark.span-hl")).map((el) => el.getAttribute("data-qid"));
+    const m2 = new Set(Array.from(document.querySelectorAll("#turn-2 mark.span-hl")).map((el) => el.getAttribute("data-qid")));
+    return m1.find((id) => id && m2.has(id)) || null;
+  });
+  const sharedQid = await multiQid.jsonValue();
+  assert.ok(sharedQid, "Cross-block multi_span must render highlights in BOTH Turn 1 and Turn 2");
+
+  // (e) Fork & Migrate re-segmentation of a single-block long Markdown doc via DocHeader button
+  const longParaA = "第一段深入分析了一个复杂工作流中的上下文切换损耗问题。".repeat(20);
+  const longParaB = "第二段总结了跨段编码与无损迁移如何避免历史标注损坏。".repeat(20);
+  const oldSingleMd = await store.saveImportedSource({
+    project_slug: project.slug,
+    title: "旧版单块长笔记",
+    harness: "markdown",
+    content_kind: "document",
+    source_identity_kind: "content",
+    blocks: [{ block_id: "line-1", turn_idx: 1, kind: "message", role: "user", content: `${longParaA}\n\n${longParaB}\n` }],
+  });
+  await store.upsertCoding(project.slug, {
+    source_id: oldSingleMd.meta.source_id,
+    target: { kind: "text_span", block_id: "line-1", exact: "上下文切换损耗问题", prefix: "", suffix: "", occurrence: 0 },
+    code_ids: [code1.code_id],
+    memo: "旧单块笔记上的重要编码",
+  });
+  await page.reload();
+  await page.getByTestId("left-col-1").getByText("旧版单块长笔记").click();
+  await page.getByTestId("resegment-doc-btn").waitFor();
+  await page.getByTestId("resegment-doc-btn").click();
+  await page.waitForFunction(() => document.querySelectorAll(".turn-row").length >= 2);
+  await page.getByTestId("tab-all").click();
+  await page.getByTestId("right-col").getByText("旧单块笔记上的重要编码").waitFor();
+
   assert.equal(consoleErrors.length, 0, `Console errors: ${consoleErrors.join("; ")}`);
   assert.equal(pageErrors.length, 0, `Page errors: ${pageErrors.join("; ")}`);
   assert.equal(dialogEvents.length, 0, `Browser dialogs triggered: ${dialogEvents.join("; ")}`);
 
-  console.log("WP4 + WP-B..G + Track F5 + v0.2.1 Playwright E2E: ALL 31 ASSERTION GROUPS PASSED (0 console/page/dialog errors).");
+  console.log("WP4 + WP-B..G + Track F5 + v0.2.1 + v0.2.2 Playwright E2E: ALL 32 ASSERTION GROUPS PASSED (0 console/page/dialog errors).");
 } finally {
   await browser.close();
   server.close();

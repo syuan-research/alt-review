@@ -5,6 +5,7 @@ import type {
   CodeNode,
   Coding,
   ExemplarRole,
+  MultiSpanTarget,
   OpenFields,
   OutlierFlag,
   QuotationTarget,
@@ -18,6 +19,7 @@ import { ChevronIcon, DotsIcon, FocusMarkerIcon, SparkleIcon, ThumbDownIcon, Thu
 import {
   MarkdownText,
   type CodeLabelDisplayMode,
+  type ProjectedBlockSpan,
   type QuotationHighlightMeta,
 } from "./MarkdownText.js";
 import {
@@ -26,6 +28,7 @@ import {
   formatDuration,
   formatTokens,
   isDocumentSource,
+  quotationExcerpt,
   roleLabel,
   targetFirstTurn,
   type TurnGroup,
@@ -84,6 +87,7 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
     const { quotation, coding } = item;
     const [memoDraft, setMemoDraft] = useState(coding.memo);
     const [memoFocused, setMemoFocused] = useState(false);
+    const memoRef = React.useRef<HTMLTextAreaElement | null>(null);
     const [dropHover, setDropHover] = useState(false);
     const [addingField, setAddingField] = useState(false);
     const [fieldKey, setFieldKey] = useState("");
@@ -142,6 +146,18 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
       if (!memoFocused) setMemoDraft(coding.memo);
     }, [coding.memo, memoFocused]);
 
+    // Auto-grow Segment Memo textarea on focus/typing; stay compact 1-line when empty & idle
+    React.useLayoutEffect(() => {
+      const el = memoRef.current;
+      if (!el) return;
+      if (!memoFocused && memoDraft.trim() === "") {
+        el.style.height = "";
+        return;
+      }
+      el.style.height = "auto";
+      el.style.height = `${Math.max(24, Math.min(260, el.scrollHeight))}px`;
+    }, [memoDraft, memoFocused]);
+
     const templates = useMemo(() => {
       const seen = new Set<string>();
       const list: string[] = [];
@@ -194,8 +210,7 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
       ([, v]) => v !== null && v !== undefined && v !== "",
     );
 
-    const fullExcerptTooltip =
-      quotation.target.kind === "text_span" ? quotation.target.exact : undefined;
+    const fullExcerptTooltip = quotationExcerpt(quotation.target) || undefined;
 
     return (
       <div
@@ -238,7 +253,7 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
         <div className="wc-chips">
           {coding.code_ids.length === 0 && (
             <span className="uncoded-pill" data-testid={`uncoded-note-badge-${coding.coding_id}`}>
-              仅短评
+              仅 Memo
             </span>
           )}
           {coding.code_ids.map((cid) => {
@@ -279,10 +294,11 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
         </div>
 
         <textarea
-          className="wc-memo"
-          placeholder="写一句短评…"
+          ref={memoRef}
+          className={`wc-memo${!memoFocused && memoDraft.trim() === "" ? " is-empty" : ""}`}
+          placeholder="写一条 Memo…"
           value={memoDraft}
-          rows={memoDraft.length > 54 ? 3 : 2}
+          rows={1}
           onFocus={() => setMemoFocused(true)}
           onChange={(e) => setMemoDraft(e.target.value)}
           onBlur={() => void commitMemo()}
@@ -364,7 +380,7 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
               setExRationale("");
               setAddingExemplar(false);
             }}
-            style={{ display: "flex", flexDirection: "column", gap: 5, marginTop: 6, padding: 6, borderRadius: 4, background: "var(--canvas)", border: "1px solid var(--hairline-soft)" }}
+            style={{ display: "flex", flexDirection: "column", gap: 5, marginTop: 6, padding: 6, background: "var(--canvas)", border: "1px solid var(--hairline-soft)" }}
             onClick={(e) => e.stopPropagation()}
           >
             <div style={{ display: "flex", gap: 4 }}>
@@ -406,7 +422,7 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
           </form>
         )}
 
-        {splitting && onSplitQuotation && (quotation.target.kind === "text_span" || quotation.target.kind === "block_range") && (
+        {splitting && onSplitQuotation && (quotation.target.kind === "text_span" || quotation.target.kind === "block_range" || quotation.target.kind === "multi_span") && (
           <form
             data-testid={`split-form-${quotation.quotation_id}`}
             onSubmit={async (e) => {
@@ -420,7 +436,10 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
                     split_offset: activeSplitOffset,
                     coding_policy: splitPolicy,
                   });
-                } else if (quotation.target.kind === "block_range" && splitBeforeBlockId) {
+                } else if (
+                  (quotation.target.kind === "block_range" || quotation.target.kind === "multi_span") &&
+                  splitBeforeBlockId
+                ) {
                   await onSplitQuotation(quotation.quotation_id, {
                     split_before_block_id: splitBeforeBlockId,
                     coding_policy: splitPolicy,
@@ -433,7 +452,7 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
                 setSplitBusy(false);
               }
             }}
-            style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 6, padding: 7, borderRadius: 4, background: "var(--canvas)", border: "1px solid var(--hairline-soft)" }}
+            style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 6, padding: 7, background: "var(--canvas)", border: "1px solid var(--hairline-soft)" }}
             onClick={(e) => e.stopPropagation()}
           >
             {quotation.target.kind === "text_span" ? (
@@ -466,10 +485,15 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
                 >
                   {(() => {
                     const target = quotation.target;
-                    const ids = Array.from(blockToTurn.keys());
-                    const sIdx = ids.indexOf(target.start_block_id);
-                    const eIdx = ids.indexOf(target.end_block_id);
-                    const candidates = sIdx >= 0 && eIdx > sIdx ? ids.slice(sIdx + 1, eIdx + 1) : [];
+                    let candidates: string[] = [];
+                    if (target.kind === "multi_span") {
+                      candidates = target.segments.slice(1).map((s) => s.block_id);
+                    } else if (target.kind === "block_range") {
+                      const ids = Array.from(blockToTurn.keys());
+                      const sIdx = ids.indexOf(target.start_block_id);
+                      const eIdx = ids.indexOf(target.end_block_id);
+                      candidates = sIdx >= 0 && eIdx > sIdx ? ids.slice(sIdx + 1, eIdx + 1) : [];
+                    }
                     return candidates.map((bid) => (
                       <option key={bid} value={bid}>
                         #T{blockToTurn.get(bid)} · {bid}
@@ -563,7 +587,7 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
                   zIndex: 80,
                 }}
               >
-                {onStartTrim && quotation.target.kind === "text_span" && (
+                {onStartTrim && (quotation.target.kind === "text_span" || quotation.target.kind === "multi_span") && (
                   <button
                     type="button"
                     className="dropdown-item"
@@ -579,6 +603,7 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
                 )}
                 {onSplitQuotation &&
                   ((quotation.target.kind === "text_span" && validTextSplitOffsets.length > 0) ||
+                    (quotation.target.kind === "multi_span" && quotation.target.segments.length >= 2) ||
                     (quotation.target.kind === "block_range" &&
                       quotation.target.start_block_id !== quotation.target.end_block_id)) && (
                     <button
@@ -590,6 +615,10 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
                         setMoreMenuPos(null);
                         if (quotation.target.kind === "text_span") {
                           setSplitIdx(Math.floor(validTextSplitOffsets.length / 2));
+                        } else if (quotation.target.kind === "multi_span") {
+                          if (quotation.target.segments[1]) {
+                            setSplitBeforeBlockId(quotation.target.segments[1].block_id);
+                          }
                         } else if (quotation.target.kind === "block_range") {
                           const ids = Array.from(blockToTurn.keys());
                           const sIdx = ids.indexOf(quotation.target.start_block_id);
@@ -752,7 +781,7 @@ interface BlockViewProps {
   fullContentOverride?: string;
   loadingFull?: boolean;
   onLoadFullBlock: (blockId: string) => void;
-  spanQuotations: AnchoredQuotationDto[];
+  spanQuotations: ProjectedBlockSpan[];
   pendingSpan: TextSpanTarget | null;
   activeQuotationId: string | null;
   codeLabelMode: CodeLabelDisplayMode;
@@ -765,6 +794,7 @@ interface BlockViewProps {
   onResizeQuotation?: (quotationId: string, newTarget: TextSpanTarget) => Promise<void>;
   onResizingChange?: (resizing: boolean) => void;
   onClickQuotation: (qid: string, allQids?: string[], anchorRect?: DOMRect) => void;
+  onClickQuotationBadge?: (qid: string, anchorRect: DOMRect) => void;
   expandedFoldIds: ReadonlySet<string>;
   onToggleFold: (blockId: string) => void;
 }
@@ -784,6 +814,7 @@ const BlockView: React.FC<BlockViewProps> = React.memo(
     onResizeQuotation,
     onResizingChange,
     onClickQuotation,
+    onClickQuotationBadge,
     expandedFoldIds,
     onToggleFold,
   }) => {
@@ -953,6 +984,7 @@ const BlockView: React.FC<BlockViewProps> = React.memo(
           onResizeQuotation={onResizeQuotation}
           onResizingChange={onResizingChange}
           onClickQuotation={onClickQuotation}
+          onClickQuotationBadge={onClickQuotationBadge}
         />
       </div>
     );
@@ -982,7 +1014,7 @@ interface TurnRowProps {
   codeMap: Map<string, CodeNode>;
   blockToTurn: Map<string, number>;
   activeQuotationId: string | null;
-  pendingSpan: TextSpanTarget | null;
+  pendingSpan: TextSpanTarget | MultiSpanTarget | null;
   fullBlockCache: Record<string, string>;
   loadingBlockIds: ReadonlySet<string>;
   expandedFoldIds: ReadonlySet<string>;
@@ -991,6 +1023,7 @@ interface TurnRowProps {
   onFocusTurn: (turnIdx: number) => void;
   onToggleMultiSelect: (turnIdx: number, shiftKey: boolean) => void;
   onClickQuotation: (qid: string, allQids?: string[], anchorRect?: DOMRect) => void;
+  onClickQuotationBadge?: (qid: string, anchorRect: DOMRect) => void;
   onFocusMarginQuotation?: (qid: string) => void;
   onDropCodeOnQuotation?: (
     quotationId: string,
@@ -1047,6 +1080,7 @@ export const TurnRow: React.FC<TurnRowProps> = React.memo(
     onFocusTurn,
     onToggleMultiSelect,
     onClickQuotation,
+    onClickQuotationBadge,
     onFocusMarginQuotation,
     onDropCodeOnQuotation,
     onResizeQuotation,
@@ -1074,8 +1108,15 @@ export const TurnRow: React.FC<TurnRowProps> = React.memo(
     const showModel = !isDocument && Boolean(turn.model && turn.model !== prevModel);
     const metaParts = [showModel ? turn.model : null, durStr, tokStr].filter(Boolean);
 
-    // Inline code chips shown under turn when Option 3 default (scanAllMargin OFF)
-    const inlineAnnotations = annotations;
+    // Anchor margin cards & inline chips ONLY on each quotation's first turn (prevents duplicate cards on multi_span / block_range!)
+    const cardAnnotations = useMemo(
+      () =>
+        annotations.filter(
+          (a) => targetFirstTurn(a.quotation.target, blockToTurn) === turn.turn_idx,
+        ),
+      [annotations, blockToTurn, turn.turn_idx],
+    );
+    const inlineAnnotations = cardAnnotations;
 
     // Word-Comment-style vertical alignment for scanAllMargin mode
     const turnMainRef = useRef<HTMLDivElement | null>(null);
@@ -1094,7 +1135,7 @@ export const TurnRow: React.FC<TurnRowProps> = React.memo(
       if (
         !scanAllMargin ||
         !alignedMargin ||
-        (annotations.length === 0 && marginVisibleAi.length === 0)
+        (cardAnnotations.length === 0 && marginVisibleAi.length === 0)
       ) {
         setMarginLayout((prev) =>
           prev.minHeight === 0 && Object.keys(prev.tops).length === 0
@@ -1123,11 +1164,11 @@ export const TurnRow: React.FC<TurnRowProps> = React.memo(
         };
 
         const entries: Array<{ key: string; rawTop: number; order: number }> = [];
-        annotations.forEach((ann, idx) => {
+        cardAnnotations.forEach((ann, idx) => {
           entries.push({
             key: `c:${ann.coding.coding_id}`,
             rawTop:
-              ann.quotation.target.kind === "text_span"
+              ann.quotation.target.kind === "text_span" || ann.quotation.target.kind === "multi_span"
                 ? findMarkTop(ann.quotation.quotation_id)
                 : 0,
             order: idx,
@@ -1137,7 +1178,7 @@ export const TurnRow: React.FC<TurnRowProps> = React.memo(
           entries.push({
             key: `ai:${st.staging_id}`,
             rawTop: 0,
-            order: annotations.length + idx,
+            order: cardAnnotations.length + idx,
           });
         });
 
@@ -1179,7 +1220,7 @@ export const TurnRow: React.FC<TurnRowProps> = React.memo(
         ro.observe(el);
       }
       return () => ro.disconnect();
-    }, [scanAllMargin, alignedMargin, annotations, marginVisibleAi, codeLabelMode, expandedFoldIds, fullBlockCache]);
+    }, [scanAllMargin, alignedMargin, cardAnnotations, marginVisibleAi, codeLabelMode, expandedFoldIds, fullBlockCache]);
 
     const handleCodeThisTurn = (e: React.MouseEvent<HTMLButtonElement>) => {
       e.stopPropagation();
@@ -1277,13 +1318,38 @@ export const TurnRow: React.FC<TurnRowProps> = React.memo(
           </div>
 
           {turn.blocks.map((blk) => {
-            const spanQs = annotations
-              .map((a) => a.quotation)
-              .filter(
-                (q) => q.target.kind === "text_span" && q.target.block_id === blk.block_id,
-              );
+            const spanQs: ProjectedBlockSpan[] = [];
+            for (const a of annotations) {
+              const q = a.quotation;
+              if (q.target.kind === "text_span" && q.target.block_id === blk.block_id) {
+                spanQs.push({
+                  quotation_id: q.quotation_id,
+                  target: q.target,
+                  anchor: q.anchor,
+                  showEndingBadges: true,
+                  disableResize: false,
+                });
+              } else if (q.target.kind === "multi_span") {
+                const segIdx = q.target.segments.findIndex((s) => s.block_id === blk.block_id);
+                if (segIdx >= 0) {
+                  spanQs.push({
+                    quotation_id: q.quotation_id,
+                    target: q.target.segments[segIdx],
+                    anchor: q.segment_anchors?.[segIdx] ?? q.anchor,
+                    showEndingBadges: segIdx === q.target.segments.length - 1,
+                    disableResize: true,
+                  });
+                }
+              }
+            }
             const blockPending =
-              pendingSpan && pendingSpan.block_id === blk.block_id ? pendingSpan : null;
+              pendingSpan?.kind === "text_span"
+                ? pendingSpan.block_id === blk.block_id
+                  ? pendingSpan
+                  : null
+                : pendingSpan?.kind === "multi_span"
+                  ? (pendingSpan.segments.find((s) => s.block_id === blk.block_id) ?? null)
+                  : null;
             return (
               <BlockView
                 key={blk.block_id}
@@ -1300,6 +1366,7 @@ export const TurnRow: React.FC<TurnRowProps> = React.memo(
                 onResizeQuotation={onResizeQuotation}
                 onResizingChange={onResizingChange}
                 onClickQuotation={onClickQuotation}
+                onClickQuotationBadge={onClickQuotationBadge}
                 expandedFoldIds={expandedFoldIds}
                 onToggleFold={onToggleFold}
               />
@@ -1314,13 +1381,13 @@ export const TurnRow: React.FC<TurnRowProps> = React.memo(
                   <span
                     key={`${coding.coding_id}-uncoded`}
                     className="uncoded-pill"
-                    title={coding.memo || "仅短评，点击查看或添加编码"}
+                    title={coding.memo || "仅 Memo，点击查看或添加编码"}
                     onClick={(e) => {
                       e.stopPropagation();
                       onClickQuotation(quotation.quotation_id);
                     }}
                   >
-                    <span>短评{coding.memo ? ` · ${coding.memo.slice(0, 18)}` : ""}</span>
+                    <span>Memo{coding.memo ? ` · ${coding.memo.slice(0, 18)}` : ""}</span>
                   </span>
                 ) : (
                   coding.code_ids.map((cid) => {
@@ -1373,7 +1440,7 @@ export const TurnRow: React.FC<TurnRowProps> = React.memo(
                 : undefined
             }
           >
-            {annotations.map((ann) => {
+            {cardAnnotations.map((ann) => {
               const k = `c:${ann.coding.coding_id}`;
               const top = alignedMargin ? marginLayout.tops[k] : undefined;
               return (
@@ -1461,6 +1528,9 @@ interface DocHeaderProps {
   onCopySourceRef?: () => void;
   onCheckSourceUpdate?: () => void;
   checkingUpdate?: boolean;
+  canResegment?: boolean;
+  onForkResegment?: () => void;
+  resegmenting?: boolean;
 }
 
 export const DocHeader: React.FC<DocHeaderProps> = React.memo(
@@ -1478,6 +1548,9 @@ export const DocHeader: React.FC<DocHeaderProps> = React.memo(
     onCopySourceRef,
     onCheckSourceUpdate,
     checkingUpdate,
+    canResegment,
+    onForkResegment,
+    resegmenting,
   }) => {
     const primaryWhole = wholeSourceAnnotations[0] ?? null;
     const hasOriginalSourcePath = Boolean(meta.raw_ref?.original_path || meta.raw_ref?.path);
@@ -1659,6 +1732,22 @@ export const DocHeader: React.FC<DocHeaderProps> = React.memo(
                   }}
                 >
                   {checkingUpdate ? "检查中…" : "检查更新"}
+                </button>
+              )}
+              {isDoc && canResegment && onForkResegment && (
+                <button
+                  type="button"
+                  className="chip-add"
+                  data-testid="resegment-doc-btn"
+                  disabled={resegmenting}
+                  title="按自然段落规则重新切分并无损迁移已有编码与 Memo 链接（自动快照备份，旧版移入回收站）"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setOpsTick((n) => n + 1);
+                    onForkResegment();
+                  }}
+                >
+                  {resegmenting ? "分段迁移中…" : "按新规则分段（保留编码）"}
                 </button>
               )}
             </>

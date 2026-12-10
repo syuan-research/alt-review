@@ -23,10 +23,14 @@ function summarizeTarget(target: SnapshotDiffDto["quotations"]["added"][number][
     const t = target.exact.trim();
     return `文本「${t.length > 48 ? t.slice(0, 48) + "…" : t}」`;
   }
+  if (target.kind === "multi_span") {
+    const t = target.segments.map((s) => s.exact.trim()).join(" … ");
+    return `跨段文本「${t.length > 48 ? t.slice(0, 48) + "…" : t}」`;
+  }
   if (target.kind === "block_range") {
     return `块区 ${target.start_block_id} → ${target.end_block_id}`;
   }
-  return "整条轨迹";
+  return "整篇/整条";
 }
 
 export const SnapshotDiffModal: React.FC<SnapshotDiffModalProps> = ({
@@ -255,7 +259,7 @@ export const SnapshotDiffModal: React.FC<SnapshotDiffModalProps> = ({
                               alignItems: "center",
                               gap: 8,
                               padding: "7px 10px",
-                              borderRadius: 6,
+                              borderRadius: 0,
                               border: `1px solid ${checked ? "var(--steel)" : "var(--hairline-soft)"}`,
                               background: checked ? "var(--steel-soft)" : "var(--panel)",
                               cursor: "pointer",

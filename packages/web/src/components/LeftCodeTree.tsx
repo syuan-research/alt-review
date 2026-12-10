@@ -17,6 +17,7 @@ interface LeftCodeTreeProps {
   activeFilterCodeId: string | null;
   onToggleFilterCode: (codeId: string | null) => void;
   onInspectCode?: (codeId: string) => void;
+  onOpenCodeMemo?: (code: CodeNode) => void;
   onApplyCodeToFocused: (codeId: string) => void;
   onAddCode: (payload: {
     name: string;
@@ -84,6 +85,7 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
     activeFilterCodeId,
     onToggleFilterCode,
     onInspectCode,
+    onOpenCodeMemo,
     onApplyCodeToFocused,
     onAddCode,
     onPatchCode,
@@ -340,7 +342,6 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                 aria-label="更多编码树整理工具"
               >
                 <DotsIcon size={13} />
-                {healthIssueCount > 0 && <span className="menu-dot" />}
               </button>
               {treeMenuOpen && (
                 <div className="dropdown-menu" style={{ top: "100%", right: 0 }}>
@@ -505,7 +506,7 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                   style={{ alignSelf: "flex-start", paddingLeft: 0 }}
                   onClick={() => setNewAdvancedOpen((v) => !v)}
                 >
-                  {newAdvancedOpen ? "▾ 收起更多选项" : "▸ 更多选项（父级 / 说明 / 常用短语）"}
+                  {newAdvancedOpen ? "▾ 收起更多选项" : "▸ 更多选项（父级 / Definition / 常用 Memo 短语）"}
                 </button>
                 {newAdvancedOpen && (
                   <>
@@ -524,13 +525,13 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                     <textarea
                       className="flat-input"
                       style={{ height: 48, padding: "4px 6px", resize: "vertical" }}
-                      placeholder="简短说明、边界或待确认的疑惑（悬停可见）"
+                      placeholder="正式定义 Definition（可先留空，定型后再填；过程思考请写 Code Memo）"
                       value={newDef}
                       onChange={(e) => setNewDef(e.target.value)}
                     />
                     <input
                       className="flat-input"
-                      placeholder="常用短评短语，用 / 分隔（可选）"
+                      placeholder="常用 Memo 短语，用 / 分隔（可选）"
                       value={newTpls}
                       onChange={(e) => setNewTpls(e.target.value)}
                     />
@@ -675,7 +676,6 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                             color: "var(--c-ochre)",
                             background: "rgba(168,122,40,0.12)",
                             padding: "0 4px",
-                            borderRadius: 3,
                             flexShrink: 0,
                           }}
                           title="拆分后待复核"
@@ -690,8 +690,10 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                         <button
                           type="button"
                           className="micro-btn"
+                          data-testid={`code-apply-btn-${node.code_id}`}
+                          onMouseDown={(e) => e.preventDefault()}
                           onClick={() => onApplyCodeToFocused(node.code_id)}
-                          title="将此编码添加到当前聚焦段落"
+                          title="将此编码应用到当前选中文本（无选区时应用到当前聚焦段）"
                         >
                           +编
                         </button>
@@ -711,7 +713,7 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                           className="micro-btn"
                           data-testid={`code-edit-btn-${node.code_id}`}
                           onClick={() => openEditor(node)}
-                          title="编辑说明 / 颜色 / 拆分 / 合并（也可右键此行）"
+                          title="编辑正式定义 / 颜色 / 拆分 / 合并（也可右键此行）"
                         >
                           编
                         </button>
@@ -765,13 +767,13 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                               style={{ height: 50, padding: "4px 6px", resize: "vertical" }}
                               value={editDef}
                               onChange={(e) => setEditDef(e.target.value)}
-                              placeholder="简短说明、边界或待确认的疑惑"
+                              placeholder="正式定义 Definition（可先留空；过程思考请写 Code Memo）"
                             />
                             <input
                               className="flat-input"
                               value={editTpls}
                               onChange={(e) => setEditTpls(e.target.value)}
-                              placeholder="常用短评短语，用 / 分隔"
+                              placeholder="常用 Memo 短语，用 / 分隔"
                             />
                             <div className="color-swatches">
                               {MUTED_CODE_COLORS.map((col) => (
@@ -849,7 +851,6 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                                   color: "var(--text-2)",
                                   background: "var(--surface)",
                                   padding: "5px 7px",
-                                  borderRadius: 4,
                                   border: "1px solid var(--hairline-soft)",
                                   lineHeight: 1.45,
                                 }}
@@ -931,6 +932,19 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
             >
               + 新建子编码
             </button>
+            {onOpenCodeMemo && (
+              <button
+                type="button"
+                className="dropdown-item"
+                data-testid="ctx-open-code-memo"
+                onClick={() => {
+                  onOpenCodeMemo(ctxMenu.code);
+                  setCtxMenu(null);
+                }}
+              >
+                写 Code Memo
+              </button>
+            )}
             {onInspectCode && (
               <button
                 type="button"
@@ -951,7 +965,7 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                 setCtxMenu(null);
               }}
             >
-              编辑说明与颜色
+              编辑 Definition 与颜色
             </button>
             {onSyncChildrenColor && activeCodes.some((c) => c.parent_id === ctxMenu.code.code_id) && (
               <button

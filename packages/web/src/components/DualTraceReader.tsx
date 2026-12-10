@@ -3,6 +3,7 @@ import type {
   AnchoredQuotationDto,
   CodeNode,
   Coding,
+  MultiSpanTarget,
   OpenFields,
   QuotationTarget,
   ResolvedStagingItem,
@@ -20,7 +21,7 @@ import { TurnRow, type TurnAnnotationItem } from "./TurnStream.js";
 import {
   buildCodingByQuotation,
   buildQuotationLookup,
-  extractSelectionTarget,
+  extractMultiBlockSelectionTarget,
   groupBlocksByTurn,
   isDocumentSource,
   targetTouchesTurn,
@@ -90,7 +91,10 @@ const DualTracePane: React.FC<DualTracePaneProps> = ({
   const [expandedFoldIds, setExpandedFoldIds] = useState<Set<string>>(new Set());
   const [fullBlockCache, setFullBlockCache] = useState<Record<string, string>>({});
   const [loadingBlockIds, setLoadingBlockIds] = useState<Set<string>>(new Set());
-  const [pendingSpan, setPendingSpan] = useState<{ target: TextSpanTarget; rect: DOMRect } | null>(null);
+  const [pendingSpan, setPendingSpan] = useState<{
+    target: TextSpanTarget | MultiSpanTarget;
+    rect: DOMRect;
+  } | null>(null);
   const [codePicker, setCodePicker] = useState<PaneCodePicker | null>(null);
   const [undoStack, setUndoStack] = useState<UndoEntry[]>([]);
   const loadSeqRef = useRef(0);
@@ -193,6 +197,7 @@ const DualTracePane: React.FC<DualTracePaneProps> = ({
     if (targetTurn === undefined) {
       const q = quotationMap.get(jumpRequest.quotationId);
       if (q?.target.kind === "text_span") targetTurn = blockToTurn.get(q.target.block_id);
+      else if (q?.target.kind === "multi_span") targetTurn = blockToTurn.get(q.target.segments[0]?.block_id ?? "");
       else if (q?.target.kind === "block_range") targetTurn = blockToTurn.get(q.target.start_block_id);
     }
     if (targetTurn !== undefined) {
@@ -441,17 +446,10 @@ const DualTracePane: React.FC<DualTracePaneProps> = ({
   const handleMouseUp = useCallback(() => {
     if (!sourceId || !paneRef.current) return;
     const sel = window.getSelection();
-    if (!sel || sel.isCollapsed || !sel.anchorNode || !paneRef.current.contains(sel.anchorNode)) return;
-    const el =
-      sel.anchorNode instanceof HTMLElement
-        ? sel.anchorNode
-        : sel.anchorNode.parentElement;
-    const blockEl = el?.closest<HTMLElement>("[data-block-id]");
-    if (!blockEl || !paneRef.current.contains(blockEl)) return;
-    const blockId = blockEl.dataset.blockId;
-    if (!blockId) return;
-    const extracted = extractSelectionTarget(blockEl, blockId, sel);
+    if (!sel || sel.isCollapsed || !sel.toString().trim()) return;
+    const extracted = extractMultiBlockSelectionTarget(paneRef.current, sel);
     if (!extracted) return;
+    sel.removeAllRanges();
     setPendingSpan({ target: extracted.target, rect: extracted.rect });
   }, [sourceId]);
 
@@ -618,7 +616,7 @@ const DualTracePane: React.FC<DualTracePaneProps> = ({
             className="sel-btn primary"
             onClick={() => handleOpenCodePicker(pendingSpan.target, null, pendingSpan.rect)}
           >
-            添加编码 / 短评
+            添加编码 / Memo
           </button>
           <button type="button" className="sel-btn" onClick={() => setPendingSpan(null)}>
             取消

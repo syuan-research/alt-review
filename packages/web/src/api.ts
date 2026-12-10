@@ -17,6 +17,7 @@ import type {
   DecideStagingResponse,
   DriftContextDto,
   EvalMethod,
+  ForkMigrateReport,
   ImportSnapshotRequest,
   ImportSnapshotResult,
   MemoLinkDto,
@@ -283,6 +284,16 @@ export const api = {
       body: JSON.stringify({ confirm: true }),
     });
   },
+  forkResegmentSource(
+    slug: string,
+    sourceId: string,
+    opts?: { rewrite_memo_links?: boolean; trash_old_source?: boolean },
+  ): Promise<{ meta: SourceMeta; action: "created"; added_blocks: number; migration?: ForkMigrateReport }> {
+    return request(`/api/projects/${enc(slug)}/sources/${enc(sourceId)}/fork-resegment`, {
+      method: "POST",
+      body: JSON.stringify(opts ?? {}),
+    });
+  },
   importPath(
     slug: string,
     body: {
@@ -295,6 +306,8 @@ export const api = {
       target_source_id?: string;
       update_policy?: SourceUpdatePolicy;
       trashed_policy?: TrashedSourcePolicy;
+      rewrite_memo_links?: boolean;
+      trash_old_source?: boolean;
     },
   ): Promise<{
     meta: SourceMeta;
@@ -302,6 +315,7 @@ export const api = {
     added_blocks?: number;
     created?: boolean;
     appended_blocks?: number;
+    migration?: ForkMigrateReport;
     raw_archive?: { archived_path?: string; sha256?: string; skipped_reason?: string };
   }> {
     return request(`/api/projects/${enc(slug)}/import`, {

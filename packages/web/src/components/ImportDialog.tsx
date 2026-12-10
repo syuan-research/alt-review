@@ -7,6 +7,7 @@ import {
   type ImportPreviewDto,
 } from "../api.js";
 import type { ImportConflictState } from "./InlinePopovers.js";
+import { extractDesktopFilePaths, getDesktopBridge } from "../desktop.js";
 import { formatBytes, roleLabel } from "../utils.js";
 
 type ImportTab = "recent" | "files";
@@ -425,12 +426,99 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({
     }
   };
 
+  // ---- Import Real Local Paths directly (Electron Desktop preserves original_path for检查更新!) ----
+  const importLocalPaths = async (paths: string[]) => {
+    if (paths.length === 0 || busy) return;
+    setBusy(true);
+    setErrorMsg(null);
+    let lastId: string | null = null;
+    let okCount = 0;
+    const errs: string[] = [];
+    try {
+      for (const p of paths) {
+        try {
+          const res = await api.importPath(projectSlug, {
+            path: p,
+            import_marks: importMarks,
+            archive_raw: archiveRaw,
+          });
+          lastId = res.meta.source_id;
+          okCount++;
+        } catch (err) {
+          if (onImportConflict && isImportConflictError(err)) {
+            onClose();
+            onImportConflict({
+              code: err.code,
+              message: err.message,
+              importPath: p,
+              title: folderBase(p) || p,
+              importMarks,
+              archiveRaw,
+              details: err.details ?? {},
+            });
+            return;
+          }
+          // If the dropped path was a general directory containing multiple files, scan it into the folder list
+          try {
+            const scanned = await api.scanImportFolder(projectSlug, p);
+            if (scanned.sessions.length > 0) {
+              setTab("files");
+              setPickedFolder(scanned.folder);
+              setFolderSessions(scanned.sessions);
+              setCheckedTargets(new Set(scanned.sessions.map((s) => s.import_target)));
+              setActiveTarget(scanned.sessions[0]?.import_target ?? null);
+              return;
+            }
+          } catch {
+            // not a scannable folder; record original error
+          }
+          errs.push(`${folderBase(p) || p}: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+      if (errs.length > 0 && okCount === 0) {
+        setErrorMsg(errs.join("；"));
+        return;
+      }
+      const msg =
+        errs.length > 0
+          ? `已导入 ${okCount} 个文件（${errs.length} 个失败：${errs[0]}）`
+          : okCount === 1
+            ? `已导入并关联原路径：${folderBase(paths[0])}`
+            : `已导入并关联原路径：${okCount} 个文件`;
+      await onImported(lastId, msg);
+      onClose();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handlePickNativeFiles = async () => {
+    const desktop = getDesktopBridge();
+    if (!desktop) {
+      fileInputRef.current?.click();
+      return;
+    }
+    if (busy) return;
+    try {
+      const picked = await desktop.pickFiles();
+      if (picked.cancelled || picked.paths.length === 0) return;
+      await importLocalPaths(picked.paths);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "打开文件选择器失败");
+    }
+  };
+
   const handleFileInputChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
     try {
-      const payload = await collectUploadPayloadFromFileList(files);
-      await uploadPayload(payload);
+      const desktopPaths = extractDesktopFilePaths(files);
+      if (desktopPaths.length > 0) {
+        await importLocalPaths(desktopPaths);
+      } else {
+        const payload = await collectUploadPayloadFromFileList(files);
+        await uploadPayload(payload);
+      }
     } finally {
       e.target.value = "";
     }
@@ -440,6 +528,11 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({
     e.preventDefault();
     e.stopPropagation();
     setDragOver(false);
+    const desktopPaths = extractDesktopFilePaths(e.dataTransfer?.files);
+    if (desktopPaths.length > 0) {
+      await importLocalPaths(desktopPaths);
+      return;
+    }
     const payload = await collectUploadPayloadFromDataTransfer(e.dataTransfer);
     await uploadPayload(payload);
   };
@@ -450,7 +543,8 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({
     setBusy(true);
     setErrorMsg(null);
     try {
-      const picked = await api.pickLocalFolder();
+      const desktop = getDesktopBridge();
+      const picked = desktop ? await desktop.pickDirectory() : await api.pickLocalFolder();
       if (picked.cancelled || !picked.path) return;
       const scanned = await api.scanImportFolder(projectSlug, picked.path);
       setPickedFolder(scanned.folder);
@@ -705,7 +799,7 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({
                 type="button"
                 className="flat-btn primary"
                 disabled={busy}
-                onClick={() => fileInputRef.current?.click()}
+                onClick={() => void handlePickNativeFiles()}
                 data-testid="pick-files-btn"
               >
                 选择本地文件…

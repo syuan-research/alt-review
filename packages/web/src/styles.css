@@ -181,7 +181,7 @@ button:disabled {
 .fold-pill-bar {
   width: 3px;
   height: 36px;
-  border-radius: 2px;
+  border-radius: 0;
   background: var(--pill-bar);
   margin: auto 0;
 }
@@ -224,7 +224,7 @@ button:disabled {
   transform: translateY(-50%);
   width: 2px;
   height: 34px;
-  border-radius: 2px;
+  border-radius: 0;
   background: var(--steel);
   opacity: 0.72;
 }
@@ -306,7 +306,7 @@ button:disabled {
   padding: 0 5px;
   white-space: nowrap;
   flex-shrink: 0;
-  border-radius: 3px;
+  border-radius: 0;
   font-size: var(--fs-xs);
   color: var(--text-2);
   display: inline-flex;
@@ -345,7 +345,7 @@ button:disabled {
   height: 25px;
   padding: 0 7px;
   border: 1px solid var(--hairline);
-  border-radius: 4px;
+  border-radius: 0;
   background: var(--canvas);
   font-size: var(--fs-sm);
   outline: none;
@@ -362,7 +362,7 @@ button:disabled {
   height: 25px;
   padding: 0 6px;
   border: 1px solid var(--hairline);
-  border-radius: 4px;
+  border-radius: 0;
   background: var(--canvas);
   font-size: var(--fs-sm);
   outline: none;
@@ -372,7 +372,7 @@ button:disabled {
 .flat-btn {
   height: 25px;
   padding: 0 8px;
-  border-radius: 4px;
+  border-radius: 0;
   border: 1px solid var(--hairline);
   background: var(--canvas);
   font-size: var(--fs-xs);
@@ -416,7 +416,7 @@ button:disabled {
   font-size: var(--fs-xs);
   color: var(--text-2);
   padding: 1px 6px;
-  border-radius: 3px;
+  border-radius: 0;
 }
 
 .filter-chip:hover {
@@ -506,7 +506,7 @@ button:disabled {
   padding: 8px;
   background: var(--canvas);
   border: 1px solid var(--hairline);
-  border-radius: 5px;
+  border-radius: 0;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -543,26 +543,46 @@ button:disabled {
   overflow: hidden;
 }
 
-/* Whisper-quiet floating top-right utility cluster (NO full-width permanent bar) */
+/* Whisper-quiet floating top-right utility cluster (NO full-width permanent bar; max 2 compact rows) */
 .whisper-corner {
   position: absolute;
   top: 10px;
   right: 16px;
   z-index: 25;
   display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  flex-wrap: wrap;
-  max-width: calc(100% - 28px);
-  gap: 3px;
-  background: rgba(248, 248, 249, 0.90);
+  flex-direction: column;
+  align-items: flex-end;
+  width: fit-content;
+  max-width: min(500px, calc(100% - 28px));
+  gap: 2px;
+  background: rgba(248, 248, 249, 0.94);
   backdrop-filter: blur(8px);
   padding: 3px 5px;
-  border-radius: 6px;
+  border-radius: 0;
   border: 1px solid var(--hairline-soft);
   font-size: var(--fs-xs);
   color: var(--text-2);
   user-select: none;
+}
+
+.whisper-row {
+  display: inline-flex;
+  align-items: center;
+  justify-content: safe flex-end;
+  flex-wrap: nowrap;
+  gap: 2px;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.whisper-row::-webkit-scrollbar {
+  display: none;
+}
+
+.whisper-row-sub {
+  padding-top: 2px;
+  border-top: 1px solid var(--hairline-soft);
 }
 
 .w-progress {
@@ -576,7 +596,7 @@ button:disabled {
 .w-pill {
   height: 22px;
   padding: 0 7px;
-  border-radius: 4px;
+  border-radius: 0;
   font-size: var(--fs-xs);
   color: var(--text-2);
   display: inline-flex;
@@ -612,7 +632,7 @@ button:disabled {
 
 /* Optional horizontal DSH dock ONLY when user explicitly pops DSH strip to Top */
 .dsh-top-dock {
-  padding: 42px 24px 8px;
+  padding: 68px 24px 8px;
   background: var(--panel-soft);
   border-bottom: 1px solid var(--hairline);
   flex-shrink: 0;
@@ -631,7 +651,7 @@ button:disabled {
   padding: 6px 12px;
   background: var(--surface);
   border: 1px solid var(--hairline);
-  border-radius: 8px;
+  border-radius: 0;
   box-shadow: var(--shadow-pop);
   font-size: var(--fs-sm);
   color: var(--ink-soft);
@@ -648,7 +668,7 @@ button:disabled {
 .stage-scroll {
   flex: 1;
   overflow-y: auto;
-  padding: 48px 54px 120px 54px;
+  padding: 66px 54px 120px 54px;
 }
 
 .stage-scroll.pad-dsh-left {
@@ -696,7 +716,7 @@ button:disabled {
   color: var(--c-plum);
   background: rgba(110, 86, 136, 0.09);
   padding: 0 6px;
-  border-radius: 3px;
+  border-radius: 0;
 }
 
 .drift-pill {
@@ -704,7 +724,7 @@ button:disabled {
   color: var(--c-ochre);
   background: rgba(168, 122, 40, 0.11);
   padding: 0 6px;
-  border-radius: 3px;
+  border-radius: 0;
 }
 
 .warn-pill {
@@ -712,7 +732,7 @@ button:disabled {
   color: var(--c-red);
   background: rgba(168, 74, 66, 0.10);
   padding: 0 6px;
-  border-radius: 3px;
+  border-radius: 0;
 }
 
 .doc-title-row {
@@ -753,7 +773,7 @@ button:disabled {
   align-items: center;
   gap: 5px;
   padding: 1px 7px;
-  border-radius: 3px;
+  border-radius: 0;
   font-size: var(--fs-xs);
   background: var(--panel-soft);
   color: var(--ink-soft);
@@ -778,7 +798,7 @@ button:disabled {
   font-size: var(--fs-xs);
   color: var(--text-3);
   padding: 1px 6px;
-  border-radius: 3px;
+  border-radius: 0;
 }
 
 .chip-add:hover {
@@ -817,7 +837,7 @@ button:disabled {
  */
 .turn-main {
   padding: 9px 12px;
-  border-radius: 6px;
+  border-radius: 0;
   position: relative;
 }
 
@@ -929,7 +949,7 @@ button:disabled {
   font-size: var(--fs-xs);
   color: var(--text-3);
   padding: 1px 6px;
-  border-radius: 3px;
+  border-radius: 0;
   white-space: nowrap;
   flex-shrink: 0;
 }
@@ -991,7 +1011,7 @@ button:disabled {
   font-size: var(--fs-sm);
   background: rgba(31, 30, 26, 0.055);
   padding: 1px 4px;
-  border-radius: 3px;
+  border-radius: 0;
 }
 
 .t-prose pre {
@@ -999,7 +1019,7 @@ button:disabled {
   padding: 8px 10px;
   background: var(--surface);
   border: 1px solid var(--hairline-soft);
-  border-radius: 5px;
+  border-radius: 0;
   overflow-x: auto;
   font-family: var(--font-mono);
   font-size: var(--fs-sm);
@@ -1046,7 +1066,7 @@ mark.span-hl.has-pending {
 mark.pending-highlight {
   background: var(--pending-hl);
   color: inherit;
-  border-radius: 2px;
+  border-radius: 0;
 }
 
 /* Continued-session persistent new-turns divider */
@@ -1078,7 +1098,7 @@ mark.pending-highlight {
   align-items: center;
   gap: 6px;
   padding: 4px 10px;
-  border-radius: 999px;
+  border-radius: 0;
   border: 1px solid var(--hairline-strong);
   background: var(--surface);
   color: var(--ink);
@@ -1103,7 +1123,7 @@ mark.pending-highlight {
   gap: 4px;
   font-size: var(--fs-xs);
   padding: 1px 6px;
-  border-radius: 3px;
+  border-radius: 0;
   background: var(--panel-soft);
   color: var(--text-2);
   border: 1px solid var(--hairline);
@@ -1120,7 +1140,7 @@ mark.pending-highlight {
 .reanchor-warn {
   margin-bottom: 6px;
   padding: 3px 8px;
-  border-radius: 4px;
+  border-radius: 0;
   background: rgba(168, 122, 40, 0.10);
   color: var(--c-ochre);
   font-size: var(--fs-xs);
@@ -1141,7 +1161,7 @@ mark.pending-highlight {
   color: var(--text-2);
   padding: 2px 6px;
   margin-left: -6px;
-  border-radius: 4px;
+  border-radius: 0;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -1161,7 +1181,7 @@ mark.pending-highlight {
   padding: 8px 12px;
   background: var(--surface);
   border-left: 2px solid var(--hairline);
-  border-radius: 0 4px 4px 0;
+  border-radius: 0;
   font-size: var(--fs-sm);
   line-height: 1.58;
   color: var(--ink-soft);
@@ -1221,7 +1241,7 @@ mark.pending-highlight {
   padding: 8px 11px;
   background: var(--ai-ground);
   border: 1px solid var(--ai-border);
-  border-radius: 6px;
+  border-radius: 0;
   font-size: var(--fs-sm);
   color: var(--ink-soft);
 }
@@ -1262,7 +1282,7 @@ mark.pending-highlight {
 .ai-btn {
   font-size: var(--fs-xs);
   padding: 2px 7px;
-  border-radius: 4px;
+  border-radius: 0;
   border: 1px solid var(--ai-border);
   background: var(--surface);
   color: var(--text-2);
@@ -1300,7 +1320,7 @@ mark.pending-highlight {
 .wc-note {
   background: var(--surface);
   border: 1px solid var(--hairline-soft);
-  border-radius: 6px;
+  border-radius: 0;
   padding: 8px 10px;
   font-size: var(--fs-sm);
   box-shadow: var(--shadow-card);
@@ -1329,19 +1349,27 @@ mark.pending-highlight {
   width: 100%;
   border: 1px solid transparent;
   background: transparent;
-  resize: vertical;
+  resize: none;
+  overflow: hidden;
   outline: none;
   font-size: var(--fs-sm);
-  line-height: 1.5;
+  line-height: 1.45;
   color: var(--ink-soft);
-  padding: 3px 4px;
-  border-radius: 4px;
-  min-height: 32px;
+  padding: 2px 4px;
+  border-radius: 0;
+  min-height: 22px;
+  display: block;
+}
+
+.wc-memo.is-empty {
+  height: 22px;
+  color: var(--text-3);
 }
 
 .wc-memo:focus {
   background: var(--canvas);
   border-color: var(--hairline);
+  overflow-y: auto;
 }
 
 .wc-templates {
@@ -1356,7 +1384,7 @@ mark.pending-highlight {
   color: var(--text-2);
   background: var(--canvas);
   border: 1px solid var(--hairline-soft);
-  border-radius: 3px;
+  border-radius: 0;
   padding: 1px 6px;
 }
 
@@ -1382,7 +1410,7 @@ mark.pending-highlight {
   color: var(--text-2);
   background: var(--canvas);
   padding: 0 5px;
-  border-radius: 3px;
+  border-radius: 0;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -1392,7 +1420,7 @@ mark.pending-highlight {
 
 .nav-pair {
   position: absolute;
-  top: 52px;
+  top: 74px;
   bottom: 36px;
   z-index: 18;
   display: flex;
@@ -1441,7 +1469,7 @@ mark.pending-highlight {
 .nav-tiny-btn {
   width: 22px;
   height: 18px;
-  border-radius: 3px;
+  border-radius: 0;
   font-size: var(--fs-xs);
   color: var(--text-2);
   background: var(--panel);
@@ -1484,7 +1512,7 @@ mark.pending-highlight {
 .s-cbar {
   width: 2.5px;
   height: 8px;
-  border-radius: 1px;
+  border-radius: 0;
   opacity: 0.85;
 }
 
@@ -1492,7 +1520,7 @@ mark.pending-highlight {
   width: 8px;
   height: 1.5px;
   background: var(--muted-tick);
-  border-radius: 1px;
+  border-radius: 0;
 }
 
 .s-slot.is-user .s-line {
@@ -1526,7 +1554,7 @@ mark.pending-highlight {
   background: rgba(242, 242, 243, 0.96);
   backdrop-filter: blur(6px);
   border: 1px solid var(--hairline);
-  border-radius: 6px;
+  border-radius: 0;
   padding: 6px;
   display: flex;
   flex-direction: column;
@@ -1552,7 +1580,7 @@ mark.pending-highlight {
 .dsh-mode-row button {
   flex: 1;
   height: 18px;
-  border-radius: 3px;
+  border-radius: 0;
   font-size: var(--fs-xs);
   color: var(--text-3);
   border: 1px solid transparent;
@@ -1577,7 +1605,7 @@ mark.pending-highlight {
   flex: 1;
   position: relative;
   background: var(--hover-soft);
-  border-radius: 2px;
+  border-radius: 0;
   overflow: hidden;
 }
 
@@ -1585,7 +1613,7 @@ mark.pending-highlight {
   position: absolute;
   left: 1px;
   right: 1px;
-  border-radius: 1px;
+  border-radius: 0;
   cursor: pointer;
 }
 
@@ -1610,12 +1638,12 @@ mark.pending-highlight {
   gap: 2px;
   background: var(--hover-soft);
   padding: 2px;
-  border-radius: 3px;
+  border-radius: 0;
 }
 
 .dsh-h-seg {
   height: 100%;
-  border-radius: 1px;
+  border-radius: 0;
   cursor: pointer;
   min-width: 4px;
 }
@@ -1630,7 +1658,7 @@ mark.pending-highlight {
   color: var(--canvas);
   font-size: var(--fs-xs);
   padding: 5px 9px;
-  border-radius: 5px;
+  border-radius: 0;
   max-width: 300px;
   white-space: nowrap;
   overflow: hidden;
@@ -1653,7 +1681,7 @@ mark.pending-highlight {
 .r-tab {
   flex: 1;
   height: 25px;
-  border-radius: 4px;
+  border-radius: 0;
   font-size: var(--fs-xs);
   color: var(--text-2);
   text-align: center;
@@ -1714,7 +1742,7 @@ mark.pending-highlight {
 .thumb-btn {
   height: 24px;
   padding: 0 6px;
-  border-radius: 4px;
+  border-radius: 0;
   font-size: var(--fs-xs);
   color: var(--text-2);
   background: var(--canvas);
@@ -1753,7 +1781,7 @@ mark.pending-highlight {
   outline: none;
   min-width: 0;
   padding: 1px 4px;
-  border-radius: 3px;
+  border-radius: 0;
 }
 
 .eg-title:focus {
@@ -1766,7 +1794,7 @@ mark.pending-highlight {
   font-size: var(--fs-xs);
   color: var(--text-2);
   padding: 1px 6px;
-  border-radius: 3px;
+  border-radius: 0;
   background: var(--canvas);
   border: 1px solid var(--hairline-soft);
   flex-shrink: 0;
@@ -1787,7 +1815,7 @@ mark.pending-highlight {
   line-height: 1.45;
   color: var(--text-2);
   padding: 2px 4px;
-  border-radius: 3px;
+  border-radius: 0;
 }
 
 .eg-desc:focus {
@@ -1801,7 +1829,7 @@ mark.pending-highlight {
   padding: 8px 10px;
   background: var(--canvas);
   border: 1px solid var(--hairline-soft);
-  border-radius: 5px;
+  border-radius: 0;
   font-size: var(--fs-xs);
   color: var(--text-2);
   display: flex;
@@ -1819,7 +1847,7 @@ mark.pending-highlight {
   background: var(--ink);
   color: var(--surface);
   padding: 4px 6px;
-  border-radius: 6px;
+  border-radius: 0;
   font-size: var(--fs-sm);
   z-index: 60;
   box-shadow: var(--shadow-pop);
@@ -1828,7 +1856,7 @@ mark.pending-highlight {
 .sel-bar button {
   color: var(--surface);
   padding: 2px 7px;
-  border-radius: 4px;
+  border-radius: 0;
   font-size: var(--fs-sm);
 }
 
@@ -1842,7 +1870,7 @@ mark.pending-highlight {
   max-width: calc(100vw - 24px);
   background: var(--surface);
   border: 1px solid var(--hairline);
-  border-radius: 8px;
+  border-radius: 0;
   padding: 10px 12px;
   box-shadow: var(--shadow-pop);
   z-index: 70;
@@ -1865,7 +1893,7 @@ mark.pending-highlight {
   max-width: 92vw;
   background: var(--surface);
   border: 1px solid var(--hairline);
-  border-radius: 8px;
+  border-radius: 0;
   box-shadow: var(--shadow-pop);
   overflow: hidden;
   display: flex;
@@ -1922,7 +1950,7 @@ mark.pending-highlight {
   width: 260px;
   background: var(--surface);
   border: 1px solid var(--hairline);
-  border-radius: 6px;
+  border-radius: 0;
   padding: 8px 10px;
   box-shadow: var(--shadow-pop);
   pointer-events: none;
@@ -1937,7 +1965,7 @@ mark.pending-highlight {
   background: var(--ink);
   color: var(--canvas);
   padding: 7px 14px;
-  border-radius: 6px;
+  border-radius: 0;
   font-size: var(--fs-sm);
   z-index: 95;
   box-shadow: var(--shadow-pop);
@@ -1968,7 +1996,7 @@ mark.pending-highlight {
   font-family: var(--font-mono);
   font-size: var(--fs-xs);
   padding: 1px 5px;
-  border-radius: 3px;
+  border-radius: 0;
   background: var(--panel-soft);
   border: 1px solid var(--hairline);
   color: var(--text-2);
@@ -1983,7 +2011,7 @@ mark.pending-highlight {
   max-height: 700px;
   background: var(--surface);
   border: 1px solid var(--hairline);
-  border-radius: 9px;
+  border-radius: 0;
   box-shadow: var(--shadow-pop);
   display: flex;
   flex-direction: column;
@@ -2006,13 +2034,13 @@ mark.pending-highlight {
   gap: 3px;
   padding: 2px;
   background: var(--panel);
-  border-radius: 5px;
+  border-radius: 0;
 }
 
 .import-tab {
   height: 24px;
   padding: 0 10px;
-  border-radius: 4px;
+  border-radius: 0;
   font-size: 12px;
   color: var(--text-2);
 }
@@ -2044,7 +2072,7 @@ mark.pending-highlight {
   margin: 10px 14px 4px;
   padding: 16px 18px;
   border: 1.5px dashed var(--hairline);
-  border-radius: 7px;
+  border-radius: 0;
   background: var(--canvas);
   display: flex;
   flex-direction: column;
@@ -2080,7 +2108,7 @@ mark.pending-highlight {
   align-items: flex-start;
   gap: 8px;
   padding: 8px 9px;
-  border-radius: 5px;
+  border-radius: 0;
   cursor: pointer;
 }
 
@@ -2110,7 +2138,7 @@ mark.pending-highlight {
   font-family: var(--font-mono);
   font-size: 10.5px;
   padding: 0 5px;
-  border-radius: 3px;
+  border-radius: 0;
   background: var(--panel);
   color: var(--text-2);
 }
@@ -2118,7 +2146,7 @@ mark.pending-highlight {
 .import-done-tag {
   font-size: 10.5px;
   padding: 0 5px;
-  border-radius: 3px;
+  border-radius: 0;
   background: rgba(63, 125, 82, 0.12);
   color: var(--c-green);
 }
@@ -2126,7 +2154,7 @@ mark.pending-highlight {
 .import-mark-tag {
   font-size: 10.5px;
   padding: 0 5px;
-  border-radius: 3px;
+  border-radius: 0;
   background: rgba(168, 122, 40, 0.12);
   color: var(--c-ochre);
 }
@@ -2200,7 +2228,7 @@ mark.pending-highlight {
 
 .import-prev-turn {
   padding: 7px 10px;
-  border-radius: 5px;
+  border-radius: 0;
   border: 1px solid var(--hairline-soft);
   background: var(--surface);
 }
@@ -2270,7 +2298,7 @@ mark.pending-highlight {
   padding: 18px 28px;
   background: var(--surface);
   border: 2px dashed var(--steel);
-  border-radius: 10px;
+  border-radius: 0;
   font-size: 14px;
   font-weight: 600;
   color: var(--steel);
@@ -2370,7 +2398,7 @@ mark.pending-highlight {
 
 .diff-item-card {
   padding: 8px 10px;
-  border-radius: 6px;
+  border-radius: 0;
   border: 1px solid var(--hairline-soft);
   background: var(--panel);
   display: flex;
@@ -2488,7 +2516,7 @@ mark.pending-highlight {
 
 .agent-msg {
   padding: 7px 9px;
-  border-radius: 6px;
+  border-radius: 0;
   font-size: var(--fs-sm);
   line-height: 1.5;
 }
@@ -2531,7 +2559,7 @@ mark.pending-highlight {
   margin-top: 3px;
   padding: 5px 7px;
   background: var(--canvas);
-  border-radius: 4px;
+  border-radius: 0;
   white-space: pre-wrap;
   max-height: 120px;
   overflow-y: auto;
@@ -2548,7 +2576,7 @@ mark.pending-highlight {
   font-size: 10.5px;
   font-family: var(--font-mono);
   padding: 1px 5px;
-  border-radius: 3px;
+  border-radius: 0;
   background: var(--canvas);
   border: 1px solid var(--hairline-soft);
   color: var(--text-2);
@@ -2556,7 +2584,7 @@ mark.pending-highlight {
 
 .agent-approval-box {
   padding: 8px 10px;
-  border-radius: 6px;
+  border-radius: 0;
   background: var(--ai-ground);
   border: 1px solid var(--ai-border);
 }
@@ -2594,7 +2622,7 @@ mark.pending-highlight {
   font-size: 10.5px;
   font-family: var(--font-mono);
   padding: 1px 5px;
-  border-radius: 4px;
+  border-radius: 0;
   background: var(--steel-soft);
   color: var(--steel);
 }
@@ -2610,7 +2638,7 @@ mark.pending-highlight {
   display: flex;
   flex-direction: column;
   border: 1px solid var(--hairline);
-  border-radius: 10px;
+  border-radius: 0;
   background: var(--surface);
   padding: 8px 8px 6px 10px;
   transition: border-color 0.14s ease, box-shadow 0.14s ease;
@@ -2660,7 +2688,7 @@ mark.pending-highlight {
 .composer-chip-btn {
   height: 24px;
   padding: 0 7px;
-  border-radius: 6px;
+  border-radius: 0;
   font-size: 11px;
   color: var(--text-2);
   background: transparent;
@@ -2681,7 +2709,7 @@ mark.pending-highlight {
 .composer-send-btn {
   width: 26px;
   height: 26px;
-  border-radius: 50%;
+  border-radius: 0;
   background: var(--ink);
   color: var(--surface);
   display: inline-flex;
@@ -2710,7 +2738,7 @@ mark.pending-highlight {
   justify-content: space-between;
   gap: 8px;
   padding: 7px 9px;
-  border-radius: 6px;
+  border-radius: 0;
   background: var(--ai-ground);
   border: 1px solid var(--ai-border);
   font-size: 11.5px;
@@ -2734,7 +2762,7 @@ mark.pending-highlight {
   position: relative;
   width: 24px;
   height: 24px;
-  border-radius: 5px;
+  border-radius: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -2764,7 +2792,7 @@ mark.pending-highlight {
   right: 6px;
   min-width: 172px;
   padding: 4px;
-  border-radius: 7px;
+  border-radius: 0;
   background: var(--surface);
   border: 1px solid var(--hairline);
   box-shadow: var(--shadow-pop);
@@ -2777,7 +2805,7 @@ mark.pending-highlight {
 .dropdown-item {
   width: 100%;
   padding: 6px 9px;
-  border-radius: 5px;
+  border-radius: 0;
   font-size: var(--fs-xs);
   color: var(--ink);
   text-align: left;
@@ -2811,7 +2839,7 @@ mark.pending-highlight {
   font-size: 10px;
   font-family: var(--font-mono);
   padding: 0 5px;
-  border-radius: 99px;
+  border-radius: 0;
   background: var(--steel-soft);
   color: var(--steel);
 }
@@ -2824,7 +2852,7 @@ mark.pending-highlight {
   align-items: center;
   justify-content: center;
   cursor: grab;
-  border-radius: 3px;
+  border-radius: 0;
   flex-shrink: 0;
   margin-right: 1px;
 }
@@ -2833,7 +2861,7 @@ mark.pending-highlight {
   content: "";
   width: 3px;
   height: 12px;
-  border-radius: 2px;
+  border-radius: 0;
   background: var(--hairline);
   transition: background 0.12s ease;
 }
@@ -2849,7 +2877,7 @@ mark.pending-highlight {
   z-index: 25;
   height: 26px;
   padding: 0 9px 0 7px;
-  border-radius: 99px;
+  border-radius: 0;
   background: rgba(248, 248, 249, 0.92);
   backdrop-filter: blur(8px);
   border: 1px solid var(--hairline);
@@ -2895,7 +2923,7 @@ mark.pending-highlight {
   vertical-align: baseline;
   margin-left: 3px;
   padding: 0 4px;
-  border-radius: 3px;
+  border-radius: 0;
   border: 1px solid var(--hairline);
   background: var(--surface);
   font-size: 10.5px;
@@ -3046,7 +3074,7 @@ mark.pending-highlight {
   bottom: -3px;
   left: 4.75px;
   width: 2.5px;
-  border-radius: 2px;
+  border-radius: 0;
   background: var(--handle-color, var(--steel));
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.85);
 }
@@ -3073,4 +3101,153 @@ mark.pending-highlight {
 
 .hl-drag-handle:hover::after {
   transform: scale(1.22);
+}
+
+/* Cross-block multi_span selection hygiene (Guardrail 1: never select turn chrome or margin notes during prose drag) */
+.t-head,
+.t-ops,
+.inline-footer,
+.fold-btn,
+.trunc-bar,
+.reanchor-warn {
+  user-select: none;
+}
+
+.selecting-prose .margin-track {
+  user-select: none;
+}
+
+.agent-cfg-fold-bar {
+  width: 100%;
+  height: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  margin-top: 2px;
+  padding: 0;
+}
+
+.agent-cfg-fold-pill {
+  width: 34px;
+  height: 3px;
+  background: var(--hairline-strong);
+}
+
+.agent-cfg-fold-bar:hover .agent-cfg-fold-pill {
+  background: var(--steel);
+}
+
+@keyframes tc-jump-pulse {
+  0% { outline: 2px solid var(--steel); outline-offset: 2px; }
+  70% { outline: 2px solid rgba(70, 106, 148, 0.35); outline-offset: 2px; }
+  100% { outline: 2px solid transparent; outline-offset: 2px; }
+}
+
+.span-hl.jump-flash {
+  animation: tc-jump-pulse 0.9s ease-out;
+}
+
+/* Match native drag selection color to Tracecraft's custom pale-blue pending highlight (zero dark-to-light jump!) */
+.stage-scroll ::selection,
+.dual-pane-scroll ::selection {
+  background: var(--pending-hl);
+  color: inherit;
+}
+
+/* Alt Theory MarksPanel-style 1-line scrollable + expandable code filter strip in RightRail "全文" tab */
+.all-code-filter-block {
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--hairline-soft);
+  padding-bottom: 4px;
+}
+
+.marks-tags-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.marks-tags-scroll {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 2px 16px 2px 0;
+}
+
+.marks-tags-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.marks-tags-wrap.has-overflow::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 20px;
+  pointer-events: none;
+  background: linear-gradient(to right, transparent, var(--panel));
+}
+
+.marks-tags-expanded {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.marks-tags-grid-wrap {
+  position: relative;
+  min-width: 0;
+}
+
+.marks-tags-grid {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 4px;
+  max-height: min(168px, 28vh);
+  overflow-y: auto;
+  padding: 2px 2px 4px 0;
+}
+
+.code-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  white-space: nowrap;
+  max-width: 165px;
+}
+
+.code-filter-lbl {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 120px;
+}
+
+.code-filter-chip .cnt {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-3);
+}
+
+.marks-tag-search-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.marks-tag-total {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-3);
+  flex-shrink: 0;
 }

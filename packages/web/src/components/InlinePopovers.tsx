@@ -175,7 +175,7 @@ export const CodePickerPopover: React.FC<CodePickerPopoverProps> = ({
               <div
                 key={c.code_id}
                 className={`f-row${on ? " active" : ""}`}
-                style={{ borderRadius: 4, padding: "2px 6px" }}
+                style={{ borderRadius: 0, padding: "2px 6px" }}
                 onClick={() => toggle(c.code_id)}
               >
                 <input
@@ -195,7 +195,7 @@ export const CodePickerPopover: React.FC<CodePickerPopoverProps> = ({
       <textarea
         className="flat-input"
         style={{ height: 50, padding: "4px 7px", resize: "vertical", marginBottom: 5 }}
-        placeholder="可选备忘（Ctrl+Enter 保存）"
+        placeholder="可选：写一条 Memo（Ctrl+Enter 保存）"
         value={memo}
         onChange={(e) => setMemo(e.target.value)}
         onKeyDown={(e) => {
@@ -502,7 +502,7 @@ export const SnapshotPopover: React.FC<SnapshotPopoverProps> = ({
             marginBottom: 8,
             background: "var(--canvas)",
             border: "1px solid var(--hairline-soft)",
-            borderRadius: 5,
+            borderRadius: 0,
             fontSize: 11.5,
           }}
         >
@@ -525,7 +525,7 @@ export const SnapshotPopover: React.FC<SnapshotPopoverProps> = ({
               key={s.snapshot_id}
               style={{
                 padding: "5px 7px",
-                borderRadius: 4,
+                borderRadius: 0,
                 background: "var(--canvas)",
                 display: "flex",
                 alignItems: "center",
@@ -979,7 +979,9 @@ export const OverlapDisambiguationPopover: React.FC<OverlapDisambiguationPopover
           const excerpt =
             quotation.target.kind === "text_span"
               ? quotation.target.exact.slice(0, 44)
-              : quotation.quotation_id;
+              : quotation.target.kind === "multi_span"
+                ? quotation.target.segments.map((s) => s.exact).join(" … ").slice(0, 44)
+                : quotation.quotation_id;
           return (
             <button
               key={quotation.quotation_id}
@@ -988,7 +990,7 @@ export const OverlapDisambiguationPopover: React.FC<OverlapDisambiguationPopover
               style={{
                 textAlign: "left",
                 padding: "6px 8px",
-                borderRadius: 4,
+                borderRadius: 0,
                 border: "1px solid var(--hairline)",
                 background: "var(--canvas)",
                 display: "flex",
@@ -1181,6 +1183,23 @@ export const ImportConflictModal: React.FC<ImportConflictModalProps> = ({
                 type="button"
                 className="flat-btn primary"
                 disabled={busy}
+                data-testid="conflict-fork-migrate"
+                onClick={() =>
+                  void onResolve({
+                    target_source_id:
+                      typeof conflict.details.existing_source_id === "string"
+                        ? conflict.details.existing_source_id
+                        : undefined,
+                    update_policy: "fork_migrate",
+                  })
+                }
+              >
+                分叉新版并迁移已有编码（自动快照备份）
+              </button>
+              <button
+                type="button"
+                className="flat-btn"
+                disabled={busy}
                 data-testid="conflict-fork-new"
                 onClick={() =>
                   void onResolve({
@@ -1192,7 +1211,7 @@ export const ImportConflictModal: React.FC<ImportConflictModalProps> = ({
                   })
                 }
               >
-                作为分叉新会话另存（原会话与标注完好保留）
+                作为空白新副本另存（原版本与编码保持不动）
               </button>
               <button type="button" className="flat-btn" disabled={busy} onClick={onClose}>
                 跳过
@@ -1322,20 +1341,8 @@ export const HighlightActionPopover: React.FC<HighlightActionPopoverProps> = ({
           onEditCodes();
         }}
       >
-        {coding.code_ids.length === 0 ? "添加编码" : "改编码 / 短评"}
+        {coding.code_ids.length === 0 ? "添加编码" : "改编码 / Memo"}
       </button>
-      {onStartTrim && quotation.target.kind === "text_span" && (
-        <button
-          type="button"
-          data-testid="hl-action-trim"
-          onClick={() => {
-            onClose();
-            onStartTrim();
-          }}
-        >
-          重框边界
-        </button>
-      )}
       {onInsertIntoMemo && (
         <button
           type="button"

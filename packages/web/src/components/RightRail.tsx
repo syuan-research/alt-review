@@ -180,6 +180,10 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
 
     // All-tab filter & batch staging selection
     const [allCodeFilter, setAllCodeFilter] = useState<string>("");
+    const [tagsExpanded, setTagsExpanded] = useState(false);
+    const [tagFilterQuery, setTagFilterQuery] = useState("");
+    const [tagsOverflow, setTagsOverflow] = useState(false);
+    const tagScrollRef = React.useRef<HTMLDivElement | null>(null);
     const [selectedStagingIds, setSelectedStagingIds] = useState<Set<string>>(new Set());
     const [dismissedOpen, setDismissedOpen] = useState(false);
     const [agentActive, setAgentActive] = useState(false);
@@ -291,14 +295,52 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
     );
 
     const usedCodesInSource = useMemo(() => {
-      const ids = new Set<string>();
+      const counts = new Map<string, number>();
       for (const a of annotations) {
-        for (const cid of a.coding.code_ids) ids.add(cid);
+        for (const cid of a.coding.code_ids) {
+          counts.set(cid, (counts.get(cid) ?? 0) + 1);
+        }
       }
-      return Array.from(ids)
-        .map((id) => codeMap.get(id))
-        .filter((n): n is CodeNode => Boolean(n));
+      return Array.from(counts.entries())
+        .map(([id, count]) => {
+          const node = codeMap.get(id);
+          return node ? { node, count } : null;
+        })
+        .filter((x): x is { node: CodeNode; count: number } => Boolean(x))
+        .sort((a, b) => b.count - a.count || a.node.name.localeCompare(b.node.name));
     }, [annotations, codeMap]);
+
+    const uncodedCount = useMemo(
+      () => annotations.filter((a) => a.coding.code_ids.length === 0).length,
+      [annotations],
+    );
+
+    const filteredUsedCodes = useMemo(() => {
+      const needle = tagFilterQuery.trim().toLowerCase();
+      if (!needle) return usedCodesInSource;
+      return usedCodesInSource.filter(({ node }) => node.name.toLowerCase().includes(needle));
+    }, [usedCodesInSource, tagFilterQuery]);
+
+    // Reset tag expand state cleanly when switching sources
+    React.useEffect(() => {
+      setTagsExpanded(false);
+      setTagFilterQuery("");
+      setAllCodeFilter("");
+    }, [activeSourceId]);
+
+    // Detect horizontal overflow on the 1-line code filter strip (Alt Theory MarksPanel pattern)
+    React.useLayoutEffect(() => {
+      const el = tagScrollRef.current;
+      if (!el || tagsExpanded) {
+        setTagsOverflow(false);
+        return;
+      }
+      const check = () => setTagsOverflow(el.scrollWidth > el.clientWidth + 2);
+      check();
+      const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(check) : null;
+      ro?.observe(el);
+      return () => ro?.disconnect();
+    }, [usedCodesInSource, uncodedCount, tagsExpanded, activeTab]);
 
     return (
       <ResizableRail
@@ -308,7 +350,7 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
         onFoldChange={onFoldChange}
         width={width}
         onWidthChange={onWidthChange}
-        foldLabel="批注与打分"
+        foldLabel="编码与 Memo"
         testId="right-col"
       >
         <div className="right-tabs" role="tablist">
@@ -405,7 +447,7 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
                       fontSize: 12,
                       color: "var(--text-3)",
                       background: "var(--canvas)",
-                      borderRadius: 5,
+                      borderRadius: 0,
                       marginBottom: 10,
                     }}
                   >
@@ -597,42 +639,145 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
               <span>全文全部片段 ({filteredAllAnnotations.length})</span>
             </div>
 
-            {(usedCodesInSource.length > 0 || annotations.some((a) => a.coding.code_ids.length === 0)) && (
-              <div className="filter-strip" style={{ padding: "0 0 8px" }}>
-                <button
-                  type="button"
-                  className={`filter-chip${allCodeFilter === "" ? " active" : ""}`}
-                  onClick={() => setAllCodeFilter("")}
-                >
-                  全部
-                </button>
-                {annotations.some((a) => a.coding.code_ids.length === 0) && (
+            {(usedCodesInSource.length > 0 || uncodedCount > 0) && (
+              <div className="all-code-filter-block">
+                {!tagsExpanded ? (
+                  <div className={`marks-tags-wrap${tagsOverflow ? " has-overflow" : ""}`}>
+                    <div
+                      ref={tagScrollRef}
+                      className="marks-tags-scroll"
+                      onWheel={(e) => {
+                        const el = e.currentTarget;
+                        if (Math.abs(e.deltaY) > Math.abs(e.deltaX) && el.scrollWidth > el.clientWidth) {
+                          el.scrollLeft += e.deltaY;
+                          e.preventDefault();
+                        }
+                      }}
+                    >
+                      <button
+                        type="button"
+                        className={`filter-chip code-filter-chip${allCodeFilter === "" ? " active" : ""}`}
+                        onClick={() => setAllCodeFilter("")}
+                      >
+                        <span>全部</span>
+                        <span className="cnt">{annotations.length}</span>
+                      </button>
+                      {uncodedCount > 0 && (
+                        <button
+                          type="button"
+                          className={`filter-chip code-filter-chip${allCodeFilter === "__uncoded__" ? " active" : ""}`}
+                          onClick={() =>
+                            setAllCodeFilter(allCodeFilter === "__uncoded__" ? "" : "__uncoded__")
+                          }
+                        >
+                          <span>未编码</span>
+                          <span className="cnt">{uncodedCount}</span>
+                        </button>
+                      )}
+                      {usedCodesInSource.map(({ node, count }) => (
+                        <button
+                          key={node.code_id}
+                          type="button"
+                          title={node.name}
+                          className={`filter-chip code-filter-chip${allCodeFilter === node.code_id ? " active" : ""}`}
+                          onClick={() =>
+                            setAllCodeFilter(allCodeFilter === node.code_id ? "" : node.code_id)
+                          }
+                        >
+                          <span className="code-dot" style={{ background: node.color || "var(--steel)" }} />
+                          <span className="code-filter-lbl">{node.name}</span>
+                          <span className="cnt">{count}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="marks-tags-expanded">
+                    <div className="marks-tags-grid-wrap">
+                      <div className="marks-tags-grid">
+                        <button
+                          type="button"
+                          className={`filter-chip code-filter-chip${allCodeFilter === "" ? " active" : ""}`}
+                          onClick={() => setAllCodeFilter("")}
+                        >
+                          <span>全部</span>
+                          <span className="cnt">{annotations.length}</span>
+                        </button>
+                        {uncodedCount > 0 && (
+                          <button
+                            type="button"
+                            className={`filter-chip code-filter-chip${allCodeFilter === "__uncoded__" ? " active" : ""}`}
+                            onClick={() =>
+                              setAllCodeFilter(allCodeFilter === "__uncoded__" ? "" : "__uncoded__")
+                            }
+                          >
+                            <span>未编码</span>
+                            <span className="cnt">{uncodedCount}</span>
+                          </button>
+                        )}
+                        {filteredUsedCodes.length === 0 ? (
+                          <span style={{ fontSize: "var(--fs-xs)", color: "var(--text-3)", padding: "2px 4px" }}>
+                            无匹配编码
+                          </span>
+                        ) : (
+                          filteredUsedCodes.map(({ node, count }) => (
+                            <button
+                              key={node.code_id}
+                              type="button"
+                              title={node.name}
+                              className={`filter-chip code-filter-chip${allCodeFilter === node.code_id ? " active" : ""}`}
+                              onClick={() =>
+                                setAllCodeFilter(allCodeFilter === node.code_id ? "" : node.code_id)
+                              }
+                            >
+                              <span className="code-dot" style={{ background: node.color || "var(--steel)" }} />
+                              <span className="code-filter-lbl">{node.name}</span>
+                              <span className="cnt">{count}</span>
+                            </button>
+                          ))
+                        )}
+                      </div>
+                    </div>
+                    {usedCodesInSource.length > 6 && (
+                      <div className="marks-tag-search-row">
+                        <input
+                          type="text"
+                          className="flat-input"
+                          style={{ flex: 1, height: 22, fontSize: "var(--fs-xs)" }}
+                          value={tagFilterQuery}
+                          placeholder="筛选编码…"
+                          onChange={(e) => setTagFilterQuery(e.target.value)}
+                        />
+                        <span className="marks-tag-total">
+                          {filteredUsedCodes.length}/{usedCodesInSource.length}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                )}
+                {(tagsOverflow || tagsExpanded) && (
                   <button
                     type="button"
-                    className={`filter-chip${allCodeFilter === "__uncoded__" ? " active" : ""}`}
-                    onClick={() =>
-                      setAllCodeFilter(allCodeFilter === "__uncoded__" ? "" : "__uncoded__")
-                    }
+                    className="agent-cfg-fold-bar"
+                    data-testid="all-code-filter-fold-bar"
+                    onClick={() => {
+                      setTagsExpanded((v) => {
+                        if (v) setTagFilterQuery("");
+                        return !v;
+                      });
+                    }}
+                    title={tagsExpanded ? "收起编码筛选条" : "展开查看全部编码"}
+                    aria-label={tagsExpanded ? "收起编码筛选条" : "展开查看全部编码"}
                   >
-                    未编码
+                    <span className="agent-cfg-fold-pill" />
                   </button>
                 )}
-                {usedCodesInSource.map((c) => (
-                  <button
-                    key={c.code_id}
-                    type="button"
-                    className={`filter-chip${allCodeFilter === c.code_id ? " active" : ""}`}
-                    onClick={() => setAllCodeFilter(allCodeFilter === c.code_id ? "" : c.code_id)}
-                  >
-                    {c.name}
-                  </button>
-                ))}
               </div>
             )}
 
             {filteredAllAnnotations.length === 0 ? (
               <div style={{ fontSize: 12, color: "var(--text-3)", marginBottom: 14 }}>
-                当前轨迹暂无匹配批注。
+                当前轨迹暂无匹配编码或 Memo。
               </div>
             ) : (
               <div style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 16 }}>
@@ -649,12 +794,11 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
                       onMouseLeave={() => onHoverTurn?.(null)}
                       onClick={() => {
                         onFocusQuotation(quotation.quotation_id);
-                        if (turn !== null) onJumpTurn(turn);
                       }}
                     >
                       <div className="wc-chips" style={{ marginBottom: 3 }}>
                         {coding.code_ids.length === 0 && (
-                          <span className="uncoded-pill">仅短评</span>
+                          <span className="uncoded-pill">仅 Memo</span>
                         )}
                         {coding.code_ids.map((cid) => {
                           const node = codeMap.get(cid);
@@ -676,7 +820,13 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
                       )}
                       <div
                         style={{ fontSize: 11, color: "var(--text-3)" }}
-                        title={quotation.target.kind === "text_span" ? quotation.target.exact : undefined}
+                        title={
+                          quotation.target.kind === "text_span"
+                            ? quotation.target.exact
+                            : quotation.target.kind === "multi_span"
+                              ? quotation.target.segments.map((s) => s.exact).join(" … ")
+                              : undefined
+                        }
                       >
                         {describeQuotationTarget(quotation.target, blockToTurn)}
                       </div>
@@ -713,7 +863,7 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
                       marginBottom: 8,
                       background: "var(--ai-ground)",
                       border: "1px solid var(--ai-border)",
-                      borderRadius: 5,
+                      borderRadius: 0,
                       fontSize: 11.5,
                     }}
                   >
@@ -802,7 +952,7 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
                             key={st.staging_id}
                             style={{
                               padding: "6px 8px",
-                              borderRadius: 4,
+                              borderRadius: 0,
                               background: "var(--canvas)",
                               fontSize: 11.5,
                               color: "var(--text-3)",

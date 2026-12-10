@@ -8,6 +8,7 @@ import {
   atomicWriteTextSync,
   buildTextSpanAnchor,
   detectOneDriveConflictFiles,
+  exportProjectHtml,
   reanchorTextSpan,
   readJsonlSync,
   sanitizeForFts,
@@ -747,5 +748,220 @@ describe("@tracecraft/core WP1 acceptance suite", () => {
     });
     expect(crossHeading.matched).toBe(true);
     expect(raw.slice(crossHeading.start_offset, crossHeading.end_offset)).toContain("第一段结尾");
+
+    const withFence = "前文说明。\n\n```ts\nconst x = 1;\n```\n\n后文结论。\n";
+    const crossFence = reanchorTextSpan(withFence, {
+      kind: "text_span",
+      block_id: "b1",
+      exact: "前文说明。const x = 1;后文结论。",
+      prefix: "",
+      suffix: "",
+      occurrence: 0,
+    });
+    expect(crossFence.matched).toBe(true);
+    expect(withFence.slice(crossFence.start_offset, crossFence.end_offset)).toContain("后文结论");
+  });
+
+  it("supports Zotero-style multi_span cross-block coding, outline projection, split/undo, and HTML export", async () => {
+    await store.initProject("MultiSpan Proj", { slug: "ms-proj" });
+    const blocks = makeBlocks("ms");
+    const saved = await store.saveImportedSource({
+      project_slug: "ms-proj",
+      title: "Cross-block Conversation",
+      harness: "codex",
+      source_identity_kind: "native",
+      native_session_id: "ms_sess_1",
+      blocks,
+    });
+    const code = await store.addCode("ms-proj", { name: "跨块论证", color: "#466a94" });
+
+    // Reject < 2 segments or non-ascending block order
+    await expect(
+      store.upsertCoding("ms-proj", {
+        source_id: saved.meta.source_id,
+        target: {
+          kind: "multi_span",
+          segments: [buildTextSpanAnchor(blocks[0].content, 0, 5, blocks[0].block_id)],
+        },
+        code_ids: [code.code_id],
+      }),
+    ).rejects.toThrow();
+    await expect(
+      store.upsertCoding("ms-proj", {
+        source_id: saved.meta.source_id,
+        target: {
+          kind: "multi_span",
+          segments: [
+            buildTextSpanAnchor(blocks[4].content, 0, 6, blocks[4].block_id),
+            buildTextSpanAnchor(blocks[0].content, 0, 6, blocks[0].block_id),
+          ],
+        },
+        code_ids: [code.code_id],
+      }),
+    ).rejects.toThrow();
+
+    // Valid 2-segment cross-block multi_span (turn 1 -> turn 2 message)
+    const seg1 = buildTextSpanAnchor(blocks[0].content, 3, 12, blocks[0].block_id);
+    const seg2 = buildTextSpanAnchor(blocks[4].content, 0, 10, blocks[4].block_id);
+    const created = await store.upsertCoding("ms-proj", {
+      source_id: saved.meta.source_id,
+      target: { kind: "multi_span", segments: [seg1, seg2] },
+      code_ids: [code.code_id],
+      memo: "跨越两轮的完整论证",
+    });
+
+    const detail = store.getSourceDetail("ms-proj", saved.meta.source_id);
+    expect(detail.quotations).toHaveLength(1);
+    expect(detail.quotations[0].anchor.matched).toBe(true);
+    expect(detail.quotations[0].segment_anchors).toHaveLength(2);
+    expect(detail.quotations[0].segment_anchors!.every((a) => a.matched)).toBe(true);
+    // Outline projects color onto BOTH touched turns
+    expect(detail.turn_outline.find((t) => t.turn_idx === 1)?.code_colors).toContain("#466a94");
+    expect(detail.turn_outline.find((t) => t.turn_idx === 2)?.code_colors).toContain("#466a94");
+
+    // HTML export highlights both segments with a single note card (no duplicate memo)
+    const html = exportProjectHtml(store, "ms-proj");
+    expect(html.match(/跨越两轮的完整论证/g)?.length).toBe(1);
+    expect(html).toContain(seg1.exact);
+    expect(html).toContain(seg2.exact);
+
+    // Split multi_span at second segment boundary -> auto-downgrades both halves to text_span
+    const split = await store.splitQuotation("ms-proj", created.quotation.quotation_id, {
+      split_before_block_id: blocks[4].block_id,
+      coding_policy: "duplicate",
+    });
+    expect(split.left.target.kind).toBe("text_span");
+    expect(split.right.target.kind).toBe("text_span");
+    expect(store.listQuotations("ms-proj", saved.meta.source_id)).toHaveLength(2);
+
+    // Undo split restores original multi_span cleanly
+    await store.undoSplitQuotation("ms-proj", split.undo_record);
+    const afterUndo = store.listQuotations("ms-proj", saved.meta.source_id);
+    expect(afterUndo).toHaveLength(1);
+    expect(afterUndo[0].target.kind).toBe("multi_span");
+  });
+
+  it("performs snapshot-safe Fork & Migrate across chunk boundaries, rewrites Memo links, and supports lossless rollback", async () => {
+    await store.initProject("Migrate Proj", { slug: "mig-proj" });
+    const partA = "第一段开头讨论了结构性约束的形成机制，并且引出了跨段的关键论点前半句。";
+    const partB = "关键论点后半句在这里继续展开，最后总结了田野观察中的核心反例。";
+    const fullText = `${partA}\n\n${partB}\n`;
+    const oldSrc = await store.saveImportedSource({
+      project_slug: "mig-proj",
+      title: "单块旧笔记",
+      harness: "markdown",
+      content_kind: "document",
+      source_identity_kind: "content",
+      raw_ref: { path: "note.md" },
+      blocks: [
+        {
+          block_id: "line-1",
+          turn_idx: 1,
+          kind: "message",
+          role: "user",
+          content: fullText,
+        },
+      ],
+    });
+    const oldBlocksPath = path.join(dataRoot, "projects", "mig-proj", "sources", oldSrc.meta.source_id, "blocks.jsonl");
+    const oldBlocksSnapshotBytes = fs.readFileSync(oldBlocksPath, "utf8");
+
+    const code = await store.addCode("mig-proj", { name: "跨段切分检验", color: "#3f7d52" });
+    // Quote 1 intentionally crosses the future cut between partA and partB!
+    const crossStart = fullText.indexOf("关键论点前半句");
+    const crossEnd = fullText.indexOf("在这里继续展开") + "在这里继续展开".length;
+    const q1 = await store.upsertCoding("mig-proj", {
+      source_id: oldSrc.meta.source_id,
+      target: buildTextSpanAnchor(fullText, crossStart, crossEnd, "line-1"),
+      code_ids: [code.code_id],
+      memo: "跨新边界的片段",
+    });
+    // Quote 2 stays strictly inside partB
+    const q2Start = fullText.indexOf("核心反例");
+    const q2 = await store.upsertCoding("mig-proj", {
+      source_id: oldSrc.meta.source_id,
+      target: buildTextSpanAnchor(fullText, q2Start, q2Start + 4, "line-1"),
+      code_ids: [code.code_id],
+      memo: "段内片段",
+    });
+    await store.upsertExemplar("mig-proj", {
+      code_id: code.code_id,
+      quotation_id: q1.quotation.quotation_id,
+      role: "typical",
+      rationale: "典型跨段案例",
+    });
+    const memo = await store.createMemo("mig-proj", {
+      scope: "code",
+      code_id: code.code_id,
+      title: "边界演进 Memo",
+      markdown: `核心证据见 [[quote:${q1.quotation.quotation_id}]] 与 [[quote:${q2.quotation.quotation_id}]]。`,
+    });
+
+    // Fork & Migrate into 2 blocks with the cut right through Quote 1
+    const migrated = await store.forkMigrateSourceBlocks("mig-proj", oldSrc.meta.source_id, {
+      blocks: [
+        { block_id: "line-1", turn_idx: 1, kind: "message", role: "user", content: `${partA}\n\n` },
+        { block_id: "line-3", turn_idx: 2, kind: "message", role: "user", content: `${partB}\n` },
+      ],
+    });
+    expect(migrated.migration).toBeDefined();
+    expect(migrated.migration!.old_source_id).toBe(oldSrc.meta.source_id);
+    expect(migrated.migration!.new_block_count).toBe(2);
+    expect(migrated.migration!.migrated_quotations).toBe(2);
+    expect(migrated.migration!.migrated_multi_span).toBe(1);
+    expect(migrated.migration!.unmatched_quotations).toBe(0);
+    expect(migrated.migration!.migrated_codings).toBe(2);
+    expect(migrated.migration!.migrated_exemplars).toBe(1);
+    expect(migrated.migration!.updated_memos).toBe(1);
+    expect(migrated.migration!.trashed_old_source).toBe(true);
+
+    // Snapshot immutability invariant: old source blocks.jsonl was NEVER mutated!
+    expect(fs.readFileSync(oldBlocksPath, "utf8")).toBe(oldBlocksSnapshotBytes);
+    expect(store.getSourceMeta("mig-proj", oldSrc.meta.source_id).trashed_at).toBeTruthy();
+
+    // New source has 1 multi_span (both segments matched) + 1 text_span (matched)
+    const newDetail = store.getSourceDetail("mig-proj", migrated.meta.source_id);
+    const msQuote = newDetail.quotations.find((q) => q.target.kind === "multi_span")!;
+    expect(msQuote).toBeDefined();
+    expect(msQuote.anchor.matched).toBe(true);
+    expect(msQuote.segment_anchors?.every((a) => a.matched)).toBe(true);
+
+    // Memo links were rewritten to new quotation IDs and resolve as active
+    const updatedMemo = store.getMemo("mig-proj", memo.memo_id);
+    expect(updatedMemo.markdown).not.toContain(q1.quotation.quotation_id);
+    const links = store.resolveMemoLinks("mig-proj", updatedMemo.markdown);
+    expect(links).toHaveLength(2);
+    expect(links.every((l) => l.status === "active" && l.source_id === migrated.meta.source_id)).toBe(true);
+
+    // Exemplar migrated to new source
+    const activeEx = store.listExemplars("mig-proj", { code_id: code.code_id });
+    expect(activeEx).toHaveLength(1);
+    expect(activeEx[0].source_id).toBe(migrated.meta.source_id);
+
+    // Roll back via the auto-created backup snapshot -> old quotations & Memo links restore cleanly!
+    await store.restoreSnapshot("mig-proj", migrated.migration!.backup_snapshot_id);
+    const restoredMemo = store.getMemo("mig-proj", memo.memo_id);
+    expect(restoredMemo.markdown).toContain(q1.quotation.quotation_id);
+
+    // Also test saveImportedSource with update_policy: "fork_migrate" when text was deleted -> unmatched graceful fallback
+    await store.restoreSource("mig-proj", oldSrc.meta.source_id);
+    const diverged = await store.saveImportedSource({
+      project_slug: "mig-proj",
+      title: "单块旧笔记",
+      harness: "markdown",
+      content_kind: "document",
+      source_identity_kind: "content",
+      target_source_id: oldSrc.meta.source_id,
+      update_policy: "fork_migrate",
+      raw_ref: { path: "note.md" },
+      blocks: [
+        { block_id: "line-1", turn_idx: 1, kind: "message", role: "user", content: "完全重写的新内容，只保留了核心反例四个字。\n" },
+      ],
+    });
+    expect(diverged.migration!.migrated_quotations).toBe(2);
+    expect(diverged.migration!.unmatched_quotations).toBe(1);
+    const divDetail = store.getSourceDetail("mig-proj", diverged.meta.source_id);
+    expect(divDetail.quotations.filter((q) => !q.anchor.matched)).toHaveLength(1);
+    expect(divDetail.quotations.filter((q) => q.anchor.matched)).toHaveLength(1);
   });
 });

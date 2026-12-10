@@ -1019,6 +1019,16 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
         >
           ↻
         </button>
+        <button
+          type="button"
+          className={`micro-btn${configOpen ? " active" : ""}`}
+          data-testid="agent-config-toggle"
+          onClick={() => setConfigOpen((v) => !v)}
+          title="配置模型、审批策略、思考档位与列表可见性"
+          aria-label="展开或收起配置"
+        >
+          <GearIcon size={12} />
+        </button>
       </div>
 
       {/* Collapsible compact settings strip (off by default to keep right rail clean) */}
@@ -1099,6 +1109,16 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
               <option value="background">后台（不在 Alt Theory 列表露面）</option>
             </select>
           </label>
+          <button
+            type="button"
+            className="agent-cfg-fold-bar"
+            data-testid="agent-config-fold-bar"
+            onClick={() => setConfigOpen(false)}
+            title="点击收起配置"
+            aria-label="收起配置"
+          >
+            <span className="agent-cfg-fold-pill" />
+          </button>
         </div>
       )}
 
@@ -1337,16 +1357,6 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
                   + #T{focusedTurn}
                 </button>
               )}
-              <button
-                type="button"
-                className={`composer-chip-btn${configOpen ? " active" : ""}`}
-                data-testid="agent-config-toggle"
-                onClick={() => setConfigOpen((v) => !v)}
-                title="配置模型、审批策略、思考档位与 Alt Theory 列表可见性"
-              >
-                <GearIcon size={12} />
-                <span>{visibility === "background" ? "后台" : "设置"}</span>
-              </button>
             </div>
             <div className="agent-composer-row-r">
               {running && (
