@@ -136,3 +136,33 @@ it("exports scoped evidence, offline scripts and inert text without trashed Sour
   expect(selected).not.toContain("Outside code");
   expect(selected).toContain('"memos":[],"exemplars":[]');
 });
+
+it("rejects whitespace-only split halves and cleanly undoes split for keep_left", async () => {
+  const sourceId = await source("Whitespace", [block("b1", "Hello   world")]);
+  const code = await store.addCode(project, { name: "Obs" });
+  const { quotation, coding } = await store.upsertCoding(project, {
+    source_id: sourceId,
+    code_ids: [code.code_id],
+    target: { kind: "text_span", block_id: "b1", exact: "Hello   ", prefix: "", suffix: "world" },
+    memo: "Original",
+  });
+  await expect(store.splitQuotation(project, quotation.quotation_id, { split_offset: 5 }))
+    .rejects.toMatchObject({ code: "INVALID_INPUT" });
+
+  const { quotation: q2, coding: c2 } = await store.upsertCoding(project, {
+    source_id: sourceId,
+    code_ids: [code.code_id],
+    target: { kind: "text_span", block_id: "b1", exact: "Hello   world", prefix: "", suffix: "" },
+    memo: "Keep left",
+  });
+  const split = await store.splitQuotation(project, q2.quotation_id, { split_offset: 5, coding_policy: "keep_left" });
+  expect(split.codings.right).toBeNull();
+  expect(store.listQuotations(project, sourceId).some((q) => q.quotation_id === split.right.quotation_id)).toBe(true);
+
+  await store.undoSplitQuotation(project, split.undo_record);
+  const afterQuots = store.listQuotations(project, sourceId);
+  expect(afterQuots.some((q) => q.quotation_id === split.right.quotation_id)).toBe(false);
+  expect(afterQuots.find((q) => q.quotation_id === q2.quotation_id)?.target).toEqual(q2.target);
+  expect(store.listCodings(project, sourceId).find((c) => c.coding_id === c2.coding_id)).toEqual(c2);
+  expect(coding.coding_id).toBeTruthy();
+});

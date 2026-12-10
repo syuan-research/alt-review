@@ -208,9 +208,12 @@ async function api(
   const project = projectSlug(store, required(slug, "Project slug"));
 
   if (resource === "export-html" && !id && method === "GET") {
-    const csv = (key: string) => query.get(key)?.split(",").map((value) => value.trim()).filter(Boolean);
+    const csv = (key: string) => {
+      const items = query.getAll(key).flatMap((raw) => raw.split(",")).map((value) => value.trim()).filter(Boolean);
+      return items.length ? items : undefined;
+    };
     const html = exportProjectHtml(store, project, {
-      source_ids: csv("sources"), code_ids: csv("codes"), title: query.get("title") ?? undefined,
+      source_ids: csv("sources"), code_ids: csv("codes"), title: query.get("title")?.trim() || undefined,
       include_memos: query.get("include_memos") !== "false", include_exemplars: query.get("include_exemplars") !== "false",
     });
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
@@ -525,6 +528,21 @@ async function api(
     const input = await body(req);
     json(res, 200, await store.splitQuotation(project, id,
       splitQuotationInput(input.split_offset, input.split_before_block_id, input.coding_policy)));
+    return;
+  }
+  if (resource === "quotations" && id && operation === "undo-split" && method === "POST") {
+    const input = await body(req);
+    const rawQuotation = object(input.quotation, "Original quotation");
+    if (rawQuotation.quotation_id !== id) {
+      throw new InputError("Undo quotation_id must match the route quotation ID.");
+    }
+    const rightQuotationId = required(input.right_quotation_id, "right_quotation_id");
+    const rawCoding = input.coding == null ? null : object(input.coding, "Original coding");
+    json(res, 200, await store.undoSplitQuotation(project, {
+      quotation: rawQuotation as never,
+      coding: rawCoding as never,
+      right_quotation_id: rightQuotationId,
+    }));
     return;
   }
   if (resource === "codes") {

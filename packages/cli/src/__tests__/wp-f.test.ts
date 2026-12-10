@@ -56,11 +56,19 @@ it("splits Quotations via REST and CLI and exports the scoped project through bo
     expect((await split({ split_offset: 5, split_before_block_id: "b" })).status).toBe(400);
     const response = await split({ split_offset: 5, coding_policy: "keep_left" });
     expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({
+    const splitBody = await response.json();
+    expect(splitBody).toMatchObject({
       left: { quotation_id: span.quotation.quotation_id, target: { exact: "small" } },
       right: { target: { exact: " observation" } }, codings: { right: null },
     });
-    await expect(cli("quotation", "split", "study", range.quotation.quotation_id, "--before-block", "b", "--coding-policy", "keep_right"))
+    const undoRes = await fetch(base + "/quotations/" + span.quotation.quotation_id + "/undo-split", {
+      method: "POST", body: JSON.stringify(splitBody.undo_record), headers: { "Content-Type": "application/json" },
+    });
+    expect(undoRes.status).toBe(200);
+    expect(store.listQuotations("study").some((q) => q.quotation_id === splitBody.right.quotation_id)).toBe(false);
+    // Re-split so subsequent export checks still see split quotation state
+    expect((await split({ split_offset: 5, coding_policy: "keep_left" })).status).toBe(200);
+    await expect(cli("quotation", "split", "--project", "study", range.quotation.quotation_id, "--before-block", "b", "--coding-policy", "keep_right"))
       .resolves.toMatchObject({
         left: { quotation_id: range.quotation.quotation_id, target: { end_block_id: "a" } },
         right: { target: { start_block_id: "b" } },
@@ -78,6 +86,11 @@ it("splits Quotations via REST and CLI and exports the scoped project through bo
     expect(exportResponse.headers.get("Content-Type")).toBe("text/html; charset=utf-8");
     expect(await exportResponse.text()).toBe(file);
     expect(file).toContain("<title>Offline &amp; scoped</title>");
+    const blankParamsRes = await fetch(base + "/export-html?sources=&codes=&title=");
+    expect(blankParamsRes.status).toBe(200);
+    const blankParamsHtml = await blankParamsRes.text();
+    expect(blankParamsHtml).toContain("<title>Test project</title>");
+    expect(blankParamsHtml).toContain("Observation");
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     store.close();

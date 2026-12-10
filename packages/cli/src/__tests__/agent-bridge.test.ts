@@ -241,9 +241,22 @@ it("drives Codex over stdio, returns native approval replies, resumes and stops 
     const { providers } = await (await app.call("/api/agent/providers?project_slug=study")).json();
     expect(providers[1]).toMatchObject({ status: "ready", capabilities: {
       models: [{ id: "mock-model" }, { id: "mock-second" }], skills: [{ name: "synthetic" }],
+      permissions: ["untrusted", "on-request", "never"],
     } });
+    expect((await app.call(projectRoute, { provider: "codex", approval_mode: "on-failure" })).status).toBe(400);
     const { thread } = await (await app.call(projectRoute, { provider: "codex", title: "Codex example", approval_mode: "on-request" })).json();
     const route = projectRoute + "/" + thread.thread_id;
+    // Reading an unmaterialized Codex thread before first message must succeed with empty history.
+    const initialRead = await app.call(route);
+    expect(initialRead.status).toBe(200);
+    expect((await initialRead.json()).state.history.data).toEqual([]);
+    // ?discover=1 must still return persisted Codex threads when Alt Theory is not running.
+    const discovered = await app.call(projectRoute + "?discover=1");
+    expect(discovered.status).toBe(200);
+    expect(await discovered.json()).toMatchObject({
+      threads: [{ thread_id: thread.thread_id }],
+      discovery_warning: expect.any(String),
+    });
     const stream = await events(await app.call(route + "/messages", { text: "Check the evidence", skill: "synthetic", reasoning_effort: "high" }, "POST", true));
     await stream.until("accepted");
     const { data } = await stream.until("approval_required");

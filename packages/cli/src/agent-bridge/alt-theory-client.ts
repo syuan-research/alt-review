@@ -210,7 +210,7 @@ export class AltTheoryClient implements Connector {
     const timeout = setTimeout(() => controller.abort(), 10_000);
     try {
       const response = await this.request(sessionPath(thread.native_id) + "/events", "GET", undefined, combined);
-      if (!response.body || !response.headers.get("content-type")?.startsWith("text/event-stream")) {
+      if (!response.body || !response.headers.get("content-type")?.toLowerCase().startsWith("text/event-stream")) {
         throw new AgentError("Alt Theory did not return an event stream.", 502, "INVALID_AGENT_REPLY");
       }
       return { events: sse(response.body), close: () => controller.abort() };

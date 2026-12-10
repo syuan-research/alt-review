@@ -351,8 +351,10 @@ async function command(store: WorkspaceStore, args: Args): Promise<unknown> {
     }
     case "quotation": {
       if (action === "split") {
-        const slug = projectSlug(store, required(first, "Project slug"));
-        return store.splitQuotation(slug, required(second, "Quotation ID"),
+        const hasPositionalProject = Boolean(second) && !v.project;
+        const slug = hasPositionalProject ? projectSlug(store, required(first, "Project slug")) : project();
+        const qid = required(hasPositionalProject ? second : first, "Quotation ID");
+        return store.splitQuotation(slug, qid,
           splitQuotationInput(v.offset, v["before-block"], v["coding-policy"]));
       }
       if (action === "trim") {
@@ -366,7 +368,7 @@ async function command(store: WorkspaceStore, args: Args): Promise<unknown> {
       break;
     }
     case "export-html": {
-      const slug = projectSlug(store, required(action, "Project slug"));
+      const slug = action && !v.project ? projectSlug(store, action) : project();
       const out = path.resolve(required(v.out, "--out"));
       const html = exportProjectHtml(store, slug, {
         source_ids: splitCsv(v.sources), code_ids: splitCsv(v.codes), title: v.title,

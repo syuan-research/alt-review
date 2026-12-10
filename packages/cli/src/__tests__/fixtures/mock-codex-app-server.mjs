@@ -8,6 +8,7 @@ const lines = readline.createInterface({ input: process.stdin });
 let initialized = false;
 let turn = 0;
 let active;
+let unmaterialized = false;
 log({ started: process.pid });
 
 lines.on("line", (line) => {
@@ -32,17 +33,32 @@ lines.on("line", (line) => {
       : { data: [{ id: "mock-model", supportedReasoningEfforts: [{ reasoningEffort: "high" }] }], nextCursor: "page-2" });
     case "skills/list": return reply({ data: [{ skills: [{ name: "synthetic", path: "/fixture/SKILL.md" }] }] });
     case "thread/start":
-    case "thread/resume": return reply({ thread: { id: threadId, cwd: params.cwd } });
-    case "thread/turns/list": return reply({
-      data: active ? [{ id: active, status: "inProgress", items: [] }] : [{ id: "turn-1", status: "completed", items: [] }],
-      nextCursor: null,
-    });
+      unmaterialized = true;
+      return reply({ thread: { id: threadId, cwd: params.cwd } });
+    case "thread/resume":
+      unmaterialized = false;
+      return reply({ thread: { id: threadId, cwd: params.cwd } });
+    case "thread/turns/list":
+      if (unmaterialized && turn === 0) {
+        return send({
+          id: message.id,
+          error: {
+            code: -32600,
+            message: "thread " + threadId + " is not materialized yet; thread/turns/list is unavailable before first user message",
+          },
+        });
+      }
+      return reply({
+        data: active ? [{ id: active, status: "inProgress", items: [] }] : [{ id: "turn-1", status: "completed", items: [] }],
+        nextCursor: null,
+      });
     case "turn/steer": {
       reply({ turnId: params.expectedTurnId });
       send({ method: "item/agentMessage/delta", params: { threadId, turnId: params.expectedTurnId, delta: "Steered." } });
       return;
     }
     case "turn/start": {
+      unmaterialized = false;
       const id = "turn-" + ++turn;
       active = id;
       reply({ turn: { id, status: "inProgress" } });

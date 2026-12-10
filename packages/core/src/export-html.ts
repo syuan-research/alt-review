@@ -29,7 +29,7 @@ function escapeHtml(text: string): string {
 
 export function exportProjectHtml(store: WorkspaceStore, projectSlug: string, opts: ExportProjectHtmlOptions = {}): string {
   const project = store.getProject(projectSlug);
-  const title = opts.title ?? project.name;
+  const title = opts.title?.trim() || project.name;
   const allCodes = store.getCodebook(projectSlug).codes.filter((code) => !code.merged_into);
   const selectedCodes = opts.code_ids === undefined ? null : descendants(allCodes, opts.code_ids);
   const codes = allCodes.filter((code) => !selectedCodes || selectedCodes.has(code.code_id));
@@ -67,8 +67,8 @@ export function exportProjectHtml(store: WorkspaceStore, projectSlug: string, op
       const byId = new Map(blocks.map((block) => [block.block_id, block]));
       return {
         source_id, title, harness,
-        blocks: blocks.map(({ block_id, kind, role, turn_idx, content, tool_name }) =>
-          ({ block_id, kind, role, turn_idx, content, tool_name })),
+        blocks: blocks.map(({ block_id, kind, role, turn_idx, content, tool_name, meta_kind }) =>
+          ({ block_id, kind, role, turn_idx, content, tool_name, meta_kind })),
         quotations: quotations.filter((quote) => quote.source_id === source_id).map(({ quotation_id, target }) => {
           const coding = codingByQuote.get(quotation_id);
           const block = target.kind === "text_span" ? byId.get(target.block_id) : undefined;
@@ -236,9 +236,10 @@ const script = String.raw`
   function renderCases(code) {
     casePanel.replaceChildren();
     if (!code) return;
-    const cases = data.exemplars.filter(item => item.code_id === code.code_id);
-    if (!cases.length) return;
-    casePanel.append(element("h2", "Key Cases"));
+    const branch = new Set(code.descendants);
+    const cases = data.exemplars.filter(item => branch.has(item.code_id));
+    if (!cases.length && !code.definition) return;
+    casePanel.append(element("h2", cases.length ? "Key Cases" : "Code Definition"));
     if (code.definition) casePanel.append(element("p", code.definition));
     for (const [role, label] of [["typical", "Typical"], ["atypical", "Atypical"], ["close_but_no", "Close but no"]]) {
       const group = cases.filter(item => item.role === role);
@@ -276,7 +277,7 @@ const script = String.raw`
   }
   function addNotes(node, quotes, focus, branch) {
     for (const quote of quotes) {
-      const ids = (quote.coding?.code_ids || []).filter(id => !branch || branch.has(id));
+      const ids = (quote.coding?.code_ids || []).filter(id => !branch || quote.quotation_id === focus || branch.has(id));
       const tags = ids.map(id => codes.get(id)?.name).filter(Boolean).join(" · ");
       const memo = quote.coding?.memo;
       const show = !!(tags || memo || quote.quotation_id === focus);
@@ -311,12 +312,14 @@ const script = String.raw`
     addNotes(transcript, startAt.get(-1) || [], focus, branch);
     for (const [i, block] of source.blocks.entries()) {
       const quotes = startAt.get(i) || [];
+      if (block.kind === "meta" && !block.content.trim() && !quotes.length) continue;
       const spans = quotes.filter(quote => quote.anchor?.matched);
-      const collapsed = ["thinking", "tool_call", "tool_result"].includes(block.kind);
+      const collapsed = ["thinking", "tool_call", "tool_result", "meta"].includes(block.kind);
       const row = element(collapsed ? "details" : "article", undefined, "block");
       if (quotes.length || ranges.some(([start, end]) => i >= start && i <= end)) row.classList.add("cited");
       const label = "Turn " + block.turn_idx + " · " + (block.kind === "message" ? block.role : block.kind) +
-        (block.tool_name ? " · " + block.tool_name : "");
+        (block.tool_name ? " · " + block.tool_name : "") +
+        (block.kind === "meta" && block.meta_kind ? " · " + block.meta_kind : "");
       row.append(element(collapsed ? "summary" : "div", label, "label"));
       const text = element("div", undefined, "text");
       renderBlockText(text, block, spans, focus);

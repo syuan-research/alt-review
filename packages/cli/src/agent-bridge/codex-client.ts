@@ -1,4 +1,4 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createInterface } from "node:readline";
 import type { OpenFields } from "@tracecraft/core";
 import {
@@ -15,7 +15,37 @@ const approvalMethods = new Set([
   "item/commandExecution/requestApproval", "item/fileChange/requestApproval",
   "item/permissions/requestApproval", "item/tool/requestUserInput", "mcpServer/elicitation/request",
 ]);
-const policies = new Set(["untrusted", "on-request", "on-failure", "never"]);
+const policies = new Set(["untrusted", "on-request", "never"]);
+
+function quoteCmdToken(token: string): string {
+  return `"${token.replace(/"/g, '""')}"`;
+}
+
+function spawnCodexProcess(launch: CodexCommand): ChildProcessWithoutNullStreams {
+  if (process.platform === "win32") {
+    let command = launch.command;
+    if (!/[\\/]/.test(command) && !/\.[a-z0-9]+$/i.test(command)) {
+      const probe = spawnSync("where.exe", [command], { encoding: "utf8", windowsHide: true });
+      if (probe.status === 0 && probe.stdout) {
+        const candidates = probe.stdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+        const exe = candidates.find((p) => /\.(exe|com)$/i.test(p));
+        const shim = candidates.find((p) => /\.(cmd|bat)$/i.test(p));
+        if (exe) command = exe;
+        else if (shim) command = shim;
+      }
+    }
+    if (/\.(cmd|bat)$/i.test(command)) {
+      const cmdLine = `"${[command, ...launch.args].map(quoteCmdToken).join(" ")}"`;
+      return spawn("cmd.exe", ["/d", "/s", "/c", cmdLine], {
+        stdio: "pipe",
+        windowsHide: true,
+        windowsVerbatimArguments: true,
+      });
+    }
+    return spawn(command, [...launch.args], { stdio: "pipe", windowsHide: true });
+  }
+  return spawn(launch.command, [...launch.args], { stdio: "pipe", windowsHide: true });
+}
 
 function options(input: AgentConfig) {
   if (input.approval_mode && !policies.has(input.approval_mode)) {
@@ -158,16 +188,22 @@ class Rpc {
     if (!group) this.listeners.set(thread, group = new Set());
     const subscribers = group;
     let controller: ReadableStreamDefaultController<AgentEvent>;
-    const stream = new ReadableStream<AgentEvent>({ start(value) { controller = value; }, cancel: () => close() }, { highWaterMark: 256 });
+    const stream = new ReadableStream<AgentEvent>({ start(value) { controller = value; }, cancel: () => close() }, { highWaterMark: 2048 });
     const close = () => {
       if (!subscribers.delete(listener)) return;
       if (!subscribers.size) this.listeners.delete(thread);
       signal.removeEventListener("abort", close);
       try { controller.close(); } catch { /* A cancelled reader is already closed. */ }
     };
+    const fail = (err: Error) => {
+      if (!subscribers.delete(listener)) return;
+      if (!subscribers.size) this.listeners.delete(thread);
+      signal.removeEventListener("abort", close);
+      try { controller.error(err); } catch { /* Already closed or errored. */ }
+    };
     const listener = (event: AgentEvent) => {
       if ((controller.desiredSize ?? 0) <= 0) {
-        close();
+        fail(new AgentError("Codex event stream fell behind consumer.", 503, "STREAM_OVERFLOW"));
         return;
       }
       controller.enqueue(event);
@@ -236,19 +272,24 @@ export class CodexClient implements Connector {
 
   private connect(): Promise<Rpc> {
     this.connection ??= (async () => {
-      const child = spawn(this.launch.command, [...this.launch.args], { stdio: "pipe", windowsHide: true });
-      const rpc = new Rpc(child, () => {
-        if (this.peer === rpc) {
-          this.connection = undefined;
-          this.peer = undefined;
-        }
-      });
-      this.peer = rpc;
+      let rpc: Rpc | undefined;
       try {
+        const child = spawnCodexProcess(this.launch);
+        rpc = new Rpc(child, () => {
+          if (this.peer === rpc) {
+            this.connection = undefined;
+            this.peer = undefined;
+          }
+        });
+        this.peer = rpc;
         await rpc.initialize();
         return rpc;
       } catch (error) {
-        rpc.close();
+        rpc?.close();
+        if (!rpc || this.peer === rpc) {
+          this.connection = undefined;
+          this.peer = undefined;
+        }
         throw error;
       }
     })();
@@ -310,7 +351,9 @@ export class CodexClient implements Connector {
       threadId: thread.native_id, limit: 20, sortDirection: "desc", itemsView: "full",
     }).catch((error: unknown) => {
       // A new conversation may not have saved its first rollout yet.
-      if (error instanceof AgentError && /rollout|no turns|not found/i.test(error.message)) return { data: [] };
+      if (error instanceof AgentError && /rollout|no turns|not found|not materialized|before first user message/i.test(error.message)) {
+        return { data: [] };
+      }
       throw error;
     });
     const active = Array.isArray(history.data)
@@ -364,7 +407,10 @@ export class CodexClient implements Connector {
   }
 
   async respond(thread: AgentThread, requestId: RequestId, result: OpenFields) {
-    (await this.connect()).respond(thread.native_id, requestId, result);
+    if (!this.peer) {
+      throw new AgentError("Codex is no longer waiting for this request.", 409, "REQUEST_CLOSED");
+    }
+    this.peer.respond(thread.native_id, requestId, result);
   }
 
   close(): void { this.peer?.close(); }

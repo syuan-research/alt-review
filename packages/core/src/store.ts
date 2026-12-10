@@ -1174,6 +1174,9 @@ export class WorkspaceStore {
             /[\uD800-\uDBFF][\uDC00-\uDFFF]/.test(block.content.slice(cut - 1, cut + 1))) {
           throw new StoreError("INVALID_INPUT", "The split must fall between characters within the anchored text.");
         }
+        if (!block.content.slice(anchor.start_offset, cut).trim() || !block.content.slice(cut, anchor.end_offset).trim()) {
+          throw new StoreError("INVALID_INPUT", "Each split half must contain non-whitespace text.");
+        }
         parts = [[anchor.start_offset, cut], [cut, anchor.end_offset]].map(([start_offset, end_offset]) => ({
           target: buildTextSpanAnchor(block.content, start_offset, end_offset, block.block_id),
           anchor: { matched: true, strategy: "exact", start_offset, end_offset },
@@ -1220,6 +1223,44 @@ export class WorkspaceStore {
         right: { ...rightQuote, anchor: parts[1].anchor },
         codings: { left: leftCoding, right: rightCoding },
         undo_record: { quotation: original, coding: originalCoding, right_quotation_id: rightQuote.quotation_id },
+      }));
+    });
+  }
+
+  async undoSplitQuotation(
+    projectSlug: string,
+    record: SplitQuotationResult["undo_record"],
+  ): Promise<{ quotation: Quotation; coding: Coding | null; removed_right_quotation_id: string }> {
+    return this.writeQueue.enqueue(this.projectLock(projectSlug), () => {
+      const original = record.quotation;
+      const rightId = record.right_quotation_id;
+      if (!original?.quotation_id || !rightId || original.quotation_id === rightId) {
+        throw new StoreError("INVALID_INPUT", "Invalid split undo record.");
+      }
+      const quotations = this.listQuotations(projectSlug);
+      const leftIdx = quotations.findIndex((q) => q.quotation_id === original.quotation_id);
+      if (leftIdx < 0) throw new StoreError("NOT_FOUND", "Original Quotation not found: " + original.quotation_id);
+      quotations[leftIdx] = original;
+      const nextQuotations = quotations.filter((q) => q.quotation_id !== rightId);
+
+      const codings = this.listCodings(projectSlug).filter((c) => c.quotation_id !== rightId);
+      if (record.coding) {
+        const restored = record.coding;
+        const existingIdx = codings.findIndex(
+          (c) => c.coding_id === restored.coding_id || c.quotation_id === restored.quotation_id,
+        );
+        if (existingIdx >= 0) codings[existingIdx] = restored;
+        else codings.push(restored);
+      }
+
+      const files = new Map<string, string>([
+        [this.quotationsPath(projectSlug), jsonlText(nextQuotations)],
+        [this.codingsPath(projectSlug), jsonlText(codings)],
+      ]);
+      return writeFileBatchSync(files, () => ({
+        quotation: original,
+        coding: record.coding,
+        removed_right_quotation_id: rightId,
       }));
     });
   }

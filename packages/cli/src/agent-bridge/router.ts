@@ -166,21 +166,37 @@ export function createAgentBridge(
     const externalRef = "tracecraft:" + index.workspaceKey + ":" + project;
     const routeBody = () => inputBody(req);
     if (!id && method === "GET") {
+      let discovery_warning: string | undefined;
       if (url.searchParams.get("discover") === "1") {
-        for (const native of await alt.list(externalRef)) {
-          const native_id = string(native.sessionId);
-          if (!native_id) continue;
-          const visibility = fields(native.externalOrigin).listVisibility === "background" ? "background" : "visible";
-          const title = string(native.alias) || string(native.snippet);
-          const local = index.add({
-            project_slug: project, provider: "alt-theory", native_id, title: title ?? "Alt Theory",
-            visibility, updated_at: string(native.updatedAt) ?? new Date().toISOString(), evidence_refs: [], config: {},
-          });
-          index.update({ ...local, title: title ?? local.title, visibility, updated_at: string(native.updatedAt) ?? local.updated_at });
+        try {
+          for (const native of await alt.list(externalRef)) {
+            const native_id = string(native.sessionId);
+            if (!native_id) continue;
+            const visibility = fields(native.externalOrigin).listVisibility === "background" ? "background" : "visible";
+            const alias = string(native.alias);
+            const snippet = string(native.snippet);
+            const fallbackTitle = alias || snippet || "Alt Theory";
+            const local = index.add({
+              project_slug: project, provider: "alt-theory", native_id, title: fallbackTitle,
+              visibility, updated_at: string(native.updatedAt) ?? new Date().toISOString(), evidence_refs: [], config: {},
+            });
+            const nextTitle = alias ?? (local.title && local.title !== "Alt Theory" ? local.title : snippet ?? local.title);
+            index.update({ ...local, title: nextTitle, visibility, updated_at: string(native.updatedAt) ?? local.updated_at });
+          }
+        } catch (err) {
+          if (err instanceof AgentError) {
+            discovery_warning = err.message;
+          } else {
+            throw err;
+          }
         }
       }
       const threads = index.list(project);
-      json(res, 200, { threads, last_provider: threads[0]?.provider ?? null });
+      json(res, 200, {
+        threads,
+        last_provider: threads[0]?.provider ?? null,
+        ...(discovery_warning ? { discovery_warning } : {}),
+      });
       return true;
     }
     if (!id && method === "POST") {
@@ -207,7 +223,7 @@ export function createAgentBridge(
     const connector = connectors[thread.provider];
     if (!action && method === "GET") {
       const state = await connector.read(thread);
-      json(res, 200, { thread: saved(thread), state });
+      json(res, 200, { thread, state });
     } else if (action === "events" && method === "GET") {
       await relay(req, res, thread);
     } else if (action === "messages" && method === "POST") {
@@ -215,7 +231,16 @@ export function createAgentBridge(
       const updates = config(input);
       const skill = optionalText(input.skill, "skill");
       const text = optionalText(input.text, "text") ?? "";
-      const refs = evidence(store, project, input.evidence_refs ?? thread.evidence_refs);
+      const refs = input.evidence_refs !== undefined
+        ? evidence(store, project, input.evidence_refs)
+        : thread.evidence_refs.filter((ref) => {
+          try {
+            evidence(store, project, [ref]);
+            return true;
+          } catch {
+            return false;
+          }
+        });
       if (!text && !skill && !refs.length) throw new InputError("Send text, a Skill, or evidence.");
       const interaction_mode = input.interaction_mode === undefined ? undefined
         : choice(input.interaction_mode, ["interactive", "policy-bounded"], "interaction_mode");

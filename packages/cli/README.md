@@ -152,8 +152,7 @@ Use the provider discovery response to pick model, effort and permission
 values. For Alt Theory, pass `model` as `{ provider, id }` or `"provider/id"`.
 Alt Theory supports `visibility: "visible" | "background"` both in Tracecraft
 and in its own list. Codex accepts a model ID and keeps visibility in the
-Tracecraft list. Codex routes its native approval policy `untrusted`,
-`on-request`, `on-failure` or `never` to app-server.
+Tracecraft list. Codex routes its native approval policy `untrusted`, `on-request`, or `never` to app-server.
 Codex writes resumable history after the first message. A newly created Codex
 thread can be used immediately while its app-server is running.
 
