@@ -3501,3 +3501,226 @@ mark.pending-highlight {
   color: var(--text-3);
   flex-shrink: 0;
 }
+
+/* ==================== v0.2.3 UX POLISH ==================== */
+
+/* Multi-color / rainbow ScrubRail ticks (2-4 segmented colors, >4 muted rainbow) */
+.s-cbar.multi {
+  width: 3px;
+  height: 14px;
+  opacity: 0.95;
+}
+
+/* Compact code badges in unified MarginNoteCard (both Focus and All tabs) */
+.wc-chips-compact .chip {
+  max-width: 122px;
+  min-width: 0;
+}
+
+.wc-chips-compact .chip .chip-lbl {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+/* Unified Segment Memo textarea: 3-line compact idle preview, 0.42s hover/focus expand up to 220px */
+.wc-memo:not(.is-empty):not(.is-clamped) {
+  overflow-y: auto;
+}
+
+.wc-memo.is-clamped {
+  overflow: hidden;
+  cursor: pointer;
+  mask-image: linear-gradient(to bottom, #000 70%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, #000 70%, transparent 100%);
+}
+
+/* Leftmost Source/Outline rail ONLY: gentle 30s idle dim, 300ms hover recovery */
+.rail-col.left-col-1 .rail-inner {
+  transition: opacity 0.3s ease;
+}
+
+.rail-col.left-col-1.is-idle-dim .rail-inner {
+  opacity: 0.42;
+}
+
+.rail-col.left-col-1.is-idle-dim:hover .rail-inner,
+.rail-col.left-col-1.is-idle-dim:focus-within .rail-inner {
+  opacity: 1;
+}
+
+/* Subtle 0.3s hover-revealed rail fold buttons (for full rails with no blank space) */
+.rail-fold-btn {
+  width: 20px;
+  height: 22px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  line-height: 1;
+  color: var(--text-3);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 0;
+  cursor: pointer;
+  flex-shrink: 0;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.14s ease 0s, color 0.12s ease, background 0.12s ease;
+}
+
+.rail-col:hover .rail-fold-btn,
+.rail-fold-btn:focus-visible {
+  opacity: 0.72;
+  pointer-events: auto;
+  transition: opacity 0.16s ease 0.3s, color 0.12s ease, background 0.12s ease;
+}
+
+.rail-fold-btn:hover {
+  opacity: 1 !important;
+  color: var(--ink);
+  background: var(--hover);
+  border-color: var(--hairline-soft);
+}
+
+/* Breathing room at bottom of rail lists so double-click blank space stays reachable */
+.rail-col .mod-body {
+  padding-bottom: 40px;
+}
+
+/* CodeTree compact symbol icon buttons (+ / ↗ / ✎) */
+.code-op-icon {
+  min-width: 20px;
+  height: 19px;
+  padding: 0 4px;
+  font-size: 12px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Lightweight collapsible Source Groups in LeftSourceNav */
+.src-group-block {
+  margin-bottom: 2px;
+}
+
+.src-group-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px 4px 10px;
+  font-size: 11px;
+  font-weight: 560;
+  color: var(--text-2);
+  cursor: pointer;
+  user-select: none;
+  border-top: 1px solid transparent;
+  border-bottom: 1px solid transparent;
+}
+
+.src-group-head:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.src-group-head.drop-target {
+  background: var(--steel-soft);
+  color: var(--steel);
+  border-color: var(--steel);
+}
+
+.src-group-lbl {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.f-row.is-nested {
+  padding-left: 20px;
+}
+
+/* Shared lightweight context menu (source groups & actions) */
+.ctx-menu {
+  min-width: 156px;
+  max-width: 220px;
+  background: var(--surface);
+  border: 1px solid var(--hairline-strong);
+  box-shadow: var(--shadow-float);
+  padding: 4px 0;
+  border-radius: 0;
+  user-select: none;
+}
+
+.ctx-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 5px 11px;
+  font-size: var(--fs-xs);
+  color: var(--ink);
+  background: transparent;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ctx-item:hover {
+  background: var(--hover);
+}
+
+.ctx-item.danger {
+  color: var(--c-red);
+}
+
+.ctx-sep {
+  height: 1px;
+  background: var(--hairline-soft);
+  margin: 3px 0;
+}
+
+/* Agent Sidebar: fixed ApprovalDock above Composer + always-available latest reply action */
+.agent-approval-dock {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 10px;
+  max-height: 200px;
+  overflow-y: auto;
+  border-top: 1px solid var(--ai-border);
+  background: var(--panel);
+}
+
+.agent-approval-detail {
+  margin: 4px 0 0;
+  padding: 5px 7px;
+  background: var(--surface);
+  border: 1px solid var(--hairline-soft);
+  max-height: 96px;
+  overflow: auto;
+  font-size: 11px;
+  font-family: var(--font-mono);
+  color: var(--text-2);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.agent-msg.is-latest .agent-msg-copy-btn {
+  opacity: 0.65;
+  pointer-events: auto;
+  transition: opacity 0.14s ease 0s;
+}
+
+.agent-msg.is-latest .agent-msg-copy-btn:hover {
+  opacity: 1;
+}
+
+.agent-think-body {
+  cursor: pointer;
+}

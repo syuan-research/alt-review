@@ -33,6 +33,10 @@ export function buildTurnOutline(
     list.push(b);
   }
 
+  const sortedTurnIndices = Array.from(turnsMap.keys()).sort((a, b) => a - b);
+  const firstTurnIdx = sortedTurnIndices[0];
+  const lastTurnIdx = sortedTurnIndices[sortedTurnIndices.length - 1];
+
   const targetTurnIndices = (target: Quotation["target"]): number[] => {
     if (target.kind === "whole_source") return [];
     if (target.kind === "text_span") {
@@ -54,6 +58,11 @@ export function buildTurnOutline(
     if (e === undefined) return [s];
     const lo = Math.min(s, e);
     const hi = Math.max(s, e);
+    // A block_range covering every turn in a multi-turn document acts like whole_source;
+    // do not paint its color onto every single tick of the navigation rail.
+    if (sortedTurnIndices.length > 1 && lo <= firstTurnIdx && hi >= lastTurnIdx) {
+      return [];
+    }
     const out: number[] = [];
     for (const t of turnsMap.keys()) {
       if (t >= lo && t <= hi) out.push(t);
@@ -90,7 +99,6 @@ export function buildTurnOutline(
     }
   }
 
-  const sortedTurnIndices = Array.from(turnsMap.keys()).sort((a, b) => a - b);
   let lastModel: string | null = null;
 
   return sortedTurnIndices.map((turnIdx) => {

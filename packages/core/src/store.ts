@@ -3156,6 +3156,9 @@ export class WorkspaceStore {
         title: m.title,
         harness: m.harness,
         ...(m.content_kind ? { content_kind: m.content_kind } : {}),
+        ...(typeof m.fields?.group === "string" && m.fields.group.trim()
+          ? { group: m.fields.group.trim() }
+          : { group: null }),
         primary_model: m.primary_model,
         review_state: m.review_state,
         ...(m.trashed_at !== undefined && { trashed_at: m.trashed_at }),

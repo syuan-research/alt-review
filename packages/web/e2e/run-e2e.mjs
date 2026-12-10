@@ -927,11 +927,48 @@ try {
   await page.getByTestId("tab-all").click();
   await page.getByTestId("right-col").getByText("旧单块笔记上的重要编码").waitFor();
 
+  // 33. v0.2.3: Document 段落大纲 (§), unified editable 全文 cards, Source Groups, Alt+[ fold, CodeTree icon ops
+  const outlineHeadText = await page.getByTestId("left-col-1").locator(".mod-head-l").nth(1).innerText();
+  assert.ok(outlineHeadText.includes("段落大纲"), `Document outline heading must be 段落大纲 (got ${outlineHeadText})`);
+  const firstOutlineRowText = await page.getByTestId("left-col-1").locator("section.mod").nth(1).locator(".f-row").first().innerText();
+  assert.ok(firstOutlineRowText.includes("§1") && !firstOutlineRowText.includes("用"), `Document outline must use §1 without 用 (got ${firstOutlineRowText})`);
+
+  // Unified editable MarginNoteCard in 全文 tab
+  const allTabMemo = page.locator('[data-testid="right-col"] textarea.wc-memo').first();
+  await allTabMemo.waitFor();
+  assert.equal(await page.locator('[data-testid="right-col"] .wc-chips-compact').count() > 0, true, "全文 tab must render unified compact MarginNoteCard");
+
+  // Lightweight collapsible Source Groups via right-click context menu
+  await page.getByTestId("left-col-1").getByText("旧版单块长笔记").click({ button: "right" });
+  await page.getByTestId("source-ctx-menu").waitFor();
+  await page.getByTestId("ctx-new-source-group").click();
+  const grpForm = page.getByTestId("new-source-group-form");
+  await grpForm.waitFor();
+  await grpForm.locator("input").fill("方法笔记");
+  await grpForm.getByRole("button", { name: "确定" }).click();
+  await page.getByTestId("source-group-g:方法笔记").waitFor();
+
+  // Alt+[ folds & unfolds left-col-1 even when rail is full
+  await page.keyboard.press("Alt+[");
+  await page.waitForFunction(() => document.querySelector('[data-testid="left-col-1"]')?.classList.contains("folded"));
+  await page.keyboard.press("Alt+[");
+  await page.waitForFunction(() => !document.querySelector('[data-testid="left-col-1"]')?.classList.contains("folded"));
+
+  // CodeTree icon ops (+ / ↗ / ✎) and zero idle-dim on CodeTree
+  await page.getByTestId(`code-row-${code1.code_id}`).hover();
+  const addBtnText = await page.getByTestId(`code-apply-btn-${code1.code_id}`).innerText();
+  assert.equal(addBtnText.trim(), "+", `CodeTree apply button must be symbol + (got ${addBtnText})`);
+  assert.equal(
+    await page.evaluate(() => document.querySelector('[data-testid="left-col-2"]')?.classList.contains("is-idle-dim")),
+    false,
+    "CodeTree must never dim on idle",
+  );
+
   assert.equal(consoleErrors.length, 0, `Console errors: ${consoleErrors.join("; ")}`);
   assert.equal(pageErrors.length, 0, `Page errors: ${pageErrors.join("; ")}`);
   assert.equal(dialogEvents.length, 0, `Browser dialogs triggered: ${dialogEvents.join("; ")}`);
 
-  console.log("WP4 + WP-B..G + Track F5 + v0.2.1 + v0.2.2 Playwright E2E: ALL 32 ASSERTION GROUPS PASSED (0 console/page/dialog errors).");
+  console.log("WP4 + WP-B..G + Track F5 + v0.2.1..v0.2.3 Playwright E2E: ALL 33 ASSERTION GROUPS PASSED (0 console/page/dialog errors).");
 } finally {
   await browser.close();
   server.close();

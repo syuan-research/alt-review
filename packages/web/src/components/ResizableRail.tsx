@@ -1,4 +1,7 @@
-import React, { useCallback, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { isBlankDoubleClick } from "../lib/blankDoubleClick.js";
+
+const IDLE_DIM_DELAY_MS = 30_000;
 
 interface ResizableRailProps {
   className: string;
@@ -12,6 +15,8 @@ interface ResizableRailProps {
   onWidthChange: (width: number) => void;
   foldLabel: string;
   testId?: string;
+  /** Opt-in Alt Theory-style 30s idle dim (used ONLY on leftmost source rail, NEVER on CodeTree). */
+  idleDim?: boolean;
   children: React.ReactNode;
 }
 
@@ -27,10 +32,34 @@ export const ResizableRail: React.FC<ResizableRailProps> = ({
   onWidthChange,
   foldLabel,
   testId,
+  idleDim = false,
   children,
 }) => {
   const [dragging, setDragging] = useState(false);
+  const [dimmed, setDimmed] = useState(false);
+  const hoveredRef = useRef(false);
+  const focusedRef = useRef(false);
+  const dimTimerRef = useRef<number | null>(null);
   const dragState = useRef<{ startX: number; startWidth: number } | null>(null);
+
+  const scheduleIdleDim = useCallback(() => {
+    if (dimTimerRef.current) window.clearTimeout(dimTimerRef.current);
+    dimTimerRef.current = null;
+    if (!idleDim || folded || hoveredRef.current || focusedRef.current) {
+      setDimmed(false);
+      return;
+    }
+    dimTimerRef.current = window.setTimeout(() => {
+      if (!hoveredRef.current && !focusedRef.current) setDimmed(true);
+    }, IDLE_DIM_DELAY_MS);
+  }, [idleDim, folded]);
+
+  useEffect(() => {
+    scheduleIdleDim();
+    return () => {
+      if (dimTimerRef.current) window.clearTimeout(dimTimerRef.current);
+    };
+  }, [scheduleIdleDim]);
 
   const onPointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
@@ -69,12 +98,7 @@ export const ResizableRail: React.FC<ResizableRailProps> = ({
 
   const onDoubleClickBlank = useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
-      const target = e.target as HTMLElement;
-      if (
-        target.closest("button, input, textarea, select, a, .f-row, .wc-note, .eg-row, .inline-panel-box")
-      ) {
-        return;
-      }
+      if (!isBlankDoubleClick(e)) return;
       onFoldChange(true);
     },
     [onFoldChange],
@@ -83,9 +107,29 @@ export const ResizableRail: React.FC<ResizableRailProps> = ({
   return (
     <aside
       data-testid={testId}
-      className={`rail-col ${className}${folded ? " folded" : ""}`}
+      className={`rail-col ${className}${folded ? " folded" : ""}${idleDim && dimmed && !folded ? " is-idle-dim" : ""}`}
       style={folded ? undefined : { width }}
       onClick={folded ? () => onFoldChange(false) : undefined}
+      onMouseEnter={() => {
+        hoveredRef.current = true;
+        setDimmed(false);
+        if (dimTimerRef.current) window.clearTimeout(dimTimerRef.current);
+      }}
+      onMouseLeave={() => {
+        hoveredRef.current = false;
+        scheduleIdleDim();
+      }}
+      onFocusCapture={() => {
+        focusedRef.current = true;
+        setDimmed(false);
+        if (dimTimerRef.current) window.clearTimeout(dimTimerRef.current);
+      }}
+      onBlurCapture={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          focusedRef.current = false;
+          scheduleIdleDim();
+        }
+      }}
       title={folded ? `展开${foldLabel}` : undefined}
     >
       <div className="fold-strip" aria-label={`展开${foldLabel}`}>
@@ -100,10 +144,12 @@ export const ResizableRail: React.FC<ResizableRailProps> = ({
           className={`pane-handle ${side === "left" ? "on-right" : "on-left"}${dragging ? " dragging" : ""}`}
           onPointerDown={onPointerDown}
           onDoubleClick={(e) => {
+            e.preventDefault();
             e.stopPropagation();
+            window.getSelection()?.removeAllRanges();
             onFoldChange(true);
           }}
-          title="拖动调整宽度（拖窄或双击即可折叠）"
+          title="拖动调整宽度 · 双击一键折叠"
         />
       )}
     </aside>

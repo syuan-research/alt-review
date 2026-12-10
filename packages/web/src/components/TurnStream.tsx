@@ -87,7 +87,17 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
     const { quotation, coding } = item;
     const [memoDraft, setMemoDraft] = useState(coding.memo);
     const [memoFocused, setMemoFocused] = useState(false);
+    const [memoHoverExpanded, setMemoHoverExpanded] = useState(false);
+    const [memoOverflowing, setMemoOverflowing] = useState(false);
+    const memoHoverTimerRef = React.useRef<number | null>(null);
     const memoRef = React.useRef<HTMLTextAreaElement | null>(null);
+    React.useEffect(() => {
+      return () => {
+        if (memoHoverTimerRef.current !== null) {
+          window.clearTimeout(memoHoverTimerRef.current);
+        }
+      };
+    }, []);
     const [dropHover, setDropHover] = useState(false);
     const [addingField, setAddingField] = useState(false);
     const [fieldKey, setFieldKey] = useState("");
@@ -146,17 +156,23 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
       if (!memoFocused) setMemoDraft(coding.memo);
     }, [coding.memo, memoFocused]);
 
-    // Auto-grow Segment Memo textarea on focus/typing; stay compact 1-line when empty & idle
+    // Auto-grow Segment Memo textarea: 1-line when empty & idle; 3-line compact preview when idle;
+    // 0.42s hover or click/focus expands up to 220px scrollable max-height (unified with All-tab cards).
     React.useLayoutEffect(() => {
       const el = memoRef.current;
       if (!el) return;
       if (!memoFocused && memoDraft.trim() === "") {
         el.style.height = "";
+        setMemoOverflowing(false);
         return;
       }
       el.style.height = "auto";
-      el.style.height = `${Math.max(24, Math.min(260, el.scrollHeight))}px`;
-    }, [memoDraft, memoFocused]);
+      const natural = el.scrollHeight;
+      const isLong = natural > 66;
+      setMemoOverflowing(isLong);
+      const cap = memoFocused || memoHoverExpanded ? 220 : 62;
+      el.style.height = `${Math.max(24, Math.min(cap, natural))}px`;
+    }, [memoDraft, memoFocused, memoHoverExpanded]);
 
     const templates = useMemo(() => {
       const seen = new Set<string>();
@@ -250,7 +266,7 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
           onFocusQuotation(quotation.quotation_id);
         }}
       >
-        <div className="wc-chips">
+        <div className="wc-chips wc-chips-compact">
           {coding.code_ids.length === 0 && (
             <span className="uncoded-pill" data-testid={`uncoded-note-badge-${coding.coding_id}`}>
               仅 Memo
@@ -258,10 +274,15 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
           )}
           {coding.code_ids.map((cid) => {
             const node = codeMap.get(cid);
+            const chipTitle = node
+              ? node.definition
+                ? `${node.name}\n${node.definition}`
+                : node.name
+              : cid;
             return (
-              <span key={cid} className="chip" title={node?.definition || undefined}>
+              <span key={cid} className="chip" title={chipTitle}>
                 <span className="code-dot" style={{ background: node?.color || "var(--steel)" }} />
-                <span>{node?.name ?? cid}</span>
+                <span className="chip-lbl">{node?.name ?? cid}</span>
                 <button
                   type="button"
                   className="rm"
@@ -295,11 +316,36 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
 
         <textarea
           ref={memoRef}
-          className={`wc-memo${!memoFocused && memoDraft.trim() === "" ? " is-empty" : ""}`}
+          className={`wc-memo${!memoFocused && memoDraft.trim() === "" ? " is-empty" : ""}${!memoFocused && !memoHoverExpanded && memoOverflowing ? " is-clamped" : ""}`}
           placeholder="写一条 Memo…"
           value={memoDraft}
           rows={1}
-          onFocus={() => setMemoFocused(true)}
+          title={!memoFocused && memoOverflowing ? "悬停片刻可临时展开，点击进入编辑" : undefined}
+          onMouseEnter={() => {
+            if (memoFocused || !memoOverflowing) return;
+            if (memoHoverTimerRef.current !== null) {
+              window.clearTimeout(memoHoverTimerRef.current);
+            }
+            memoHoverTimerRef.current = window.setTimeout(() => {
+              memoHoverTimerRef.current = null;
+              setMemoHoverExpanded(true);
+            }, 420);
+          }}
+          onMouseLeave={() => {
+            if (memoHoverTimerRef.current !== null) {
+              window.clearTimeout(memoHoverTimerRef.current);
+              memoHoverTimerRef.current = null;
+            }
+            setMemoHoverExpanded(false);
+          }}
+          onFocus={() => {
+            if (memoHoverTimerRef.current !== null) {
+              window.clearTimeout(memoHoverTimerRef.current);
+              memoHoverTimerRef.current = null;
+            }
+            setMemoHoverExpanded(false);
+            setMemoFocused(true);
+          }}
           onChange={(e) => setMemoDraft(e.target.value)}
           onBlur={() => void commitMemo()}
         />

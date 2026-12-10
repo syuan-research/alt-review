@@ -23,6 +23,22 @@ interface CoupledNavPairProps {
   onSetRangeFilter: (range: [number, number] | null) => void;
 }
 
+const RAINBOW_BAR_GRADIENT =
+  "linear-gradient(180deg, #b85d56 0%, #c48a3a 25%, #4d8a5e 50%, #4a78a8 75%, #8a639c 100%)";
+
+function scrubBarBackground(colors: readonly string[]): string | null {
+  if (colors.length === 0) return null;
+  if (colors.length === 1) return colors[0];
+  if (colors.length > 4) return RAINBOW_BAR_GRADIENT;
+  const step = 100 / colors.length;
+  const stops = colors.map((col, idx) => {
+    const a = (idx * step).toFixed(1);
+    const b = ((idx + 1) * step).toFixed(1);
+    return `${col} ${a}%, ${col} ${b}%`;
+  });
+  return `linear-gradient(180deg, ${stops.join(", ")})`;
+}
+
 function segmentColor(t: TurnOutlineEntry): string {
   if (t.tool_error_count > 0) return "#a84a42";
   if (t.code_colors.length > 0) return t.code_colors[0];
@@ -88,7 +104,8 @@ export const CoupledNavPair: React.FC<CoupledNavPairProps> = React.memo(
     const showTip = (entry: TurnOutlineEntry, e: React.MouseEvent) => {
       const dur = formatDuration(entry.duration_ms);
       const prefix = isDocument ? `§${entry.turn_idx}` : `#${entry.turn_idx} ${roleLabel(entry.role)}`;
-      const text = `${prefix}${dur ? ` (${dur})` : ""} · ${entry.preview_60 || "（无正文）"}`;
+      const colorNote = entry.code_colors.length > 1 ? ` · ${entry.code_colors.length} 色编码` : "";
+      const text = `${prefix}${dur ? ` (${dur})` : ""}${colorNote} · ${entry.preview_60 || "（无正文）"}`;
       const key = `${entry.turn_idx}`;
       if (lastTipKey.current === key && tip) return;
       lastTipKey.current = key;
@@ -141,7 +158,8 @@ export const CoupledNavPair: React.FC<CoupledNavPairProps> = React.memo(
               {turnOutline.map((t) => {
                 const isActive = focusedTurn === t.turn_idx;
                 const isHovered = hoveredTurn === t.turn_idx;
-                const primaryColor = t.code_colors[0];
+                const barBg = scrubBarBackground(t.code_colors);
+                const isMultiColor = t.code_colors.length > 1;
                 return (
                   <div
                     key={t.turn_idx}
@@ -149,8 +167,11 @@ export const CoupledNavPair: React.FC<CoupledNavPairProps> = React.memo(
                     onClick={() => onJumpTurn(t.turn_idx)}
                     onMouseEnter={(e) => showTip(t, e)}
                   >
-                    {primaryColor && (
-                      <span className="s-cbar" style={{ background: primaryColor }} />
+                    {barBg && (
+                      <span
+                        className={`s-cbar${isMultiColor ? " multi" : ""}`}
+                        style={{ background: barBg }}
+                      />
                     )}
                     <span className="s-line" />
                     {aiEnabled && t.pending_ai_count > 0 && <span className="s-aidot" />}

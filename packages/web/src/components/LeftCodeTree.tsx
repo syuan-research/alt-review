@@ -364,6 +364,15 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
               </button>
               <button
                 type="button"
+                className="icon-menu-btn rail-fold-btn"
+                onClick={() => onFoldChange(true)}
+                title="收起编码树（也可双击右侧边线）"
+                aria-label="收起编码树"
+              >
+                ‹
+              </button>
+              <button
+                type="button"
                 className={`icon-menu-btn${treeMenuOpen ? " active" : ""}`}
                 data-testid="code-tree-menu-btn"
                 onClick={() => setTreeMenuOpen((v) => !v)}
@@ -728,36 +737,39 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                       <span className="meta hide-hover" data-testid={`code-count-${node.code_id}`}>
                         {countLabel}
                       </span>
-                      <span className="hover-ops" onClick={(e) => e.stopPropagation()}>
+                      <span className="hover-ops code-icon-ops" onClick={(e) => e.stopPropagation()}>
                         <button
                           type="button"
-                          className="micro-btn"
+                          className="micro-btn code-op-icon"
                           data-testid={`code-apply-btn-${node.code_id}`}
                           onMouseDown={(e) => e.preventDefault()}
                           onClick={() => onApplyCodeToFocused(node.code_id)}
                           title="将此编码应用到当前选中文本（无选区时应用到当前聚焦段）"
+                          aria-label="添加编码"
                         >
-                          +编
+                          +
                         </button>
                         {onInspectCode && (
                           <button
                             type="button"
-                            className="micro-btn"
+                            className="micro-btn code-op-icon"
                             data-testid={`code-detail-btn-${node.code_id}`}
                             onClick={() => onInspectCode(node.code_id)}
                             title="打开单编码详情、代表案例与编码 Memo"
+                            aria-label="单编码详情"
                           >
-                            详
+                            ↗
                           </button>
                         )}
                         <button
                           type="button"
-                          className="micro-btn"
+                          className="micro-btn code-op-icon"
                           data-testid={`code-edit-btn-${node.code_id}`}
                           onClick={() => openEditor(node)}
                           title="编辑正式定义 / 颜色 / 拆分 / 合并（也可右键此行）"
+                          aria-label="编辑编码"
                         >
-                          编
+                          ✎
                         </button>
                       </span>
                     </div>

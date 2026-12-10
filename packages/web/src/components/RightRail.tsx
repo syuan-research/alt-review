@@ -184,6 +184,7 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
     const [tagFilterQuery, setTagFilterQuery] = useState("");
     const [tagsOverflow, setTagsOverflow] = useState(false);
     const tagScrollRef = React.useRef<HTMLDivElement | null>(null);
+    const tagGrabStartRef = React.useRef<{ y: number; dragged: boolean } | null>(null);
     const [selectedStagingIds, setSelectedStagingIds] = useState<Set<string>>(new Set());
     const [dismissedOpen, setDismissedOpen] = useState(false);
     const [agentActive, setAgentActive] = useState(false);
@@ -768,13 +769,43 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
                     type="button"
                     className="agent-cfg-fold-bar"
                     data-testid="all-code-filter-fold-bar"
+                    onPointerDown={(e) => {
+                      if (e.button !== 0) return;
+                      tagGrabStartRef.current = { y: e.clientY, dragged: false };
+                      e.currentTarget.setPointerCapture?.(e.pointerId);
+                    }}
+                    onPointerMove={(e) => {
+                      const st = tagGrabStartRef.current;
+                      if (!st || st.dragged) return;
+                      const dy = e.clientY - st.y;
+                      if (Math.abs(dy) >= 8) {
+                        st.dragged = true;
+                        if (dy < 0 && tagsExpanded) {
+                          setTagsExpanded(false);
+                          setTagFilterQuery("");
+                        } else if (dy > 0 && !tagsExpanded) {
+                          setTagsExpanded(true);
+                        }
+                      }
+                    }}
+                    onPointerUp={() => {
+                      const st = tagGrabStartRef.current;
+                      if (st && !st.dragged) {
+                        tagGrabStartRef.current = null;
+                      }
+                    }}
                     onClick={() => {
+                      if (tagGrabStartRef.current?.dragged) {
+                        tagGrabStartRef.current = null;
+                        return;
+                      }
+                      tagGrabStartRef.current = null;
                       setTagsExpanded((v) => {
                         if (v) setTagFilterQuery("");
                         return !v;
                       });
                     }}
-                    title={tagsExpanded ? "收起编码筛选条" : "展开查看全部编码"}
+                    title={tagsExpanded ? "点击或上拉收起编码筛选条" : "点击或下拉展开全部编码"}
                     aria-label={tagsExpanded ? "收起编码筛选条" : "展开查看全部编码"}
                   >
                     <span className="agent-cfg-fold-pill" />
@@ -789,58 +820,27 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
               </div>
             ) : (
               <div style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 16 }}>
-                {filteredAllAnnotations.map(({ quotation, coding }) => {
-                  const turn = targetFirstTurn(quotation.target, blockToTurn);
-                  return (
-                    <div
-                      key={coding.coding_id}
-                      className={`wc-note${activeQuotationId === quotation.quotation_id ? " active-note" : ""}`}
-                      style={{ cursor: "pointer" }}
-                      onMouseEnter={() => {
-                        if (turn !== null) onHoverTurn?.(turn);
-                      }}
-                      onMouseLeave={() => onHoverTurn?.(null)}
-                      onClick={() => {
-                        onFocusQuotation(quotation.quotation_id);
-                      }}
-                    >
-                      <div className="wc-chips" style={{ marginBottom: 3 }}>
-                        {coding.code_ids.length === 0 && (
-                          <span className="uncoded-pill">仅 Memo</span>
-                        )}
-                        {coding.code_ids.map((cid) => {
-                          const node = codeMap.get(cid);
-                          return (
-                            <span key={cid} className="chip">
-                              <span
-                                className="code-dot"
-                                style={{ background: node?.color || "var(--steel)" }}
-                              />
-                              <span>{node?.name ?? cid}</span>
-                            </span>
-                          );
-                        })}
-                      </div>
-                      {coding.memo && (
-                        <div style={{ fontSize: 12, color: "var(--ink-soft)", marginBottom: 3 }}>
-                          {coding.memo}
-                        </div>
-                      )}
-                      <div
-                        style={{ fontSize: 11, color: "var(--text-3)" }}
-                        title={
-                          quotation.target.kind === "text_span"
-                            ? quotation.target.exact
-                            : quotation.target.kind === "multi_span"
-                              ? quotation.target.segments.map((s) => s.exact).join(" … ")
-                              : undefined
-                        }
-                      >
-                        {describeQuotationTarget(quotation.target, blockToTurn)}
-                      </div>
-                    </div>
-                  );
-                })}
+                {filteredAllAnnotations.map((item) => (
+                  <MarginNoteCard
+                    key={item.coding.coding_id}
+                    item={item}
+                    codeMap={codeMap}
+                    blockToTurn={blockToTurn}
+                    activeQuotationId={activeQuotationId}
+                    isExemplar={exemplarQuotationIds?.has(item.quotation.quotation_id) ?? false}
+                    onFocusQuotation={onFocusQuotation}
+                    onUpdateCoding={onUpdateCoding}
+                    onDeleteCoding={onDeleteCoding}
+                    onCopyRef={onCopyQuotationRef}
+                    onStartTrim={onStartTrim}
+                    onSplitQuotation={onSplitQuotation}
+                    onAddExemplar={onAddExemplar}
+                    onInsertIntoMemo={onInsertIntoMemo}
+                    onHoverTurn={onHoverTurn}
+                    onDropCodeOnQuotation={onDropCodeOnQuotation}
+                    onOpenCodePicker={onOpenCodePicker}
+                  />
+                ))}
               </div>
             )}
 

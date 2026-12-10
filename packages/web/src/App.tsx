@@ -446,9 +446,18 @@ export const App: React.FC = () => {
     if (turnOutline.length === 0) return [];
     const colorsByTurn = new Map<number, string[]>();
     const aiByTurn = new Map<number, number>();
+    const firstTurnIdx = turnOutline[0].turn_idx;
+    const lastTurnIdx = turnOutline[turnOutline.length - 1].turn_idx;
 
     for (const { quotation, coding } of allAnnotations) {
       if (quotation.target.kind === "whole_source") continue;
+      if (quotation.target.kind === "block_range" && turnOutline.length > 1) {
+        const st = blockToTurn.get(quotation.target.start_block_id);
+        const en = blockToTurn.get(quotation.target.end_block_id);
+        if (st !== undefined && en !== undefined && Math.min(st, en) <= firstTurnIdx && Math.max(st, en) >= lastTurnIdx) {
+          continue;
+        }
+      }
       for (const t of turnOutline) {
         if (targetTouchesTurn(quotation.target, t.turn_idx, blockToTurn)) {
           const arr = colorsByTurn.get(t.turn_idx) ?? [];
@@ -967,6 +976,26 @@ export const App: React.FC = () => {
         await refreshLight(activeSlug, activeSourceId);
       } catch (err) {
         showToast(err instanceof Error ? err.message : "更新轨迹状态失败", true);
+      }
+    },
+    [activeSlug, activeSourceId, refreshLight, showToast],
+  );
+
+  const handleAssignSourceGroup = useCallback(
+    async (sourceId: string, group: string | null) => {
+      if (!activeSlug) return;
+      const trimmed = group && group.trim() ? group.trim() : null;
+      try {
+        const next = await api.updateSourceState(activeSlug, sourceId, {
+          fields: { group: trimmed },
+        });
+        if (sourceId === activeSourceId) {
+          setSourceMeta(next);
+        }
+        await refreshLight(activeSlug, activeSourceId);
+        showToast(trimmed ? `已移入分组「${trimmed}」` : "已移出分组");
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "更新分组失败", true);
       }
     },
     [activeSlug, activeSourceId, refreshLight, showToast],
@@ -2239,6 +2268,18 @@ export const App: React.FC = () => {
         setSearchOpen((v) => !v);
         return;
       }
+      if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+        if (e.key === "[" || e.code === "BracketLeft") {
+          e.preventDefault();
+          setLeft1Folded((v) => !v);
+          return;
+        }
+        if (e.key === "]" || e.code === "BracketRight") {
+          e.preventDefault();
+          setRightFolded((v) => !v);
+          return;
+        }
+      }
 
       const target = e.target as HTMLElement | null;
       const isTyping =
@@ -2427,6 +2468,7 @@ export const App: React.FC = () => {
         onOpenExportHtml={() => setExportHtmlOpen(true)}
         onOpenTrash={() => setTrashOpen(true)}
         onTrashSource={handleTrashSource}
+        onAssignSourceGroup={handleAssignSourceGroup}
         sources={summary?.sources ?? []}
         activeSourceId={activeSourceId}
         onSelectSource={(id) => {
@@ -2435,6 +2477,7 @@ export const App: React.FC = () => {
         }}
         turnOutline={liveTurnOutline}
         focusedTurn={focusedTurn}
+        isDocument={isCurrentDocument}
         onJumpTurn={jumpToTurn}
         aiEnabled={aiEnabled}
       />

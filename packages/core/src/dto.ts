@@ -50,6 +50,7 @@ export interface SourceListItemDto {
   title: string;
   harness: string;
   content_kind?: SourceContentKind;
+  group?: string | null;
   primary_model?: string | null;
   review_state: ReviewState;
   trashed_at?: string | null;

@@ -165,6 +165,8 @@ interface RenderCtx {
   canResize: boolean;
   onStartHandleDrag: (qid: string, edge: "start" | "end", e: React.PointerEvent<HTMLSpanElement>) => void;
   onClickQuotation: (quotationId: string, allQuotationIds?: string[], anchorRect?: DOMRect) => void;
+  scheduleMarkClick: (quotationId: string, allQuotationIds: string[], anchorRect: DOMRect) => void;
+  cancelMarkClick: () => void;
   onClickQuotationBadge?: (quotationId: string, anchorRect: DOMRect) => void;
   onDropCodeOnQuotation?: (quotationId: string, codeId: string, mode: "append" | "replace") => void;
 }
@@ -291,10 +293,17 @@ function renderSegmentMark(
         data-depth={depth}
         title={tipParts.join("\n")}
         onClick={(e) => {
+          if (e.detail >= 2) {
+            ctx.cancelMarkClick();
+            return;
+          }
           const sel = window.getSelection();
           if (sel && !sel.isCollapsed && sel.toString().trim()) return;
           e.stopPropagation();
-          ctx.onClickQuotation(primaryId, savedIds, e.currentTarget.getBoundingClientRect());
+          ctx.scheduleMarkClick(primaryId, savedIds, e.currentTarget.getBoundingClientRect());
+        }}
+        onDoubleClick={() => {
+          ctx.cancelMarkClick();
         }}
         onDragOver={(e) => {
           if (!ctx.onDropCodeOnQuotation) return;
@@ -442,12 +451,34 @@ export const MarkdownText: React.FC<HighlightedTextProps> = React.memo(
       end: number;
     } | null>(null);
     const cleanupDragRef = useRef<(() => void) | null>(null);
+    const markClickTimerRef = useRef<number | null>(null);
+
+    const cancelMarkClick = useCallback(() => {
+      if (markClickTimerRef.current !== null) {
+        window.clearTimeout(markClickTimerRef.current);
+        markClickTimerRef.current = null;
+      }
+    }, []);
+
+    const scheduleMarkClick = useCallback(
+      (qid: string, allQids: string[], rect: DOMRect) => {
+        cancelMarkClick();
+        markClickTimerRef.current = window.setTimeout(() => {
+          markClickTimerRef.current = null;
+          const sel = window.getSelection();
+          if (sel && !sel.isCollapsed && sel.toString().trim()) return;
+          onClickQuotation(qid, allQids, rect);
+        }, 220);
+      },
+      [cancelMarkClick, onClickQuotation],
+    );
 
     useEffect(() => {
       return () => {
         cleanupDragRef.current?.();
+        cancelMarkClick();
       };
-    }, []);
+    }, [cancelMarkClick]);
 
     const blocks = useMemo(() => parseMarkdownBlocks(text), [text]);
 
@@ -639,6 +670,8 @@ export const MarkdownText: React.FC<HighlightedTextProps> = React.memo(
       canResize: Boolean(onResizeQuotation),
       onStartHandleDrag: handleStartHandleDrag,
       onClickQuotation,
+      scheduleMarkClick,
+      cancelMarkClick,
       onClickQuotationBadge,
       onDropCodeOnQuotation,
     };

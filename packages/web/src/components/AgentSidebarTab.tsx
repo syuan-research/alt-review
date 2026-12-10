@@ -9,6 +9,7 @@ import {
 } from "../api.js";
 import { ArrowUpIcon, GearIcon, StopSquareIcon } from "./Icons.js";
 import { AgentMarkdown } from "./AgentMarkdown.js";
+import { useStickToBottom } from "../hooks/useStickToBottom.js";
 
 /** Alt Theory-style anti-jump textarea autosize: holds parent minHeight while measuring scrollHeight. */
 function autosizeTextarea(el: HTMLTextAreaElement | null) {
@@ -300,15 +301,52 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
   const [streamError, setStreamError] = useState<string | null>(null);
   const [newStagingHintCount, setNewStagingHintCount] = useState(0);
 
-  // Composer state
+  // Composer state + localStorage draft persistence (400ms debounce)
+  const draftStorageKey = projectSlug
+    ? `tc:agent-draft:${projectSlug}:${activeThreadId ?? "new"}`
+    : null;
   const [draft, setDraft] = useState("");
+  const draftRestoredKeyRef = useRef<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const cfgGrabStartRef = useRef<{ y: number; dragged: boolean } | null>(null);
+  const thinkDownPosRef = useRef<{ x: number; y: number } | null>(null);
   const [attachedRefs, setAttachedRefs] = useState<AgentEvidenceRefDto[]>([]);
   const [configOpen, setConfigOpen] = useState(false);
   const [modelValue, setModelValue] = useState("");
   const [effortValue, setEffortValue] = useState("");
   const [approvalMode, setApprovalMode] = useState("");
   const [visibility, setVisibility] = useState<"visible" | "background">("visible");
+
+  // Restore saved draft when switching project/thread
+  useEffect(() => {
+    draftRestoredKeyRef.current = draftStorageKey;
+    if (!draftStorageKey) {
+      setDraft("");
+      return;
+    }
+    try {
+      const saved = window.localStorage.getItem(draftStorageKey) ?? "";
+      setDraft(saved);
+    } catch {
+      // ignore storage errors
+    }
+  }, [draftStorageKey]);
+
+  // Persist draft with 400ms debounce
+  useEffect(() => {
+    if (!draftStorageKey || draftRestoredKeyRef.current !== draftStorageKey) return;
+    const key = draftStorageKey;
+    const val = draft;
+    const t = window.setTimeout(() => {
+      try {
+        if (val) window.localStorage.setItem(key, val);
+        else window.localStorage.removeItem(key);
+      } catch {
+        // ignore quota errors
+      }
+    }, 400);
+    return () => window.clearTimeout(t);
+  }, [draft, draftStorageKey]);
 
   // Auto-grow composer textarea smoothly up to CSS max-height, and re-measure on pane resize
   useEffect(() => {
@@ -335,7 +373,9 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
   }, [onTurnCompleted]);
 
   const streamAbortRef = useRef<AbortController | null>(null);
-  const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const { scrollRef: chatScrollRef, scrollToBottom } = useStickToBottom(
+    `${projectSlug ?? ""}:${activeThreadId ?? ""}`,
+  );
   const skipNextThreadLoadRef = useRef<string | null>(null);
   const activeRunIdRef = useRef<string | undefined>(undefined);
   const activeTurnIdRef = useRef<string | undefined>(undefined);
@@ -374,9 +414,12 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
     onActivityChange?.(running || pendingApprovals.length > 0 || Boolean(needsInput));
   }, [running, pendingApprovals.length, needsInput, onActivityChange]);
 
-  useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ block: "end" });
-  }, [messages.length, pendingApprovals.length, needsInput]);
+  const lastAssistantIdx = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].role === "assistant") return i;
+    }
+    return -1;
+  }, [messages]);
 
   // Abort active SSE stream on unmount or project change
   const abortStream = useCallback(() => {
@@ -870,10 +913,19 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
     }
 
     const refsToSend = attachedRefs;
+    const prevDraftKey = draftStorageKey;
     setDraft("");
+    if (prevDraftKey) {
+      try {
+        window.localStorage.removeItem(prevDraftKey);
+      } catch {
+        // ignore
+      }
+    }
     setAttachedRefs([]);
     setStreamError(null);
     setMessages((prev) => [...prev, { id: `u-${Date.now()}`, role: "user", text: text || "（查看附带证据）" }]);
+    window.requestAnimationFrame(() => scrollToBottom());
 
     const currentTurnId = activeTurnIdRef.current;
     const payload: Record<string, unknown> = {
@@ -903,6 +955,7 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
         }
       } catch (err) {
         setStreamError(err instanceof Error ? err.message : String(err));
+        if (text) setDraft((cur) => (cur ? cur : text));
       }
       return;
     }
@@ -963,6 +1016,7 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
       if (!ctrl.signal.aborted) {
         setRunning(false);
         setStreamError(err instanceof Error ? err.message : String(err));
+        if (text) setDraft((cur) => (cur ? cur : text));
       }
     }
   };
@@ -1194,8 +1248,33 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
             type="button"
             className="agent-cfg-fold-bar"
             data-testid="agent-config-fold-bar"
-            onClick={() => setConfigOpen(false)}
-            title="点击收起配置"
+            onPointerDown={(e) => {
+              if (e.button !== 0) return;
+              cfgGrabStartRef.current = { y: e.clientY, dragged: false };
+              e.currentTarget.setPointerCapture?.(e.pointerId);
+            }}
+            onPointerMove={(e) => {
+              const st = cfgGrabStartRef.current;
+              if (!st || st.dragged) return;
+              const dy = e.clientY - st.y;
+              if (dy <= -8) {
+                st.dragged = true;
+                setConfigOpen(false);
+              }
+            }}
+            onPointerUp={() => {
+              const st = cfgGrabStartRef.current;
+              if (st && !st.dragged) cfgGrabStartRef.current = null;
+            }}
+            onClick={() => {
+              if (cfgGrabStartRef.current?.dragged) {
+                cfgGrabStartRef.current = null;
+                return;
+              }
+              cfgGrabStartRef.current = null;
+              setConfigOpen(false);
+            }}
+            title="点击或上拉收起配置"
             aria-label="收起配置"
           >
             <span className="agent-cfg-fold-pill" />
@@ -1216,15 +1295,18 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
       )}
 
       {/* Conversation stream */}
-      <div className="agent-chat-scroll" data-testid="agent-chat-scroll">
+      <div className="agent-chat-scroll" ref={chatScrollRef} data-testid="agent-chat-scroll">
         {messages.length === 0 ? (
           <div style={{ fontSize: "var(--fs-xs)", color: "var(--text-3)", lineHeight: 1.6 }}>
             直接向本机 {selectedProvider === "alt-theory" ? "Alt Theory" : "Codex"} 提问当前轨迹、Codebook 或分析思路。
             Agent 若通过 <code>tracecraft</code> CLI 写入建议，回合结束后将自动同步到 Staging。
           </div>
         ) : (
-          messages.map((m) => (
-            <div key={m.id} className={`agent-msg agent-msg-${m.role}`}>
+          messages.map((m, idx) => (
+            <div
+              key={m.id}
+              className={`agent-msg agent-msg-${m.role}${idx === lastAssistantIdx ? " is-latest" : ""}`}
+            >
               <div className="agent-msg-role">
                 <span>
                   {m.role === "user" ? "你" : m.role === "assistant" ? (activeThread?.provider === "codex" ? "Codex" : "Alt Theory") : "系统"}
@@ -1249,13 +1331,32 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
               {m.thinking && (
                 <details className="agent-think-fold">
                   <summary>思考过程</summary>
-                  <div className="agent-think-body">{m.thinking}</div>
+                  <div
+                    className="agent-think-body"
+                    title="单击空白处可收起思考过程（拖动可正常选字）"
+                    onPointerDown={(e) => {
+                      thinkDownPosRef.current = { x: e.clientX, y: e.clientY };
+                    }}
+                    onClick={(e) => {
+                      const down = thinkDownPosRef.current;
+                      thinkDownPosRef.current = null;
+                      if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) return;
+                      const sel = window.getSelection();
+                      if (sel && !sel.isCollapsed && sel.toString().trim()) return;
+                      const target = e.target as HTMLElement | null;
+                      if (target?.closest("a, button, input, textarea, select")) return;
+                      const det = e.currentTarget.closest("details");
+                      if (det) det.open = false;
+                    }}
+                  >
+                    {m.thinking}
+                  </div>
                 </details>
               )}
               {m.tools && m.tools.length > 0 && (
                 <div className="agent-tools-line">
-                  {m.tools.map((t, idx) => (
-                    <span key={idx} className="agent-tool-pill">
+                  {m.tools.map((t, tIdx) => (
+                    <span key={tIdx} className="agent-tool-pill">
                       {t.name} {t.status === "running" ? "…" : "✓"}
                     </span>
                   ))}
@@ -1266,111 +1367,6 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
               </div>
             </div>
           ))
-        )}
-
-        {/* Live approval cards */}
-        {pendingApprovals.map((item) => (
-          <div key={String(item.request_id)} className="agent-approval-box" data-testid="agent-approval-box">
-            <div style={{ fontWeight: 560, fontSize: "var(--fs-xs)" }}>{item.title}</div>
-            {item.detail && <div className="agent-approval-detail">{item.detail}</div>}
-            {item.provider === "alt-theory" ? (
-              item.kind === "select" && item.options?.length ? (
-                <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 6 }}>
-                  {item.options.map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      className="micro-btn"
-                      onClick={() => void handleRespondApproval(item, { choice: opt.id })}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                  <button
-                    type="button"
-                    className="micro-btn"
-                    onClick={() => void handleRespondApproval(item, { decision: "cancel" })}
-                  >
-                    取消
-                  </button>
-                </div>
-              ) : item.kind === "input" ? (
-                <div style={{ display: "flex", gap: 4, marginTop: 6 }}>
-                  <input
-                    className="flat-input"
-                    value={approvalInputDraft}
-                    onChange={(e) => setApprovalInputDraft(e.target.value)}
-                    placeholder="输入回复…"
-                  />
-                  <button
-                    type="button"
-                    className="flat-btn primary"
-                    onClick={() => void handleRespondApproval(item, { text: approvalInputDraft })}
-                  >
-                    提交
-                  </button>
-                </div>
-              ) : (
-                <div style={{ display: "flex", gap: 6, marginTop: 6 }}>
-                  <button
-                    type="button"
-                    className="flat-btn primary"
-                    onClick={() => void handleRespondApproval(item, { accept: true })}
-                  >
-                    同意
-                  </button>
-                  <button
-                    type="button"
-                    className="flat-btn"
-                    onClick={() => void handleRespondApproval(item, { accept: false })}
-                  >
-                    拒绝
-                  </button>
-                </div>
-              )
-            ) : (
-              <div style={{ display: "flex", gap: 6, marginTop: 6 }}>
-                <button
-                  type="button"
-                  className="flat-btn primary"
-                  onClick={() => void handleRespondApproval(item, { decision: "accept" })}
-                >
-                  允许 (Accept)
-                </button>
-                <button
-                  type="button"
-                  className="flat-btn"
-                  onClick={() => void handleRespondApproval(item, { decision: "decline" })}
-                >
-                  拒绝 (Decline)
-                </button>
-              </div>
-            )}
-          </div>
-        ))}
-
-        {/* Alt Theory stopped needs_human_input reply */}
-        {needsInput && (
-          <form className="agent-approval-box" onSubmit={(e) => void handleSubmitNeedsInput(e)} data-testid="agent-human-input-box">
-            <div style={{ fontWeight: 560, fontSize: "var(--fs-xs)" }}>{needsInput.prompt}</div>
-            {!needsInput.settled ? (
-              <div style={{ fontSize: "var(--fs-xs)", color: "var(--text-3)", marginTop: 4 }}>
-                等待本轮停稳后再提交回复…
-              </div>
-            ) : (
-              <div style={{ display: "flex", gap: 4, marginTop: 6 }}>
-                <input
-                  className="flat-input"
-                  value={needsInputDraft}
-                  onChange={(e) => setNeedsInputDraft(e.target.value)}
-                  placeholder="回复 Agent 并继续…"
-                />
-                <button type="submit" className="flat-btn primary" disabled={!needsInputDraft.trim()}>
-                  继续
-                </button>
-              </div>
-            )}
-          </form>
         )}
 
         {newStagingHintCount > 0 && !aiEnabled && onRevealAiSuggestions && (
@@ -1388,9 +1384,115 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
             </button>
           </div>
         )}
-
-        <div ref={chatEndRef} />
       </div>
+
+      {/* Fixed ApprovalDock right above Composer (Alt Theory pattern: never lost in scrollback) */}
+      {(pendingApprovals.length > 0 || needsInput) && (
+        <div className="agent-approval-dock" data-testid="agent-approval-dock">
+          {pendingApprovals.map((item) => (
+            <div key={String(item.request_id)} className="agent-approval-box" data-testid="agent-approval-box">
+              <div style={{ fontWeight: 560, fontSize: "var(--fs-xs)" }}>{item.title}</div>
+              {item.detail && <pre className="agent-approval-detail">{item.detail}</pre>}
+              {item.provider === "alt-theory" ? (
+                item.kind === "select" && item.options?.length ? (
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 6 }}>
+                    {item.options.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        className="micro-btn"
+                        onClick={() => void handleRespondApproval(item, { choice: opt.id })}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      className="micro-btn"
+                      onClick={() => void handleRespondApproval(item, { decision: "cancel" })}
+                    >
+                      取消
+                    </button>
+                  </div>
+                ) : item.kind === "input" ? (
+                  <div style={{ display: "flex", gap: 4, marginTop: 6 }}>
+                    <input
+                      className="flat-input"
+                      value={approvalInputDraft}
+                      onChange={(e) => setApprovalInputDraft(e.target.value)}
+                      placeholder="输入回复…"
+                    />
+                    <button
+                      type="button"
+                      className="flat-btn primary"
+                      onClick={() => void handleRespondApproval(item, { text: approvalInputDraft })}
+                    >
+                      提交
+                    </button>
+                  </div>
+                ) : (
+                  <div style={{ display: "flex", gap: 6, marginTop: 6 }}>
+                    <button
+                      type="button"
+                      className="flat-btn primary"
+                      onClick={() => void handleRespondApproval(item, { accept: true })}
+                    >
+                      同意
+                    </button>
+                    <button
+                      type="button"
+                      className="flat-btn"
+                      onClick={() => void handleRespondApproval(item, { accept: false })}
+                    >
+                      拒绝
+                    </button>
+                  </div>
+                )
+              ) : (
+                <div style={{ display: "flex", gap: 6, marginTop: 6 }}>
+                  <button
+                    type="button"
+                    className="flat-btn primary"
+                    onClick={() => void handleRespondApproval(item, { decision: "accept" })}
+                  >
+                    允许 (Accept)
+                  </button>
+                  <button
+                    type="button"
+                    className="flat-btn"
+                    onClick={() => void handleRespondApproval(item, { decision: "decline" })}
+                  >
+                    拒绝 (Decline)
+                  </button>
+                </div>
+              )}
+            </div>
+          ))}
+
+          {needsInput && (
+            <form className="agent-approval-box" onSubmit={(e) => void handleSubmitNeedsInput(e)} data-testid="agent-human-input-box">
+              <div style={{ fontWeight: 560, fontSize: "var(--fs-xs)" }}>{needsInput.prompt}</div>
+              {!needsInput.settled ? (
+                <div style={{ fontSize: "var(--fs-xs)", color: "var(--text-3)", marginTop: 4 }}>
+                  等待本轮停稳后再提交回复…
+                </div>
+              ) : (
+                <div style={{ display: "flex", gap: 4, marginTop: 6 }}>
+                  <input
+                    className="flat-input"
+                    value={needsInputDraft}
+                    onChange={(e) => setNeedsInputDraft(e.target.value)}
+                    placeholder="回复 Agent 并继续…"
+                  />
+                  <button type="submit" className="flat-btn primary" disabled={!needsInputDraft.trim()}>
+                    继续
+                  </button>
+                </div>
+              )}
+            </form>
+          )}
+        </div>
+      )}
 
       {/* Alt Theory-style unified Composer box: auto-grow textarea + integrated inner action row */}
       <form className="agent-composer" onSubmit={(e) => void handleSend(e)}>

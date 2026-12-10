@@ -385,6 +385,77 @@ export function locateTextSpanInText(
     const end = rawIdxForNorm[chosen + normNeedle.length - 1] + 1;
     return { start, end };
   }
+
+  // Fallback 2: strip Markdown block prefixes (`- `, `* `, `+ `, `1. `, `# `, `> `) & inline syntax
+  // so raw-Markdown migrated exact spans (e.g. `- 让ai...` or `foo\n- bar`) anchor cleanly inside rendered DOM text.
+  const stripMdCompact = (raw: string): { norm: string; rawIdx: number[] } => {
+    let norm = "";
+    const rawIdx: number[] = [];
+    let lineStart = true;
+    for (let i = 0; i < raw.length; i++) {
+      const ch = raw[i];
+      if (ch === "\n" || ch === "\r") {
+        lineStart = true;
+        continue;
+      }
+      if (lineStart) {
+        const rest = raw.slice(i);
+        const fenceLine = rest.match(/^[ \t]*(?:`{3,}|~{3,})[^\r\n]*/);
+        if (fenceLine) {
+          i += fenceLine[0].length - 1;
+          lineStart = false;
+          continue;
+        }
+        const m = rest.match(/^[ \t]*(?:#{1,6}[ \t]+|(?:>[ \t]*)+|[-*+][ \t]+|\d+\.[ \t]+)/);
+        if (m) {
+          i += m[0].length - 1;
+          lineStart = false;
+          continue;
+        }
+        if (!/[ \t]/.test(ch)) lineStart = false;
+      }
+      if (ch === "`" || ch === "*" || ch === "_" || /\s/.test(ch)) continue;
+      norm += ch.toLowerCase();
+      rawIdx.push(i);
+    }
+    return { norm, rawIdx };
+  };
+
+  const mdHay = stripMdCompact(text);
+  const mdNeedle = stripMdCompact(target.exact).norm;
+  if (mdNeedle) {
+    const mdHits = findAll(mdHay.norm, mdNeedle);
+    if (mdHits.length > 0) {
+      const mdPref = stripMdCompact(target.prefix).norm;
+      const mdSuff = stripMdCompact(target.suffix).norm;
+      let best = mdHits[0];
+      let bestScore = -1;
+      let tied = false;
+      for (const h of mdHits) {
+        const s = contextScore(mdHay.norm, h, mdNeedle.length, mdPref, mdSuff);
+        if (s > bestScore) {
+          bestScore = s;
+          best = h;
+          tied = false;
+        } else if (s === bestScore) {
+          tied = true;
+        }
+      }
+      const chosen =
+        bestScore > 0 && !tied
+          ? best
+          : mdHits[
+              typeof target.occurrence === "number" &&
+              target.occurrence >= 0 &&
+              target.occurrence < mdHits.length
+                ? target.occurrence
+                : 0
+            ];
+      const start = mdHay.rawIdx[chosen];
+      const end = mdHay.rawIdx[chosen + mdNeedle.length - 1] + 1;
+      return { start, end };
+    }
+  }
   return null;
 }
 
