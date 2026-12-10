@@ -179,6 +179,14 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  // ---- WP-E Early-Exit Full-Text Search across local transcripts ----
+  const [fullTextMode, setFullTextMode] = useState(false);
+  const [fullTextResults, setFullTextResults] = useState<
+    Array<DiscoveredSessionDto & { match?: { block_id: string; turn_idx: number; snippet: string } }> | null
+  >(null);
+  const [fullTextLoading, setFullTextLoading] = useState(false);
+  const seenSessionsRef = useRef<Map<string, DiscoveredSessionDto>>(new Map());
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const loadDiscovered = useCallback(async () => {
@@ -186,6 +194,7 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({
     setErrorMsg(null);
     try {
       const res = await api.discoverLocalSessions(projectSlug, 60);
+      for (const s of res.sessions) seenSessionsRef.current.set(s.import_target, s);
       setHarnesses(res.harnesses);
       setSessions(res.sessions);
       if (res.sessions.length > 0) {
@@ -202,8 +211,48 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({
     void loadDiscovered();
   }, [loadDiscovered]);
 
+  // WP-E: Debounced, cancellable early-exit full-text search across local sessions
+  useEffect(() => {
+    if (tab !== "recent" || !fullTextMode || query.trim().length < 2) {
+      setFullTextResults(null);
+      setFullTextLoading(false);
+      return;
+    }
+    const ctrl = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setFullTextLoading(true);
+      setErrorMsg(null);
+      try {
+        const res = await api.searchLocalSessions(projectSlug, query.trim(), {
+          harness: harnessFilter,
+          limit: 40,
+          signal: ctrl.signal,
+        });
+        if (!ctrl.signal.aborted) {
+          for (const s of res.sessions) seenSessionsRef.current.set(s.import_target, s);
+          setFullTextResults(res.sessions);
+        }
+      } catch (err) {
+        if (!ctrl.signal.aborted) {
+          setErrorMsg(err instanceof Error ? err.message : "全文搜索失败");
+        }
+      } finally {
+        if (!ctrl.signal.aborted) setFullTextLoading(false);
+      }
+    }, 260);
+    return () => {
+      window.clearTimeout(timer);
+      ctrl.abort();
+    };
+  }, [tab, fullTextMode, query, harnessFilter, projectSlug]);
+
   // Visible list depending on active tab
-  const visibleSessions = useMemo(() => {
+  const visibleSessions = useMemo<
+    Array<DiscoveredSessionDto & { match?: { block_id: string; turn_idx: number; snippet: string } }>
+  >(() => {
+    if (tab === "recent" && fullTextMode && query.trim().length >= 2 && fullTextResults !== null) {
+      return fullTextResults;
+    }
     const base = tab === "recent" ? sessions : folderSessions;
     return base.filter((s) => {
       if (tab === "recent" && harnessFilter !== "all" && s.harness !== harnessFilter) {
@@ -221,7 +270,7 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({
       }
       return true;
     });
-  }, [tab, sessions, folderSessions, harnessFilter, query]);
+  }, [tab, fullTextMode, fullTextResults, sessions, folderSessions, harnessFilter, query]);
 
   const activeTabPool = tab === "recent" ? sessions : folderSessions;
   const activeItem = useMemo(
@@ -274,11 +323,19 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({
   // Targets to import when user hits the primary button
   const importQueue = useMemo(() => {
     if (checkedTargets.size > 0) {
-      const pool = [...sessions, ...folderSessions];
-      return pool.filter((s) => checkedTargets.has(s.import_target));
+      const lookup = new Map<string, DiscoveredSessionDto>(seenSessionsRef.current);
+      for (const s of [...sessions, ...(fullTextResults ?? []), ...folderSessions]) {
+        lookup.set(s.import_target, s);
+      }
+      const out: DiscoveredSessionDto[] = [];
+      for (const target of checkedTargets) {
+        const hit = lookup.get(target);
+        if (hit) out.push(hit);
+      }
+      return out;
     }
     return activeItem ? [activeItem] : [];
-  }, [checkedTargets, sessions, folderSessions, activeItem]);
+  }, [checkedTargets, sessions, fullTextResults, folderSessions, activeItem]);
 
   const includesAltTheory = useMemo(
     () => importQueue.some((s) => s.harness === "alt-theory" && s.has_marks),
@@ -414,8 +471,10 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({
     <div className="import-split">
       {/* Left list */}
       <div className="import-list">
-        {tab === "recent" && discoverLoading ? (
-          <div className="import-empty">正在扫描本机 Alt Theory / Codex / Antigravity / ZCode 对话…</div>
+        {tab === "recent" && (discoverLoading || fullTextLoading) ? (
+          <div className="import-empty">
+            {fullTextLoading ? "正在全文检索本机对话正文…" : "正在扫描本机 Alt Theory / Codex / Antigravity / ZCode 对话…"}
+          </div>
         ) : visibleSessions.length === 0 ? (
           <div className="import-empty">
             {tab === "recent"
@@ -456,6 +515,11 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({
                     <span className="import-time">{formatRelTime(item.updated_at)}</span>
                   </div>
                   <div className="import-row-title">{item.title}</div>
+                  {item.match?.snippet && (
+                    <div style={{ fontSize: 11, color: "var(--steel)", marginTop: 2, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      命中 #{item.match.turn_idx}：{item.match.snippet}
+                    </div>
+                  )}
                   <div className="import-row-sub">
                     {dirName && <span>{dirName}</span>}
                     {item.model && <span>· {item.model}</span>}
@@ -588,14 +652,24 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({
                 </button>
               ))}
             </div>
-            <div style={{ display: "flex", gap: 6, alignItems: "center", minWidth: 230 }}>
+            <div style={{ display: "flex", gap: 6, alignItems: "center", minWidth: 280 }}>
               <input
                 className="flat-input"
-                placeholder="搜标题、首轮内容或目录…"
+                placeholder={fullTextMode ? "全文搜消息正文（≥2 字符，自动早停）…" : "搜标题、首轮内容或目录…"}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 data-testid="import-search-input"
               />
+              <button
+                type="button"
+                className={`filter-chip${fullTextMode ? " active" : ""}`}
+                data-testid="import-fulltext-toggle"
+                onClick={() => setFullTextMode((v) => !v)}
+                title="开启后直接检索本机所有历史会话的正文内容（支持自动取消与早停）"
+                style={{ flexShrink: 0 }}
+              >
+                全文搜
+              </button>
               <button
                 type="button"
                 className="flat-btn"

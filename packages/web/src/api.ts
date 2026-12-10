@@ -42,6 +42,8 @@ import type {
   SourceMeta,
   SourceUpdatePolicy,
   SplitCodeRequest,
+  SplitQuotationInput,
+  SplitQuotationResult,
   TrashedSourcePolicy,
   UpdateMemoRequest,
   UpdateSourceStateRequest,
@@ -158,6 +160,58 @@ export interface UploadImportResultDto {
   errors: Array<{ file: string; error: string }>;
 }
 
+export interface SourceUpdateStatusDto {
+  source_id: string;
+  title: string;
+  harness: string;
+  import_target: string | null;
+  status: "updated" | "unchanged" | "inaccessible";
+  change?: "append" | "content_changed";
+  new_turns?: number;
+  reason?: string;
+}
+
+export type AgentProviderId = "alt-theory" | "codex";
+
+export interface AgentProviderInfoDto {
+  provider: AgentProviderId;
+  status: "ready" | "not_running" | "auth_error" | "unreachable";
+  capabilities?: Record<string, unknown>;
+  detail?: string;
+}
+
+export interface AgentEvidenceRefDto {
+  source_id: string;
+  turn_idx?: number;
+  quotation_id?: string;
+}
+
+export interface AgentThreadConfigDto {
+  model?: string | { provider: string; id: string };
+  reasoning_effort?: string;
+  approval_mode?: string;
+  visibility?: "visible" | "background";
+}
+
+export interface AgentThreadDto {
+  thread_id: string;
+  project_slug: string;
+  provider: AgentProviderId;
+  native_id: string;
+  title: string;
+  visibility: "visible" | "background";
+  updated_at: string;
+  evidence_refs: AgentEvidenceRefDto[];
+  config: AgentThreadConfigDto;
+}
+
+export interface AgentStartedRunDto {
+  run_id?: string;
+  turn_id?: string;
+  delivery: "started" | "steering" | "queued";
+  native: unknown;
+}
+
 const enc = encodeURIComponent;
 
 export const api = {
@@ -258,6 +312,27 @@ export const api = {
   discoverLocalSessions(slug: string, limit?: number): Promise<DiscoveryResponseDto> {
     const qs = limit ? `?limit=${limit}` : "";
     return request(`/api/projects/${enc(slug)}/import/discover${qs}`);
+  },
+  searchLocalSessions(
+    slug: string,
+    q: string,
+    opts?: { harness?: string; limit?: number; signal?: AbortSignal },
+  ): Promise<{
+    sessions: Array<
+      DiscoveredSessionDto & {
+        match?: { block_id: string; turn_idx: number; snippet: string };
+      }
+    >;
+  }> {
+    const sp = new URLSearchParams({ q });
+    if (opts?.harness && opts.harness !== "all") sp.set("harness", opts.harness);
+    if (opts?.limit) sp.set("limit", String(opts.limit));
+    return request(`/api/projects/${enc(slug)}/import/search?${sp.toString()}`, {
+      signal: opts?.signal,
+    });
+  },
+  checkSourceUpdates(slug: string): Promise<{ sources: SourceUpdateStatusDto[] }> {
+    return request(`/api/projects/${enc(slug)}/sources/check-updates`);
   },
   previewImportTarget(slug: string, target: string): Promise<ImportPreviewDto> {
     return request(`/api/projects/${enc(slug)}/import/preview?target=${enc(target)}`);
@@ -418,6 +493,39 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify({ target }),
     });
+  },
+  splitQuotation(
+    slug: string,
+    quotationId: string,
+    body: SplitQuotationInput,
+  ): Promise<SplitQuotationResult> {
+    return request(`/api/projects/${enc(slug)}/quotations/${enc(quotationId)}/split`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  },
+  undoSplitQuotation(
+    slug: string,
+    quotationId: string,
+    undoRecord: SplitQuotationResult["undo_record"],
+  ): Promise<{ quotation: Quotation; coding: Coding | null; removed_right_quotation_id: string }> {
+    return request(`/api/projects/${enc(slug)}/quotations/${enc(quotationId)}/undo-split`, {
+      method: "POST",
+      body: JSON.stringify(undoRecord),
+    });
+  },
+  exportProjectHtmlUrl(
+    slug: string,
+    opts?: { sources?: string[]; codes?: string[]; include_memos?: boolean; include_exemplars?: boolean; title?: string },
+  ): string {
+    const sp = new URLSearchParams();
+    if (opts?.sources?.length) sp.set("sources", opts.sources.join(","));
+    if (opts?.codes?.length) sp.set("codes", opts.codes.join(","));
+    if (opts?.include_memos === false) sp.set("include_memos", "false");
+    if (opts?.include_exemplars === false) sp.set("include_exemplars", "false");
+    if (opts?.title?.trim()) sp.set("title", opts.title.trim());
+    const qs = sp.toString();
+    return `/api/projects/${enc(slug)}/export-html${qs ? `?${qs}` : ""}`;
   },
   upsertCoding(
     slug: string,
@@ -615,6 +723,100 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     });
+  },
+
+  // Local Agent Bridge (Track F5)
+  listAgentProviders(projectSlug?: string): Promise<{ providers: AgentProviderInfoDto[] }> {
+    const qs = projectSlug ? `?project_slug=${enc(projectSlug)}` : "";
+    return request(`/api/agent/providers${qs}`);
+  },
+  listAgentThreads(
+    slug: string,
+    opts?: { discover?: boolean },
+  ): Promise<{
+    threads: AgentThreadDto[];
+    last_provider: AgentProviderId | null;
+    discovery_warning?: string;
+  }> {
+    const qs = opts?.discover ? "?discover=1" : "";
+    return request(`/api/projects/${enc(slug)}/agent/threads${qs}`);
+  },
+  createAgentThread(
+    slug: string,
+    body: {
+      provider: AgentProviderId;
+      title?: string;
+      evidence_refs?: AgentEvidenceRefDto[];
+      model?: string | { provider: string; id: string };
+      reasoning_effort?: string;
+      approval_mode?: string;
+      visibility?: "visible" | "background";
+    },
+  ): Promise<{ thread: AgentThreadDto }> {
+    return request(`/api/projects/${enc(slug)}/agent/threads`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  },
+  getAgentThread(
+    slug: string,
+    threadId: string,
+  ): Promise<{ thread: AgentThreadDto; state: Record<string, unknown> }> {
+    return request(`/api/projects/${enc(slug)}/agent/threads/${enc(threadId)}`);
+  },
+  stopAgentThread(
+    slug: string,
+    threadId: string,
+    runId?: string,
+  ): Promise<{ stopped: boolean }> {
+    return request(`/api/projects/${enc(slug)}/agent/threads/${enc(threadId)}/stop`, {
+      method: "POST",
+      body: JSON.stringify(runId ? { run_id: runId } : {}),
+    });
+  },
+  async respondAgentThread(
+    slug: string,
+    threadId: string,
+    body:
+      | { request_id: string | number; response: Record<string, unknown> }
+      | { run_id: string; text: string },
+  ): Promise<{ run?: AgentStartedRunDto }> {
+    const res = await fetch(
+      `/api/projects/${enc(slug)}/agent/threads/${enc(threadId)}/respond`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      },
+    );
+    if (!res.ok) {
+      let msg = `HTTP ${res.status}`;
+      try {
+        const errData = (await res.json()) as { error?: string };
+        if (errData?.error) msg = errData.error;
+      } catch {
+        // ignore
+      }
+      throw new ApiError(msg, res.status);
+    }
+    if (res.status === 204) return {};
+    return (await res.json()) as { run?: AgentStartedRunDto };
+  },
+  patchAgentThreadConfig(
+    slug: string,
+    threadId: string,
+    body: AgentThreadConfigDto,
+  ): Promise<{ thread: AgentThreadDto; state: Record<string, unknown> }> {
+    return request(`/api/projects/${enc(slug)}/agent/threads/${enc(threadId)}/config`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    });
+  },
+  agentMessageStreamUrl(slug: string, threadId: string): string {
+    return `/api/projects/${enc(slug)}/agent/threads/${enc(threadId)}/messages`;
+  },
+  agentEventStreamUrl(slug: string, threadId: string): string {
+    return `/api/projects/${enc(slug)}/agent/threads/${enc(threadId)}/events`;
   },
 };
 

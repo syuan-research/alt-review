@@ -606,11 +606,88 @@ try {
   await page.getByTestId("judge-slice-preview").waitFor();
   await page.getByTestId("judge-imbalance-warning").waitFor();
 
+  // 23. WP-G: Independent Dual-Trace Side-by-Side Reader (swap + independent right-pane undo)
+  await page.getByTestId("mode-dual-btn").click();
+  await page.getByTestId("dual-trace-reader").waitFor();
+  await page.getByTestId("dual-pane-left").waitFor();
+  await page.getByTestId("dual-pane-right").waitFor();
+  const initialLeftVal = await page.getByTestId("dual-select-left").inputValue();
+  const initialRightVal = await page.getByTestId("dual-select-right").inputValue();
+  await page.getByTestId("dual-swap-btn").click();
+  assert.equal(await page.getByTestId("dual-select-left").inputValue(), initialRightVal, "Dual swap must swap left source");
+  assert.equal(await page.getByTestId("dual-select-right").inputValue(), initialLeftVal, "Dual swap must swap right source");
+  // Code turn #1 inside right pane and verify right-pane-only Undo works cleanly
+  const rightPane = page.getByTestId("dual-pane-right");
+  await rightPane.locator(".turn-row").first().hover();
+  await rightPane.locator(".turn-row").first().getByRole("button", { name: "贴码" }).click({ force: true });
+  await page.getByTestId("code-picker-popover").getByText("强行折中回避立场").click();
+  await page.getByTestId("code-picker-save").click();
+  await page.getByTestId("code-picker-popover").waitFor({ state: "detached" });
+  await page.getByTestId("dual-undo-right").waitFor();
+  assert.equal(await page.getByTestId("dual-undo-left").count(), 0, "Left pane undo stack must remain independent");
+  await page.getByTestId("dual-undo-right").click();
+  await page.waitForFunction(() => !document.querySelector('[data-testid="dual-undo-right"]'));
+
+  // 24. WP-G: Per-Item Snapshot Diff & Cherry-Pick Modal
+  await page.getByTestId("mode-reader-btn").click();
+  await page.getByTestId("snapshot-btn").click();
+  await page.getByTestId("snapshot-popover").locator('[data-testid^="snapshot-diff-btn-"]').first().click();
+  await page.getByTestId("snapshot-diff-modal").waitFor();
+  await page.getByTestId("snapshot-diff-tab-codes").click();
+  await page.getByTestId("snapshot-diff-tab-memos").click();
+  await page.getByTestId("snapshot-diff-tab-codings").click();
+  await page.getByTestId("snapshot-cherry-pick-btn").click();
+  await page.getByTestId("snapshot-diff-modal").waitFor({ state: "detached" });
+
+  // 25. WP-F Frontend: In-place Split Quotation + Undo, and Offline HTML Export
+  await page.getByTestId("tab-focus").click();
+  await page.locator("#turn-2").click();
+  const splitBtn = page.getByTestId(`split-btn-${outerQid}`);
+  assert.ok((await splitBtn.count()) > 0, "Split button must render for text_span quotation");
+  const beforeQuots = store.listQuotations(project.slug).length;
+  await splitBtn.first().click();
+  await page.getByTestId(`split-form-${outerQid}`).waitFor();
+  await page.getByTestId(`split-confirm-${outerQid}`).click();
+  await page.waitForFunction(
+    async ({ slug, expected }) => {
+      const res = await fetch(`/api/projects/${slug}/annotations`);
+      const data = await res.json();
+      return Array.isArray(data.quotations) && data.quotations.length >= expected;
+    },
+    { slug: project.slug, expected: beforeQuots + 1 },
+  );
+  await page.getByTestId("undo-btn").click();
+  await page.waitForFunction(
+    async ({ slug, expected }) => {
+      const res = await fetch(`/api/projects/${slug}/annotations`);
+      const data = await res.json();
+      return Array.isArray(data.quotations) && data.quotations.length === expected;
+    },
+    { slug: project.slug, expected: beforeQuots },
+  );
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByTestId("export-html-btn").click(),
+  ]);
+  assert.ok(download.suggestedFilename().endsWith(".html"), "Offline HTML export must download .html");
+
+  // 26. Track F5 Right-Rail Local Agent Tab & WP-E Batch Check Updates
+  await page.getByTestId("tab-agent").click();
+  await page.getByTestId("agent-sidebar-tab").waitFor();
+  await page.getByTestId("agent-provider-alt-theory").waitFor();
+  await page.getByTestId("agent-provider-codex").waitFor();
+  await page.getByTestId("agent-config-toggle").click();
+  await page.getByTestId("agent-visibility-select").waitFor();
+  await page.getByTestId("agent-attach-context-btn").click();
+  await page.locator(".agent-ref-chip").first().waitFor();
+  await page.getByTestId("check-updates-btn").click();
+  await page.waitForTimeout(250);
+
   assert.equal(consoleErrors.length, 0, `Console errors: ${consoleErrors.join("; ")}`);
   assert.equal(pageErrors.length, 0, `Page errors: ${pageErrors.join("; ")}`);
   assert.equal(dialogEvents.length, 0, `Browser dialogs triggered: ${dialogEvents.join("; ")}`);
 
-  console.log("WP4 + WP-B + WP-C + WP-D Playwright E2E: ALL 22 ASSERTION GROUPS PASSED (0 console/page/dialog errors).");
+  console.log("WP4 + WP-B..G + Track F5 Playwright E2E: ALL 26 ASSERTION GROUPS PASSED (0 console/page/dialog errors).");
 } finally {
   await browser.close();
   server.close();

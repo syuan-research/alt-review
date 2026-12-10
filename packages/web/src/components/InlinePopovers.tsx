@@ -398,6 +398,7 @@ interface SnapshotPopoverProps {
   onSaveSnapshot: (name: string, note: string) => Promise<void>;
   onRestoreSnapshot: (snapshotId: string) => Promise<void>;
   onDiffSnapshot: (snapshotId: string) => Promise<SnapshotDiffDto>;
+  onOpenDiffModal?: (snapshot: SnapshotMeta) => void;
 }
 
 export const SnapshotPopover: React.FC<SnapshotPopoverProps> = ({
@@ -407,6 +408,7 @@ export const SnapshotPopover: React.FC<SnapshotPopoverProps> = ({
   onSaveSnapshot,
   onRestoreSnapshot,
   onDiffSnapshot,
+  onOpenDiffModal,
 }) => {
   const [name, setName] = useState("");
   const [note, setNote] = useState("");
@@ -515,12 +517,18 @@ export const SnapshotPopover: React.FC<SnapshotPopoverProps> = ({
                 <button
                   type="button"
                   className="micro-btn"
+                  data-testid={`snapshot-diff-btn-${s.snapshot_id}`}
                   onClick={async () => {
+                    if (onOpenDiffModal) {
+                      onOpenDiffModal(s);
+                      onClose();
+                      return;
+                    }
                     const res = await onDiffSnapshot(s.snapshot_id);
                     setDiff(res);
                   }}
                 >
-                  对比
+                  对比/挑回
                 </button>
                 {confirmRestoreId === s.snapshot_id ? (
                   <button

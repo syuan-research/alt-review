@@ -11,7 +11,9 @@ import type {
   OpenFields,
   QuotationTarget,
   ResolvedStagingItem,
+  SplitQuotationInput,
 } from "@tracecraft/core";
+import { AgentSidebarTab } from "./AgentSidebarTab.js";
 import { ChevronIcon, ThumbDownIcon, ThumbUpIcon } from "./Icons.js";
 import { ResizableRail } from "./ResizableRail.js";
 import {
@@ -26,9 +28,14 @@ import {
   targetTouchesTurn,
 } from "../utils.js";
 
-export type RightTab = "focus" | "criteria" | "all";
+export type RightTab = "focus" | "criteria" | "all" | "agent";
 
 interface RightRailProps {
+  projectSlug?: string | null;
+  activeSourceId?: string | null;
+  activeSourceTitle?: string | null;
+  onAgentTurnCompleted?: () => Promise<void>;
+  onToast?: (msg: string) => void;
   folded: boolean;
   onFoldChange: (folded: boolean) => void;
   width: number;
@@ -55,6 +62,7 @@ interface RightRailProps {
   onDeleteCoding: (codingId: string) => Promise<void>;
   onCopyQuotationRef?: (item: TurnAnnotationItem) => void;
   onStartTrim?: (quotationId: string) => void;
+  onSplitQuotation?: (quotationId: string, input: SplitQuotationInput) => Promise<void>;
   onAddExemplar?: (quotationId: string, codeId: string, role: ExemplarRole, rationale: string) => Promise<void>;
   onOpenCodePicker: (
     target: QuotationTarget,
@@ -83,6 +91,11 @@ interface RightRailProps {
 
 export const RightRail: React.FC<RightRailProps> = React.memo(
   ({
+    projectSlug = null,
+    activeSourceId = null,
+    activeSourceTitle = null,
+    onAgentTurnCompleted,
+    onToast,
     folded,
     onFoldChange,
     width,
@@ -106,6 +119,7 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
     onDeleteCoding,
     onCopyQuotationRef,
     onStartTrim,
+    onSplitQuotation,
     onAddExemplar,
     onOpenCodePicker,
     onApproveStaging,
@@ -130,6 +144,11 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
     const [allCodeFilter, setAllCodeFilter] = useState<string>("");
     const [selectedStagingIds, setSelectedStagingIds] = useState<Set<string>>(new Set());
     const [dismissedOpen, setDismissedOpen] = useState(false);
+    const [agentActive, setAgentActive] = useState(false);
+    const [agentMounted, setAgentMounted] = useState(activeTab === "agent");
+    React.useEffect(() => {
+      if (activeTab === "agent") setAgentMounted(true);
+    }, [activeTab]);
 
     const alignmentByCrit = useMemo(() => {
       const m = new Map<string, { pass: number; fail: number }>();
@@ -278,6 +297,17 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
             全部
             {aiEnabled && pendingStaging.length > 0 ? ` (${pendingStaging.length})` : ""}
           </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "agent"}
+            className={`r-tab${activeTab === "agent" ? " active" : ""}`}
+            onClick={() => onTabChange("agent")}
+            data-testid="tab-agent"
+          >
+            Agent
+            {agentActive && <span className="agent-tab-dot" title="本机 Agent 运行中或等待审批" />}
+          </button>
         </div>
 
         {/* ==================== TAB 1: FOCUS MARGIN NOTES ==================== */}
@@ -334,6 +364,7 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
                         onDeleteCoding={onDeleteCoding}
                         onCopyRef={onCopyQuotationRef}
                         onStartTrim={onStartTrim}
+                        onSplitQuotation={onSplitQuotation}
                         onAddExemplar={onAddExemplar}
                         onOpenCodePicker={onOpenCodePicker}
                       />
@@ -717,6 +748,31 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
                 </div>
               </>
             )}
+          </div>
+        )}
+
+        {/* ==================== TAB 4: LOCAL AGENT BRIDGE (TRACK F5) ==================== */}
+        {/* Keep mounted once opened so switching tabs never aborts live SSE runs or clears draft */}
+        {agentMounted && (
+          <div
+            style={{
+              display: activeTab === "agent" ? "flex" : "none",
+              flexDirection: "column",
+              flex: 1,
+              minHeight: 0,
+              overflow: "hidden",
+            }}
+          >
+            <AgentSidebarTab
+              projectSlug={projectSlug}
+              activeSourceId={activeSourceId}
+              activeSourceTitle={activeSourceTitle}
+              focusedTurn={focusedTurn}
+              activeQuotationId={activeQuotationId}
+              onTurnCompleted={onAgentTurnCompleted ?? (async () => {})}
+              onToast={onToast ?? (() => {})}
+              onActivityChange={setAgentActive}
+            />
           </div>
         )}
       </ResizableRail>

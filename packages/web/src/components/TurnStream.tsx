@@ -11,6 +11,7 @@ import type {
   ResolvedStagingItem,
   SourceBlockPreviewDto,
   SourceMeta,
+  SplitQuotationInput,
   TextSpanTarget,
 } from "@tracecraft/core";
 import { ChevronIcon, FocusMarkerIcon, SparkleIcon, ThumbDownIcon, ThumbUpIcon } from "./Icons.js";
@@ -42,6 +43,7 @@ interface InlineNoteCardProps {
   onDeleteCoding: (codingId: string) => Promise<void>;
   onCopyRef?: (item: TurnAnnotationItem) => void;
   onStartTrim?: (quotationId: string) => void;
+  onSplitQuotation?: (quotationId: string, input: SplitQuotationInput) => Promise<void>;
   onAddExemplar?: (quotationId: string, codeId: string, role: ExemplarRole, rationale: string) => Promise<void>;
   onOpenCodePicker: (target: QuotationTarget, existingQuotationId: string, anchorRect: DOMRect) => void;
 }
@@ -57,6 +59,7 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
     onDeleteCoding,
     onCopyRef,
     onStartTrim,
+    onSplitQuotation,
     onAddExemplar,
     onOpenCodePicker,
   }) => {
@@ -70,6 +73,25 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
     const [exCodeId, setExCodeId] = useState("");
     const [exRole, setExRole] = useState<ExemplarRole>("typical");
     const [exRationale, setExRationale] = useState("");
+    const [splitting, setSplitting] = useState(false);
+    const [splitIdx, setSplitIdx] = useState(0);
+    const [splitPolicy, setSplitPolicy] = useState<"duplicate" | "keep_left" | "keep_right">("duplicate");
+    const [splitBeforeBlockId, setSplitBeforeBlockId] = useState("");
+    const [splitBusy, setSplitBusy] = useState(false);
+    const validTextSplitOffsets = useMemo(() => {
+      if (quotation.target.kind !== "text_span") return [];
+      const exact = quotation.target.exact;
+      const offsets: number[] = [];
+      for (let i = 1; i < exact.length; i++) {
+        // Never cut inside a UTF-16 surrogate pair
+        if (/[\uD800-\uDBFF][\uDC00-\uDFFF]/.test(exact.slice(i - 1, i + 1))) continue;
+        if (!exact.slice(0, i).trim() || !exact.slice(i).trim()) continue;
+        offsets.push(i);
+      }
+      return offsets;
+    }, [quotation.target]);
+    const activeSplitOffset =
+      validTextSplitOffsets[Math.min(splitIdx, Math.max(0, validTextSplitOffsets.length - 1))] ?? 1;
     const activeCodesList = useMemo(
       () => Array.from(codeMap.values()).filter((c) => !c.merged_into),
       [codeMap],
@@ -311,9 +333,129 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
           </form>
         )}
 
+        {splitting && onSplitQuotation && (quotation.target.kind === "text_span" || quotation.target.kind === "block_range") && (
+          <form
+            data-testid={`split-form-${quotation.quotation_id}`}
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (splitBusy) return;
+              setSplitBusy(true);
+              try {
+                if (quotation.target.kind === "text_span") {
+                  if (validTextSplitOffsets.length === 0) return;
+                  await onSplitQuotation(quotation.quotation_id, {
+                    split_offset: activeSplitOffset,
+                    coding_policy: splitPolicy,
+                  });
+                } else if (quotation.target.kind === "block_range" && splitBeforeBlockId) {
+                  await onSplitQuotation(quotation.quotation_id, {
+                    split_before_block_id: splitBeforeBlockId,
+                    coding_policy: splitPolicy,
+                  });
+                }
+                setSplitting(false);
+              } catch {
+                // Error toast is already surfaced by parent handler; keep form open for adjustment
+              } finally {
+                setSplitBusy(false);
+              }
+            }}
+            style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 6, padding: 7, borderRadius: 4, background: "var(--canvas)", border: "1px solid var(--hairline-soft)" }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {quotation.target.kind === "text_span" ? (
+              <>
+                <div style={{ fontSize: 11, color: "var(--text-2)", lineHeight: 1.5, wordBreak: "break-word" }}>
+                  <span style={{ background: "rgba(95,125,90,0.16)", padding: "0 2px" }}>
+                    {quotation.target.exact.slice(0, activeSplitOffset)}
+                  </span>
+                  <span style={{ color: "var(--c-red)", fontWeight: 700, padding: "0 2px" }}>|</span>
+                  <span style={{ background: "rgba(70,106,148,0.16)", padding: "0 2px" }}>
+                    {quotation.target.exact.slice(activeSplitOffset)}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={Math.max(0, validTextSplitOffsets.length - 1)}
+                  value={Math.min(splitIdx, Math.max(0, validTextSplitOffsets.length - 1))}
+                  onChange={(e) => setSplitIdx(Number(e.target.value))}
+                  data-testid={`split-offset-slider-${quotation.quotation_id}`}
+                />
+              </>
+            ) : (
+              <label style={{ fontSize: 11, color: "var(--text-2)", display: "flex", flexDirection: "column", gap: 3 }}>
+                <span>从该块前拆开（右侧起块）：</span>
+                <select
+                  className="flat-select"
+                  value={splitBeforeBlockId}
+                  onChange={(e) => setSplitBeforeBlockId(e.target.value)}
+                >
+                  {(() => {
+                    const target = quotation.target;
+                    const ids = Array.from(blockToTurn.keys());
+                    const sIdx = ids.indexOf(target.start_block_id);
+                    const eIdx = ids.indexOf(target.end_block_id);
+                    const candidates = sIdx >= 0 && eIdx > sIdx ? ids.slice(sIdx + 1, eIdx + 1) : [];
+                    return candidates.map((bid) => (
+                      <option key={bid} value={bid}>
+                        #T{blockToTurn.get(bid)} · {bid}
+                      </option>
+                    ));
+                  })()}
+                </select>
+              </label>
+            )}
+            <div style={{ display: "flex", gap: 4, alignItems: "center" }}>
+              <select
+                className="flat-select"
+                style={{ flex: 1 }}
+                value={splitPolicy}
+                onChange={(e) => setSplitPolicy(e.target.value as "duplicate" | "keep_left" | "keep_right")}
+                data-testid={`split-policy-${quotation.quotation_id}`}
+              >
+                <option value="duplicate">两边都保留编码</option>
+                <option value="keep_left">仅左半保留编码</option>
+                <option value="keep_right">仅右半保留编码</option>
+              </select>
+              <button type="button" className="flat-btn" onClick={() => setSplitting(false)}>
+                取消
+              </button>
+              <button type="submit" className="flat-btn primary" disabled={splitBusy} data-testid={`split-confirm-${quotation.quotation_id}`}>
+                {splitBusy ? "拆分中…" : "确认拆分"}
+              </button>
+            </div>
+          </form>
+        )}
+
         <div className="wc-foot">
           <span>{describeQuotationTarget(quotation.target, blockToTurn)}</span>
           <div style={{ display: "inline-flex", gap: 6 }}>
+            {onSplitQuotation &&
+              ((quotation.target.kind === "text_span" && validTextSplitOffsets.length > 0) ||
+                (quotation.target.kind === "block_range" &&
+                  quotation.target.start_block_id !== quotation.target.end_block_id)) && (
+                <button
+                  type="button"
+                  className="micro-btn"
+                  data-testid={`split-btn-${quotation.quotation_id}`}
+                  title="将此片段原地拆分为两段独立 Quotation（支持 u 撤销）"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (quotation.target.kind === "text_span") {
+                      setSplitIdx(Math.floor(validTextSplitOffsets.length / 2));
+                    } else if (quotation.target.kind === "block_range") {
+                      const ids = Array.from(blockToTurn.keys());
+                      const sIdx = ids.indexOf(quotation.target.start_block_id);
+                      const eIdx = ids.indexOf(quotation.target.end_block_id);
+                      if (sIdx >= 0 && eIdx > sIdx) setSplitBeforeBlockId(ids[sIdx + 1]);
+                    }
+                    setSplitting((v) => !v);
+                  }}
+                >
+                  拆分
+                </button>
+              )}
             {onAddExemplar && activeCodesList.length > 0 && (
               <button
                 type="button"
@@ -666,6 +808,7 @@ BlockView.displayName = "BlockView";
 /* ==================== MEMOIZED TURN ROW ==================== */
 
 interface TurnRowProps {
+  idPrefix?: string;
   turn: TurnGroup;
   prevModel: string | null;
   focused: boolean;
@@ -688,6 +831,7 @@ interface TurnRowProps {
   onToggleMultiSelect: (turnIdx: number, shiftKey: boolean) => void;
   onClickQuotation: (qid: string, allQids?: string[], anchorRect?: DOMRect) => void;
   onStartTrim?: (quotationId: string) => void;
+  onSplitQuotation?: (quotationId: string, input: SplitQuotationInput) => Promise<void>;
   onAddExemplar?: (quotationId: string, codeId: string, role: ExemplarRole, rationale: string) => Promise<void>;
   appendMarker?: { added_at: string; added_blocks: number } | null;
   onOpenCodePicker: (target: QuotationTarget, existingQuotationId: string | null, anchorRect: DOMRect) => void;
@@ -705,6 +849,7 @@ interface TurnRowProps {
 
 export const TurnRow: React.FC<TurnRowProps> = React.memo(
   ({
+    idPrefix = "",
     turn,
     prevModel,
     focused,
@@ -727,6 +872,7 @@ export const TurnRow: React.FC<TurnRowProps> = React.memo(
     onToggleMultiSelect,
     onClickQuotation,
     onStartTrim,
+    onSplitQuotation,
     onAddExemplar,
     appendMarker,
     onOpenCodePicker,
@@ -785,7 +931,7 @@ export const TurnRow: React.FC<TurnRowProps> = React.memo(
           </div>
         )}
         <div
-          id={`turn-${turn.turn_idx}`}
+          id={`${idPrefix}turn-${turn.turn_idx}`}
           data-turn-idx={turn.turn_idx}
           className={`turn-row${dimmed ? " dimmed" : ""}`}
         >
@@ -939,6 +1085,7 @@ export const TurnRow: React.FC<TurnRowProps> = React.memo(
                 onDeleteCoding={onDeleteCoding}
                 onCopyRef={onCopyQuotationRef}
                 onStartTrim={onStartTrim}
+                onSplitQuotation={onSplitQuotation}
                 onAddExemplar={onAddExemplar}
                 onOpenCodePicker={onOpenCodePicker}
               />

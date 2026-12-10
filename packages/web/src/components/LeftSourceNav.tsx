@@ -16,6 +16,10 @@ interface LeftSourceNavProps {
   onSelectProject: (slug: string) => void;
   onCreateProject: (name: string) => Promise<void>;
   onOpenImport: () => void;
+  onCheckUpdates?: () => Promise<void>;
+  checkingUpdates?: boolean;
+  changedSourceIds?: ReadonlySet<string>;
+  onSyncChangedSource?: (source: SourceListItemDto) => void;
   onOpenTrash?: () => void;
   onTrashSource?: (source: SourceListItemDto) => Promise<void>;
   sources: SourceListItemDto[];
@@ -38,6 +42,10 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
     onSelectProject,
     onCreateProject,
     onOpenImport,
+    onCheckUpdates,
+    checkingUpdates = false,
+    changedSourceIds,
+    onSyncChangedSource,
     onOpenTrash,
     onTrashSource,
     sources,
@@ -121,6 +129,18 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
               >
                 导入
               </button>
+              {onCheckUpdates && (
+                <button
+                  type="button"
+                  className="micro-btn"
+                  data-testid="check-updates-btn"
+                  disabled={!activeSlug || checkingUpdates}
+                  onClick={() => void onCheckUpdates()}
+                  title="检查已导入会话的本机原始文件是否有新轮次"
+                >
+                  {checkingUpdates ? "检查中…" : "检更新"}
+                </button>
+              )}
               {onOpenTrash && (
                 <button
                   type="button"
@@ -248,6 +268,27 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
                       {statusGlyph}
                     </span>
                     <span className="lbl">{src.title}</span>
+                    {changedSourceIds?.has(src.source_id) && (
+                      <button
+                        type="button"
+                        className="micro-btn"
+                        data-testid={`nav-sync-${src.source_id}`}
+                        style={{
+                          fontSize: 10,
+                          padding: "0 4px",
+                          color: "var(--steel)",
+                          borderColor: "var(--steel)",
+                          flexShrink: 0,
+                        }}
+                        title="原始文件有更新，点击安全同步续聊"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onSyncChangedSource?.(src);
+                        }}
+                      >
+                        有更新
+                      </button>
+                    )}
                     {src.needs_drift_rereview && (
                       <span
                         title="存在拆分/漂移后待复核编码"

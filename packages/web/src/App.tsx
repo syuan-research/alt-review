@@ -22,6 +22,7 @@ import type {
   SourceListItemDto,
   SourceMeta,
   SourceUpdatePolicy,
+  SplitQuotationInput,
   TextSpanTarget,
   TrashedSourcePolicy,
   TurnOutlineEntry,
@@ -29,7 +30,9 @@ import type {
 import { api, isImportConflictError } from "./api.js";
 import { AnalysisSheet } from "./components/AnalysisSheet.js";
 import { CodeDetailPanel } from "./components/CodeDetailPanel.js";
+import { DualTraceReader } from "./components/DualTraceReader.js";
 import { MemoWorkspace } from "./components/MemoWorkspace.js";
+import { SnapshotDiffModal } from "./components/SnapshotDiffModal.js";
 import { SnapshotRestoreReportModal, TrashDrawer } from "./components/TrashDrawer.js";
 import { useReadingPosition } from "./hooks/useReadingPosition.js";
 import {
@@ -111,11 +114,15 @@ export const App: React.FC = () => {
   const [rightFolded, setRightFolded] = useState(false);
   const [rightWidth, setRightWidth] = useState(314);
   const [rightTab, setRightTab] = useState<RightTab>("focus");
-  const [centerMode, setCenterMode] = useState<"reader" | "sheet" | "memo" | "code">("reader");
+  const [centerMode, setCenterMode] = useState<"reader" | "dual" | "sheet" | "memo" | "code">("reader");
   const [activeMemoId, setActiveMemoId] = useState<string | null>(null);
   const [inspectedCodeId, setInspectedCodeId] = useState<string | null>(null);
   const [trashOpen, setTrashOpen] = useState(false);
   const [snapshotRestoreReport, setSnapshotRestoreReport] = useState<RestoreSnapshotResult | null>(null);
+  const [diffModalSnapshot, setDiffModalSnapshot] = useState<SnapshotMeta | null>(null);
+  const [checkingBatchUpdates, setCheckingBatchUpdates] = useState(false);
+  const [changedSourcePaths, setChangedSourcePaths] = useState<Map<string, string>>(new Map());
+  const changedSourceIds = useMemo(() => new Set(changedSourcePaths.keys()), [changedSourcePaths]);
 
   const [scanAllMargin, setScanAllMargin] = useState(false);
   // AI layer OFF by default -> zero AI visual presence when off!
@@ -558,6 +565,7 @@ export const App: React.FC = () => {
       setFilterCodeId(null);
       setInspectedCodeId(null);
       setActiveMemoId(null);
+      setChangedSourcePaths(new Map());
       setCenterMode((m) => (m === "code" ? "reader" : m));
       pollEtagRef.current = null;
       pollBlocksEtagRef.current = null;
@@ -1504,6 +1512,125 @@ export const App: React.FC = () => {
     [showToast],
   );
 
+  const handleSplitQuotation = useCallback(
+    async (quotationId: string, input: SplitQuotationInput) => {
+      if (!activeSlug) return;
+      const slug = activeSlug;
+      try {
+        const res = await api.splitQuotation(slug, quotationId, input);
+        pushUndo({
+          label: "拆分片段",
+          undo: async () => {
+            await api.undoSplitQuotation(slug, res.undo_record.quotation.quotation_id, res.undo_record);
+            await refreshLight(slug, activeSourceId);
+          },
+        });
+        await refreshLight(slug, activeSourceId);
+        showToast("已拆分为两段独立片段（按 u 可撤销）");
+      } catch (err) {
+        showToast(`拆分片段失败：${err instanceof Error ? err.message : String(err)}`, true);
+        throw err;
+      }
+    },
+    [activeSlug, activeSourceId, pushUndo, refreshLight, showToast],
+  );
+
+  const handleExportHtml = useCallback(async () => {
+    if (!activeSlug) return;
+    try {
+      const res = await fetch(api.exportProjectHtmlUrl(activeSlug));
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const html = await res.text();
+      const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${activeSlug}-tracecraft.html`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      showToast(`已导出单文件离线 HTML（${activeSlug}-tracecraft.html）`);
+    } catch (err) {
+      showToast(`导出 HTML 失败：${err instanceof Error ? err.message : String(err)}`, true);
+    }
+  }, [activeSlug, showToast]);
+
+  const activeSlugRef = useRef<string | null>(activeSlug);
+  useEffect(() => {
+    activeSlugRef.current = activeSlug;
+  }, [activeSlug]);
+
+  const handleBatchCheckSourceUpdates = useCallback(async () => {
+    if (!activeSlug || checkingBatchUpdates) return;
+    const reqSlug = activeSlug;
+    setCheckingBatchUpdates(true);
+    try {
+      const res = await api.checkSourceUpdates(reqSlug);
+      if (activeSlugRef.current !== reqSlug) return;
+      const updated = res.sources.filter((s) => s.status === "updated" && Boolean(s.import_target));
+      const next = new Map<string, string>();
+      for (const s of updated) {
+        if (s.import_target) next.set(s.source_id, s.import_target);
+      }
+      setChangedSourcePaths(next);
+      if (updated.length === 0) {
+        showToast(`已检查 ${res.sources.length} 条会话，全部与本机原始文件一致`);
+      } else {
+        showToast(`发现 ${updated.length} 条会话的原始文件有更新（点击列表中的「有更新」同步）`);
+      }
+    } catch (err) {
+      if (activeSlugRef.current === reqSlug) {
+        showToast(`检查更新失败：${err instanceof Error ? err.message : String(err)}`, true);
+      }
+    } finally {
+      setCheckingBatchUpdates(false);
+    }
+  }, [activeSlug, checkingBatchUpdates, showToast]);
+
+  const handleSyncChangedSource = useCallback(
+    async (src: SourceListItemDto) => {
+      if (!activeSlug) return;
+      const targetPath = changedSourcePaths.get(src.source_id);
+      if (!targetPath) return;
+      try {
+        const res = await api.importPath(activeSlug, {
+          path: targetPath,
+          target_source_id: src.source_id,
+          import_marks: src.harness === "alt-theory",
+        });
+        setChangedSourcePaths((prev) => {
+          const next = new Map(prev);
+          next.delete(src.source_id);
+          return next;
+        });
+        if (res.action === "appended") {
+          showToast(`已为「${src.title}」追加 ${res.added_blocks ?? 0} 个新块`);
+          if (activeSourceId === src.source_id) await loadFullSource(activeSlug, src.source_id);
+          else await refreshLight(activeSlug, activeSourceId);
+        } else {
+          showToast(`「${src.title}」已是最新`);
+        }
+      } catch (err) {
+        if (isImportConflictError(err)) {
+          setImportConflict({
+            code: err.code,
+            message: err.message,
+            importPath: targetPath,
+            title: src.title,
+            importMarks: src.harness === "alt-theory",
+            archiveRaw: activeProjectConfig?.fields?.archive_raw !== false,
+            accumulatedPolicies: { target_source_id: src.source_id },
+            details: err.details ?? {},
+          });
+        } else {
+          showToast(`同步失败：${err instanceof Error ? err.message : String(err)}`, true);
+        }
+      }
+    },
+    [activeSlug, activeSourceId, activeProjectConfig, changedSourcePaths, loadFullSource, refreshLight, showToast],
+  );
+
   const handleConfirmTrim = useCallback(async () => {
     if (!activeSlug || !activeSourceId || !trimmingQuotationId || !pendingSelection) return;
     const prevQuote = quotationMap.get(trimmingQuotationId);
@@ -1615,6 +1742,13 @@ export const App: React.FC = () => {
           ...mergedPolicies,
         });
         setImportConflict(null);
+        setChangedSourcePaths((prev) => {
+          if (!prev.has(res.meta.source_id) && !mergedPolicies.target_source_id) return prev;
+          const next = new Map(prev);
+          next.delete(res.meta.source_id);
+          if (mergedPolicies.target_source_id) next.delete(mergedPolicies.target_source_id);
+          return next;
+        });
         await loadProjectMeta(activeSlug);
         await loadFullSource(activeSlug, res.meta.source_id);
         const added = res.added_blocks ?? res.appended_blocks ?? 0;
@@ -1701,6 +1835,7 @@ export const App: React.FC = () => {
         setImportDialogOpen(false);
         setTrashOpen(false);
         setSnapshotRestoreReport(null);
+        setDiffModalSnapshot(null);
         return;
       }
       if (isTyping || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -1709,6 +1844,7 @@ export const App: React.FC = () => {
         centerMode !== "reader" ||
         trashOpen ||
         snapshotRestoreReport ||
+        diffModalSnapshot ||
         importDialogOpen ||
         importConflict ||
         searchOpen ||
@@ -1853,6 +1989,10 @@ export const App: React.FC = () => {
         onSelectProject={(s) => void handleSelectProject(s)}
         onCreateProject={handleCreateProject}
         onOpenImport={() => setImportDialogOpen(true)}
+        onCheckUpdates={handleBatchCheckSourceUpdates}
+        checkingUpdates={checkingBatchUpdates}
+        changedSourceIds={changedSourceIds}
+        onSyncChangedSource={(src) => void handleSyncChangedSource(src)}
         onOpenTrash={() => setTrashOpen(true)}
         onTrashSource={handleTrashSource}
         sources={summary?.sources ?? []}
@@ -1918,12 +2058,21 @@ export const App: React.FC = () => {
               </button>
               <button
                 type="button"
+                className={`w-pill${centerMode === "dual" ? " on" : ""}`}
+                onClick={() => setCenterMode("dual")}
+                data-testid="mode-dual-btn"
+                title="打开双轨并排对比阅读器（左右独立滚动、独立选区与独立撤销栈）"
+              >
+                双轨
+              </button>
+              <button
+                type="button"
                 className={`w-pill${centerMode === "sheet" ? " on" : ""}`}
                 onClick={() => setCenterMode("sheet")}
                 data-testid="mode-sheet-btn"
                 title="打开多视图分析总表（片段表 / 会话 Triage / 单 Code 聚焦）"
               >
-                分析总表
+                总表
               </button>
               <button
                 type="button"
@@ -1947,15 +2096,17 @@ export const App: React.FC = () => {
             <SearchIcon size={11} />
             <span>⌘K</span>
           </button>
-          <button
-            type="button"
-            className={`w-pill${scanAllMargin ? " on" : ""}`}
-            onClick={() => setScanAllMargin((v) => !v)}
-            title="切换随文边注（方案 1 全文扫视模式，快捷键 m）"
-            data-testid="toggle-scan-margin"
-          >
-            随文边注
-          </button>
+          {centerMode === "reader" && (
+            <button
+              type="button"
+              className={`w-pill${scanAllMargin ? " on" : ""}`}
+              onClick={() => setScanAllMargin((v) => !v)}
+              title="切换随文边注（方案 1 全文扫视模式，快捷键 m）"
+              data-testid="toggle-scan-margin"
+            >
+              随文边注
+            </button>
+          )}
           <button
             type="button"
             className={`w-pill${aiEnabled ? " ai-active" : ""}`}
@@ -1988,9 +2139,18 @@ export const App: React.FC = () => {
               >
                 工作文档
               </button>
+              <button
+                type="button"
+                className="w-pill"
+                data-testid="export-html-btn"
+                onClick={() => void handleExportHtml()}
+                title="导出零依赖单文件离线可交互 HTML（含 Code/Source 筛选、Memo 与 [[quote]] 跳转）"
+              >
+                HTML
+              </button>
             </>
           )}
-          {sourceMeta && (
+          {centerMode === "reader" && sourceMeta && (
             <>
               <span className="w-sep" />
               {sourceMeta.review_state === "in_progress" && (
@@ -2045,8 +2205,25 @@ export const App: React.FC = () => {
           </button>
         </div>
 
-        {/* Center Workspace: Multi-View Analysis Sheet / Memo Workspace / Single-Code Detail / Reader Stage */}
-        {centerMode === "sheet" && activeSlug ? (
+        {/* Center Workspace: Dual-Trace / Multi-View Analysis Sheet / Memo Workspace / Single-Code Detail / Reader Stage */}
+        {centerMode === "dual" && activeSlug ? (
+          <DualTraceReader
+            key={activeSlug}
+            projectSlug={activeSlug}
+            sources={summary?.sources ?? []}
+            initialLeftSourceId={activeSourceId}
+            codes={codes}
+            codeMap={codeMap}
+            dataVersion={dataVersion}
+            onDataMutated={() => refreshLight(activeSlug, activeSourceId)}
+            onCreateCode={handleQuickAddCode}
+            onToast={showToast}
+            onOpenInSingleReader={(srcId, turnIdx) => {
+              setCenterMode("reader");
+              void handleJumpFromSheet(srcId, { turnIdx });
+            }}
+          />
+        ) : centerMode === "sheet" && activeSlug ? (
           <AnalysisSheet
             key={activeSlug}
             projectSlug={activeSlug}
@@ -2253,6 +2430,7 @@ export const App: React.FC = () => {
                       onToggleMultiSelect={handleToggleMultiSelect}
                       onClickQuotation={handleClickQuotation}
                       onStartTrim={handleStartTrim}
+                      onSplitQuotation={handleSplitQuotation}
                       onAddExemplar={handleAddExemplar}
                       appendMarker={appendMarkerByTurn.get(turn.turn_idx) ?? null}
                       onOpenCodePicker={openCodePicker}
@@ -2311,8 +2489,15 @@ export const App: React.FC = () => {
         )}
       </main>
 
-      {/* Right Unified Rail: Margin Focus / EvalGen Per-Criteria / All & Batch Inbox */}
+      {/* Right Unified Rail: Margin Focus / EvalGen Per-Criteria / All & Batch Inbox / Local Agent */}
       <RightRail
+        projectSlug={activeSlug}
+        activeSourceId={activeSourceId}
+        activeSourceTitle={sourceMeta?.title ?? null}
+        onAgentTurnCompleted={async () => {
+          if (activeSlug) await refreshLight(activeSlug, activeSourceId);
+        }}
+        onToast={showToast}
         folded={rightFolded}
         onFoldChange={setRightFolded}
         width={rightWidth}
@@ -2336,6 +2521,7 @@ export const App: React.FC = () => {
         onDeleteCoding={handleDeleteCoding}
         onCopyQuotationRef={handleCopyQuotationRef}
         onStartTrim={handleStartTrim}
+        onSplitQuotation={handleSplitQuotation}
         onAddExemplar={handleAddExemplar}
         onOpenCodePicker={openCodePicker}
         onApproveStaging={handleApproveStaging}
@@ -2512,6 +2698,30 @@ export const App: React.FC = () => {
             }
           }}
           onDiffSnapshot={(snapshotId) => api.diffSnapshot(activeSlug, snapshotId)}
+          onOpenDiffModal={(snap) => setDiffModalSnapshot(snap)}
+        />
+      )}
+
+      {/* Per-Item Snapshot Diff & Cherry-Pick Modal (WP-G) */}
+      {diffModalSnapshot && activeSlug && (
+        <SnapshotDiffModal
+          projectSlug={activeSlug}
+          snapshot={diffModalSnapshot}
+          snapshots={snapshots}
+          onClose={() => setDiffModalSnapshot(null)}
+          onToast={showToast}
+          onImported={async (res) => {
+            await refreshLight(activeSlug, activeSourceId);
+            const parts = [
+              res.imported_codes > 0 ? `编码 +${res.imported_codes}` : "",
+              res.imported_codings > 0 ? `批注 +${res.imported_codings}` : "",
+              res.overwritten_codings > 0 ? `覆盖 ${res.overwritten_codings}` : "",
+              res.staged_conflicts > 0 ? `送入 Staging ${res.staged_conflicts}` : "",
+              res.skipped_conflicts > 0 ? `跳过冲突 ${res.skipped_conflicts}` : "",
+            ].filter(Boolean);
+            if (res.staged_conflicts > 0) setAiEnabled(true);
+            showToast(`已从快照「${res.snapshot.name}」挑回：${parts.join(" · ") || "无变更"}`);
+          }}
         />
       )}
 
