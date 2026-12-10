@@ -107,3 +107,65 @@ export const ThumbDownIcon: React.FC<IconProps> = ({ size = 12, className }) => 
     />
   </svg>
 );
+
+export const GearIcon: React.FC<IconProps> = ({ size = 13, className }) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 16 16"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.4"
+    className={className}
+    aria-hidden="true"
+  >
+    <circle cx="8" cy="8" r="2.2" />
+    <path
+      d="M8 1.8v1.5M8 12.7v1.5M1.8 8h1.5M12.7 8h1.5M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1"
+      strokeLinecap="round"
+    />
+  </svg>
+);
+
+export const DotsIcon: React.FC<IconProps> = ({ size = 13, className }) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 16 16"
+    fill="currentColor"
+    className={className}
+    aria-hidden="true"
+  >
+    <circle cx="3.5" cy="8" r="1.2" />
+    <circle cx="8" cy="8" r="1.2" />
+    <circle cx="12.5" cy="8" r="1.2" />
+  </svg>
+);
+
+export const ArrowUpIcon: React.FC<IconProps> = ({ size = 13, className }) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 16 16"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.8"
+    className={className}
+    aria-hidden="true"
+  >
+    <path d="M8 12.8V3.2M4 7.2L8 3.2l4 4" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+);
+
+export const StopSquareIcon: React.FC<IconProps> = ({ size = 11, className }) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 12 12"
+    fill="currentColor"
+    className={className}
+    aria-hidden="true"
+  >
+    <rect x="2.5" y="2.5" width="7" height="7" rx="1.2" />
+  </svg>
+);

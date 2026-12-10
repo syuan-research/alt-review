@@ -1,7 +1,8 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { CodebookStatsDto, CodeNode, Coding, EvalMethod, MergeCodePreview } from "@tracecraft/core";
 import { api } from "../api.js";
 import { MUTED_CODE_COLORS } from "../utils.js";
+import { DotsIcon } from "./Icons.js";
 import { ResizableRail } from "./ResizableRail.js";
 
 interface LeftCodeTreeProps {
@@ -108,9 +109,27 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
     const [mergeTargetId, setMergeTargetId] = useState("");
     const [mergePreview, setMergePreview] = useState<MergeCodePreview | null>(null);
 
-    // Project-wide own(total) stats + Codebook Health
+    // Project-wide own(total) stats + Codebook cleanup check
     const [stats, setStats] = useState<CodebookStatsDto | null>(null);
     const [healthOpen, setHealthOpen] = useState(false);
+    const [treeMenuOpen, setTreeMenuOpen] = useState(false);
+    const treeMenuRef = useRef<HTMLDivElement | null>(null);
+
+    useEffect(() => {
+      if (!treeMenuOpen) return;
+      const onDown = (e: MouseEvent) => {
+        if (!treeMenuRef.current?.contains(e.target as Node)) setTreeMenuOpen(false);
+      };
+      const onKey = (e: KeyboardEvent) => {
+        if (e.key === "Escape") setTreeMenuOpen(false);
+      };
+      document.addEventListener("mousedown", onDown);
+      document.addEventListener("keydown", onKey);
+      return () => {
+        document.removeEventListener("mousedown", onDown);
+        document.removeEventListener("keydown", onKey);
+      };
+    }, [treeMenuOpen]);
 
     // Drag-to-reparent state
     const [dragCodeId, setDragCodeId] = useState<string | null>(null);
@@ -269,7 +288,7 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
               <span>编码树</span>
               <span className="mod-cnt">{activeCodes.length}</span>
             </div>
-            <div className="mod-ops">
+            <div className="mod-ops" ref={treeMenuRef} style={{ position: "relative" }}>
               {activeFilterCodeId && (
                 <button
                   type="button"
@@ -283,20 +302,38 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
               <button
                 type="button"
                 className="micro-btn"
-                data-testid="code-health-btn"
-                onClick={() => setHealthOpen((v) => !v)}
-                title="编码本健康度检查（未使用叶节点 / 缺定义 / 近似重名）"
-              >
-                体检{healthIssueCount > 0 ? ` ${healthIssueCount}` : ""}
-              </button>
-              <button
-                type="button"
-                className="micro-btn"
                 onClick={() => setShowNew((v) => !v)}
                 data-testid="new-code-btn"
               >
                 + 新建
               </button>
+              <button
+                type="button"
+                className={`icon-menu-btn${treeMenuOpen ? " active" : ""}`}
+                data-testid="code-tree-menu-btn"
+                onClick={() => setTreeMenuOpen((v) => !v)}
+                title="更多编码树整理工具"
+                aria-label="更多编码树整理工具"
+              >
+                <DotsIcon size={13} />
+                {healthIssueCount > 0 && <span className="menu-dot" />}
+              </button>
+              {treeMenuOpen && (
+                <div className="dropdown-menu" style={{ top: "100%", right: 0 }}>
+                  <button
+                    type="button"
+                    className="dropdown-item"
+                    data-testid="code-health-btn"
+                    onClick={() => {
+                      setTreeMenuOpen(false);
+                      setHealthOpen((v) => !v);
+                    }}
+                  >
+                    <span>检查未用 / 缺定义 / 重名码</span>
+                    {healthIssueCount > 0 && <span className="dropdown-badge">{healthIssueCount}</span>}
+                  </button>
+                </div>
+              )}
             </div>
           </div>
 
@@ -313,13 +350,13 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
             {healthOpen && stats && (
               <div className="inline-panel-box" data-testid="code-health-panel" style={{ gap: 6, fontSize: 11.5 }}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <strong>编码本健康度</strong>
+                  <strong>编码清理检查</strong>
                   <button type="button" className="micro-btn" onClick={() => setHealthOpen(false)}>
                     关闭
                   </button>
                 </div>
                 {healthIssueCount === 0 ? (
-                  <div style={{ color: "var(--c-green)" }}>全部健康：无未使用叶节点、无缺定义或近似重名。</div>
+                  <div style={{ color: "var(--c-green)" }}>未发现未用叶节点、缺定义或近似重名编码。</div>
                 ) : (
                   <>
                     {stats.health.unused_leaf_code_ids.length > 0 && (

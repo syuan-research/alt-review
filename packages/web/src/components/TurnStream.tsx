@@ -14,7 +14,7 @@ import type {
   SplitQuotationInput,
   TextSpanTarget,
 } from "@tracecraft/core";
-import { ChevronIcon, FocusMarkerIcon, SparkleIcon, ThumbDownIcon, ThumbUpIcon } from "./Icons.js";
+import { ChevronIcon, DotsIcon, FocusMarkerIcon, SparkleIcon, ThumbDownIcon, ThumbUpIcon } from "./Icons.js";
 import { MarkdownText } from "./MarkdownText.js";
 import {
   describeQuotationTarget,
@@ -78,6 +78,23 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
     const [splitPolicy, setSplitPolicy] = useState<"duplicate" | "keep_left" | "keep_right">("duplicate");
     const [splitBeforeBlockId, setSplitBeforeBlockId] = useState("");
     const [splitBusy, setSplitBusy] = useState(false);
+    const [moreOpen, setMoreOpen] = useState(false);
+    const moreMenuRef = React.useRef<HTMLDivElement | null>(null);
+    React.useEffect(() => {
+      if (!moreOpen) return;
+      const onDown = (e: MouseEvent) => {
+        if (!moreMenuRef.current?.contains(e.target as Node)) setMoreOpen(false);
+      };
+      const onKey = (e: KeyboardEvent) => {
+        if (e.key === "Escape") setMoreOpen(false);
+      };
+      document.addEventListener("mousedown", onDown);
+      document.addEventListener("keydown", onKey);
+      return () => {
+        document.removeEventListener("mousedown", onDown);
+        document.removeEventListener("keydown", onKey);
+      };
+    }, [moreOpen]);
     const validTextSplitOffsets = useMemo(() => {
       if (quotation.target.kind !== "text_span") return [];
       const exact = quotation.target.exact;
@@ -430,32 +447,7 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
 
         <div className="wc-foot">
           <span>{describeQuotationTarget(quotation.target, blockToTurn)}</span>
-          <div style={{ display: "inline-flex", gap: 6 }}>
-            {onSplitQuotation &&
-              ((quotation.target.kind === "text_span" && validTextSplitOffsets.length > 0) ||
-                (quotation.target.kind === "block_range" &&
-                  quotation.target.start_block_id !== quotation.target.end_block_id)) && (
-                <button
-                  type="button"
-                  className="micro-btn"
-                  data-testid={`split-btn-${quotation.quotation_id}`}
-                  title="将此片段原地拆分为两段独立 Quotation（支持 u 撤销）"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    if (quotation.target.kind === "text_span") {
-                      setSplitIdx(Math.floor(validTextSplitOffsets.length / 2));
-                    } else if (quotation.target.kind === "block_range") {
-                      const ids = Array.from(blockToTurn.keys());
-                      const sIdx = ids.indexOf(quotation.target.start_block_id);
-                      const eIdx = ids.indexOf(quotation.target.end_block_id);
-                      if (sIdx >= 0 && eIdx > sIdx) setSplitBeforeBlockId(ids[sIdx + 1]);
-                    }
-                    setSplitting((v) => !v);
-                  }}
-                >
-                  拆分
-                </button>
-              )}
+          <div ref={moreMenuRef} style={{ position: "relative", display: "inline-flex", alignItems: "center", gap: 4 }}>
             {onAddExemplar && activeCodesList.length > 0 && (
               <button
                 type="button"
@@ -464,6 +456,7 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
                 title="加入某个编码的代表案例（典型 / 非典型 / 擦边反例）"
                 onClick={(e) => {
                   e.stopPropagation();
+                  setMoreOpen(false);
                   setExCodeId(coding.code_ids[0] || activeCodesList[0]?.code_id || "");
                   setAddingExemplar((v) => !v);
                 }}
@@ -471,53 +464,98 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
                 ★ 案例
               </button>
             )}
-            {onStartTrim && quotation.target.kind === "text_span" && (
-              <button
-                type="button"
-                className="micro-btn"
-                data-testid={`trim-quote-btn-${quotation.quotation_id}`}
-                title="在原文中重新划选边界，保留原编码、备忘与引用 ID"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onStartTrim(quotation.quotation_id);
-                }}
-              >
-                重框边界
-              </button>
-            )}
-            {onCopyRef && (
-              <button
-                type="button"
-                className="micro-btn"
-                title="复制此片段定位与编码给外部代理"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onCopyRef(item);
-                }}
-              >
-                复制引用
-              </button>
-            )}
             <button
               type="button"
-              className="micro-btn"
+              className={`icon-menu-btn${moreOpen ? " active" : ""}`}
+              data-testid={`note-more-btn-${quotation.quotation_id}`}
+              title="更多操作（重框边界、拆分片段、复制引用、自定义字段、删除）"
+              aria-label="更多批注操作"
               onClick={(e) => {
                 e.stopPropagation();
-                setAddingField((v) => !v);
+                setMoreOpen((v) => !v);
               }}
             >
-              + 字段
+              <DotsIcon size={12} />
             </button>
-            <button
-              type="button"
-              className="micro-btn"
-              onClick={(e) => {
-                e.stopPropagation();
-                void onDeleteCoding(coding.coding_id);
-              }}
-            >
-              删除
-            </button>
+            {moreOpen && (
+              <div className="dropdown-menu" style={{ bottom: "100%", top: "auto", right: 0, marginBottom: 4 }}>
+                {onStartTrim && quotation.target.kind === "text_span" && (
+                  <button
+                    type="button"
+                    className="dropdown-item"
+                    data-testid={`trim-quote-btn-${quotation.quotation_id}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setMoreOpen(false);
+                      onStartTrim(quotation.quotation_id);
+                    }}
+                  >
+                    重框选区边界
+                  </button>
+                )}
+                {onSplitQuotation &&
+                  ((quotation.target.kind === "text_span" && validTextSplitOffsets.length > 0) ||
+                    (quotation.target.kind === "block_range" &&
+                      quotation.target.start_block_id !== quotation.target.end_block_id)) && (
+                    <button
+                      type="button"
+                      className="dropdown-item"
+                      data-testid={`split-btn-${quotation.quotation_id}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setMoreOpen(false);
+                        if (quotation.target.kind === "text_span") {
+                          setSplitIdx(Math.floor(validTextSplitOffsets.length / 2));
+                        } else if (quotation.target.kind === "block_range") {
+                          const ids = Array.from(blockToTurn.keys());
+                          const sIdx = ids.indexOf(quotation.target.start_block_id);
+                          const eIdx = ids.indexOf(quotation.target.end_block_id);
+                          if (sIdx >= 0 && eIdx > sIdx) setSplitBeforeBlockId(ids[sIdx + 1]);
+                        }
+                        setSplitting((v) => !v);
+                      }}
+                    >
+                      拆分片段（一拆二）
+                    </button>
+                  )}
+                {onCopyRef && (
+                  <button
+                    type="button"
+                    className="dropdown-item"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setMoreOpen(false);
+                      onCopyRef(item);
+                    }}
+                  >
+                    复制引用给外部代理
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="dropdown-item"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setMoreOpen(false);
+                    setAddingField((v) => !v);
+                  }}
+                >
+                  + 自定义字段
+                </button>
+                <div className="dropdown-sep" />
+                <button
+                  type="button"
+                  className="dropdown-item danger"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setMoreOpen(false);
+                    void onDeleteCoding(coding.coding_id);
+                  }}
+                >
+                  删除此批注
+                </button>
+              </div>
+            )}
           </div>
         </div>
       </div>

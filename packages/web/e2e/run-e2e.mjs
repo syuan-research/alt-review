@@ -404,6 +404,7 @@ try {
   const pickedTestId = await pickedBtn.locator("xpath=ancestor::button").getAttribute("data-testid");
   const outerQid = pickedTestId.replace("overlap-pick-", "");
   await pickedBtn.click();
+  await page.getByTestId(`note-more-btn-${outerQid}`).first().click();
   await page.getByTestId(`trim-quote-btn-${outerQid}`).waitFor();
   await page.getByTestId(`trim-quote-btn-${outerQid}`).click();
   await page.getByTestId("trim-mode-banner").waitFor();
@@ -534,7 +535,8 @@ try {
   await page.getByTestId(`triage-trash-${importedTrace.meta.source_id}`).click();
   await page.waitForFunction((sid) => !document.querySelector(`[data-testid="sheet-triage-row-${sid}"]`), importedTrace.meta.source_id);
 
-  // Open Trash drawer -> verify 2nd-confirmation purge preview -> cancel
+  // Open Trash drawer via project gear menu -> verify 2nd-confirmation purge preview -> cancel
+  await page.getByTestId("project-menu-btn").click();
   await page.getByTestId("open-trash-btn").click();
   await page.getByTestId("trash-drawer").waitFor();
   await page.getByTestId(`trash-purge-init-${importedTrace.meta.source_id}`).click();
@@ -550,11 +552,12 @@ try {
   await page.getByTestId("snapshot-restore-report-modal").waitFor({ state: "detached" });
   await page.getByTestId(`sheet-triage-row-${importedTrace.meta.source_id}`).waitFor();
 
-  // 20. WP-D: CodeTree project-wide counts, Code Health, Merge Preview (|A ∪ B|) + Merge + Undo
+  // 20. WP-D: CodeTree project-wide counts, Code cleanup check via overflow menu, Merge Preview (|A ∪ B|) + Merge + Undo
   await page.getByTestId("mode-reader-btn").click();
+  await page.getByTestId("code-tree-menu-btn").click();
   await page.getByTestId("code-health-btn").click();
   await page.getByTestId("code-health-panel").waitFor();
-  await page.getByTestId("code-health-btn").click();
+  await page.getByTestId("code-health-panel").getByRole("button", { name: "关闭" }).click();
   // Create a temporary code, open merge preview, merge into code1, then Undo to restore it!
   await page.getByTestId("new-code-btn").click();
   await page.getByTestId("new-code-form").locator("input").first().fill("待合并临时码");
@@ -639,12 +642,13 @@ try {
   await page.getByTestId("snapshot-cherry-pick-btn").click();
   await page.getByTestId("snapshot-diff-modal").waitFor({ state: "detached" });
 
-  // 25. WP-F Frontend: In-place Split Quotation + Undo, and Offline HTML Export
+  // 25. WP-F Frontend: In-place Split Quotation + Undo (via note overflow menu), and Export Offline HTML Modal
   await page.getByTestId("tab-focus").click();
   await page.locator("#turn-2").click();
+  const beforeQuots = store.listQuotations(project.slug).length;
+  await page.getByTestId(`note-more-btn-${outerQid}`).first().click();
   const splitBtn = page.getByTestId(`split-btn-${outerQid}`);
   assert.ok((await splitBtn.count()) > 0, "Split button must render for text_span quotation");
-  const beforeQuots = store.listQuotations(project.slug).length;
   await splitBtn.first().click();
   await page.getByTestId(`split-form-${outerQid}`).waitFor();
   await page.getByTestId(`split-confirm-${outerQid}`).click();
@@ -665,13 +669,17 @@ try {
     },
     { slug: project.slug, expected: beforeQuots },
   );
+  await page.getByTestId("project-menu-btn").click();
+  await page.getByTestId("export-html-btn").click();
+  await page.getByTestId("export-html-modal").waitFor();
+  await page.getByTestId("export-html-preview-btn").waitFor();
   const [download] = await Promise.all([
     page.waitForEvent("download"),
-    page.getByTestId("export-html-btn").click(),
+    page.getByTestId("export-html-download-btn").click(),
   ]);
   assert.ok(download.suggestedFilename().endsWith(".html"), "Offline HTML export must download .html");
 
-  // 26. Track F5 Right-Rail Local Agent Tab & WP-E Batch Check Updates
+  // 26. Track F5 Right-Rail Local Agent Tab (Alt Theory-style auto-grow Composer) & WP-E Batch Check Updates via gear menu
   await page.getByTestId("tab-agent").click();
   await page.getByTestId("agent-sidebar-tab").waitFor();
   await page.getByTestId("agent-provider-alt-theory").waitFor();
@@ -680,14 +688,33 @@ try {
   await page.getByTestId("agent-visibility-select").waitFor();
   await page.getByTestId("agent-attach-context-btn").click();
   await page.locator(".agent-ref-chip").first().waitFor();
+  // Verify multi-line Shift+Enter grows the composer textarea height automatically
+  const composerInput = page.getByTestId("agent-composer-input");
+  const initialHeight = await composerInput.evaluate((el) => el.getBoundingClientRect().height);
+  await composerInput.click();
+  await page.keyboard.type("第一行");
+  await page.keyboard.press("Shift+Enter");
+  await page.keyboard.type("第二行");
+  await page.keyboard.press("Shift+Enter");
+  await page.keyboard.type("第三行");
+  const grownHeight = await composerInput.evaluate((el) => el.getBoundingClientRect().height);
+  assert.ok(grownHeight > initialHeight + 12, "Agent composer textarea must auto-grow on multi-line input");
+
+  await page.getByTestId("project-menu-btn").click();
   await page.getByTestId("check-updates-btn").click();
   await page.waitForTimeout(250);
+
+  // 27. Whisper-corner Alt Theory ComposerDeck-style fold handle & compact tray restore
+  await page.getByTestId("whisper-fold-handle").click();
+  await page.getByTestId("whisper-tray").waitFor();
+  await page.getByTestId("whisper-tray").click();
+  await page.getByTestId("whisper-corner").waitFor();
 
   assert.equal(consoleErrors.length, 0, `Console errors: ${consoleErrors.join("; ")}`);
   assert.equal(pageErrors.length, 0, `Page errors: ${pageErrors.join("; ")}`);
   assert.equal(dialogEvents.length, 0, `Browser dialogs triggered: ${dialogEvents.join("; ")}`);
 
-  console.log("WP4 + WP-B..G + Track F5 Playwright E2E: ALL 26 ASSERTION GROUPS PASSED (0 console/page/dialog errors).");
+  console.log("WP4 + WP-B..G + Track F5 + UX Polish Playwright E2E: ALL 27 ASSERTION GROUPS PASSED (0 console/page/dialog errors).");
 } finally {
   await browser.close();
   server.close();

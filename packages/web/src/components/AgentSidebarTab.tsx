@@ -7,6 +7,18 @@ import {
   type AgentThreadConfigDto,
   type AgentThreadDto,
 } from "../api.js";
+import { ArrowUpIcon, GearIcon, StopSquareIcon } from "./Icons.js";
+
+/** Alt Theory-style anti-jump textarea autosize: holds parent minHeight while measuring scrollHeight. */
+function autosizeTextarea(el: HTMLTextAreaElement | null) {
+  if (!el) return;
+  const parent = el.parentElement;
+  const held = parent?.style.minHeight ?? "";
+  if (parent) parent.style.minHeight = `${parent.offsetHeight}px`;
+  el.style.height = "auto";
+  el.style.height = `${el.scrollHeight}px`;
+  if (parent) parent.style.minHeight = held;
+}
 
 interface ChatMessage {
   id: string;
@@ -39,7 +51,9 @@ export interface AgentSidebarTabProps {
   activeSourceTitle: string | null;
   focusedTurn: number;
   activeQuotationId: string | null;
-  onTurnCompleted: () => Promise<void>;
+  aiEnabled?: boolean;
+  onTurnCompleted: () => Promise<number | void>;
+  onRevealAiSuggestions?: () => void;
   onToast: (msg: string) => void;
   onActivityChange?: (active: boolean) => void;
 }
@@ -223,7 +237,9 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
   activeSourceTitle,
   focusedTurn,
   activeQuotationId,
+  aiEnabled = false,
   onTurnCompleted,
+  onRevealAiSuggestions,
   onToast,
   onActivityChange,
 }) => {
@@ -243,15 +259,41 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
   const [activeTurnId, setActiveTurnId] = useState<string | undefined>(undefined);
   const [activeRunId, setActiveRunId] = useState<string | undefined>(undefined);
   const [streamError, setStreamError] = useState<string | null>(null);
+  const [newStagingHintCount, setNewStagingHintCount] = useState(0);
 
   // Composer state
   const [draft, setDraft] = useState("");
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const [attachedRefs, setAttachedRefs] = useState<AgentEvidenceRefDto[]>([]);
   const [configOpen, setConfigOpen] = useState(false);
   const [modelValue, setModelValue] = useState("");
   const [effortValue, setEffortValue] = useState("");
   const [approvalMode, setApprovalMode] = useState("");
   const [visibility, setVisibility] = useState<"visible" | "background">("visible");
+
+  // Auto-grow composer textarea smoothly up to CSS max-height, and re-measure on pane resize
+  useEffect(() => {
+    autosizeTextarea(textareaRef.current);
+  }, [draft]);
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    let w = el.clientWidth;
+    const obs = new ResizeObserver(() => {
+      if (el.clientWidth === w) return;
+      w = el.clientWidth;
+      autosizeTextarea(el);
+    });
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, []);
+
+  const notifyTurnCompleted = useCallback(async () => {
+    const count = await onTurnCompleted();
+    if (typeof count === "number" && count > 0) {
+      setNewStagingHintCount(count);
+    }
+  }, [onTurnCompleted]);
 
   const streamAbortRef = useRef<AbortController | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
@@ -494,7 +536,7 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
           if (eventName === "run_failed") {
             setStreamError(asStr(asObj(data.run).error) ?? asStr(data.error) ?? "运行失败");
           }
-          void onTurnCompleted();
+          void notifyTurnCompleted();
         }
         return;
       }
@@ -557,12 +599,12 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
         setMessages((prev) =>
           prev.map((m, idx) => (idx === prev.length - 1 && m.streaming ? { ...m, streaming: false } : m)),
         );
-        void onTurnCompleted();
+        void notifyTurnCompleted();
       } else if (eventName === "error") {
         setStreamError(asStr(data.message) ?? "Codex 返回错误");
       }
     },
-    [onTurnCompleted, setActiveRun, setActiveTurn],
+    [notifyTurnCompleted, setActiveRun, setActiveTurn],
   );
 
   const openEventsFollow = useCallback(
@@ -916,7 +958,7 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
 
   return (
     <div className="agent-tab-shell" data-testid="agent-sidebar-tab">
-      {/* Compact provider + thread selector row */}
+      {/* Compact single-row header: provider pills + thread picker + new */}
       <div className="agent-top-bar">
         <div className="agent-provider-pills">
           {(["alt-theory", "codex"] as const).map((prov) => {
@@ -938,42 +980,20 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
                 title={info ? `${prov}: ${info.status}${info.detail ? ` (${info.detail})` : ""}` : prov}
               >
                 <span className={`agent-status-dot ${ready ? "ready" : "off"}`} />
-                {prov === "alt-theory" ? "Alt Theory" : "Codex"}
+                {prov === "alt-theory" ? "AT" : "Codex"}
               </button>
             );
           })}
         </div>
-        <div style={{ display: "flex", gap: 4 }}>
-          <button
-            type="button"
-            className="micro-btn"
-            data-testid="agent-new-thread-btn"
-            onClick={() => void handleNewThread()}
-          >
-            + 新对话
-          </button>
-          <button
-            type="button"
-            className="micro-btn"
-            onClick={() => void loadProvidersAndThreads()}
-            disabled={loadingInit}
-            title="刷新本地 Agent 状态与会话列表"
-          >
-            刷新
-          </button>
-        </div>
-      </div>
-
-      {/* Thread picker */}
-      <div className="agent-thread-row">
         <select
           className="flat-input"
-          style={{ flex: 1, fontSize: "var(--fs-xs)", padding: "3px 6px" }}
+          style={{ flex: 1, minWidth: 0, fontSize: "var(--fs-xs)", padding: "2px 6px" }}
           value={activeThreadId ?? ""}
           onChange={(e) => setActiveThreadId(e.target.value || null)}
           data-testid="agent-thread-select"
+          aria-label="选择本地 Agent 对话"
         >
-          <option value="">（新建或选择历史对话）</option>
+          <option value="">新对话</option>
           {threads.map((t) => (
             <option key={t.thread_id} value={t.thread_id}>
               [{t.provider === "alt-theory" ? "AT" : "CX"}] {t.title}
@@ -983,12 +1003,21 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
         </select>
         <button
           type="button"
-          className={`micro-btn${configOpen ? " on" : ""}`}
-          data-testid="agent-config-toggle"
-          onClick={() => setConfigOpen((v) => !v)}
-          title="展开/折叠模型、审批策略与可见性"
+          className="micro-btn"
+          data-testid="agent-new-thread-btn"
+          onClick={() => void handleNewThread()}
+          title="新建本地 Agent 对话"
         >
-          设置
+          +
+        </button>
+        <button
+          type="button"
+          className="micro-btn"
+          onClick={() => void loadProvidersAndThreads()}
+          disabled={loadingInit}
+          title="刷新本地 Agent 状态与会话列表"
+        >
+          ↻
         </button>
       </div>
 
@@ -1224,69 +1253,125 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
           </form>
         )}
 
-        <div ref={chatEndRef} />
-      </div>
-
-      {/* Evidence attachment chips + composer */}
-      <form className="agent-composer" onSubmit={(e) => void handleSend(e)}>
-        <div className="agent-refs-bar">
-          {activeSourceId && (
+        {newStagingHintCount > 0 && !aiEnabled && onRevealAiSuggestions && (
+          <div className="agent-staging-hint" data-testid="agent-staging-hint">
+            <span>已有 {newStagingHintCount} 条待审 AI 建议（当前顶栏 AI 建议层未打开）</span>
             <button
               type="button"
               className="micro-btn"
-              data-testid="agent-attach-context-btn"
-              onClick={handleAttachCurrentContext}
-              title={`附带当前轨迹「${activeSourceTitle ?? activeSourceId}」#T${focusedTurn}`}
+              onClick={() => {
+                setNewStagingHintCount(0);
+                onRevealAiSuggestions();
+              }}
             >
-              + 附带当前轮次 (#T{focusedTurn})
+              显示并审核
             </button>
-          )}
-          {attachedRefs.map((ref, idx) => (
-            <span key={`${ref.source_id}-${ref.turn_idx ?? ""}-${idx}`} className="agent-ref-chip">
-              {ref.source_id.slice(0, 10)}
-              {ref.turn_idx !== undefined ? `#T${ref.turn_idx}` : ""}
+          </div>
+        )}
+
+        <div ref={chatEndRef} />
+      </div>
+
+      {/* Alt Theory-style unified Composer box: auto-grow textarea + integrated inner action row */}
+      <form className="agent-composer" onSubmit={(e) => void handleSend(e)}>
+        {attachedRefs.length > 0 && (
+          <div className="agent-refs-bar">
+            {attachedRefs.map((ref, idx) => (
+              <span key={`${ref.source_id}-${ref.turn_idx ?? ""}-${idx}`} className="agent-ref-chip">
+                {ref.source_id.slice(0, 10)}
+                {ref.turn_idx !== undefined ? `#T${ref.turn_idx}` : ""}
+                <button
+                  type="button"
+                  className="agent-ref-rm"
+                  onClick={() => setAttachedRefs((prev) => prev.filter((_, i) => i !== idx))}
+                  aria-label="移除证据引用"
+                >
+                  ×
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+
+        <div className="agent-composer-box">
+          <textarea
+            ref={textareaRef}
+            className="agent-composer-textarea"
+            rows={1}
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            placeholder={
+              running
+                ? "运行中：输入追问可实时引导（Enter 发送，Shift+Enter 换行）"
+                : "向本地 Agent 提问（Enter 发送，Shift+Enter 换行）"
+            }
+            data-testid="agent-composer-input"
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing) return;
+              if (e.key === "Escape") {
+                if (configOpen) {
+                  e.preventDefault();
+                  setConfigOpen(false);
+                } else if (running) {
+                  e.preventDefault();
+                  void handleStop();
+                }
+                return;
+              }
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                void handleSend();
+              }
+            }}
+          />
+          <div className="agent-composer-row">
+            <div className="agent-composer-row-l">
+              {activeSourceId && (
+                <button
+                  type="button"
+                  className="composer-chip-btn"
+                  data-testid="agent-attach-context-btn"
+                  onClick={handleAttachCurrentContext}
+                  title={`附带当前轨迹「${activeSourceTitle ?? activeSourceId}」#T${focusedTurn}`}
+                >
+                  + #T{focusedTurn}
+                </button>
+              )}
               <button
                 type="button"
-                className="agent-ref-rm"
-                onClick={() => setAttachedRefs((prev) => prev.filter((_, i) => i !== idx))}
-                aria-label="移除证据引用"
+                className={`composer-chip-btn${configOpen ? " active" : ""}`}
+                data-testid="agent-config-toggle"
+                onClick={() => setConfigOpen((v) => !v)}
+                title="配置模型、审批策略、思考档位与 Alt Theory 列表可见性"
               >
-                ×
+                <GearIcon size={12} />
+                <span>{visibility === "background" ? "后台" : "设置"}</span>
               </button>
-            </span>
-          ))}
-        </div>
-
-        <textarea
-          className="agent-textarea"
-          rows={3}
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          placeholder={running ? "运行中：输入追问可实时引导（Steering）…" : "输入问题，Ctrl+Enter 发送…"}
-          data-testid="agent-composer-input"
-          onKeyDown={(e) => {
-            if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
-              e.preventDefault();
-              void handleSend();
-            }
-          }}
-        />
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
-          <span style={{ fontSize: 10.5, color: "var(--text-3)" }}>Ctrl+Enter 发送</span>
-          <div style={{ display: "flex", gap: 5 }}>
-            {running && (
-              <button type="button" className="flat-btn" onClick={() => void handleStop()} data-testid="agent-stop-btn">
-                停止
+            </div>
+            <div className="agent-composer-row-r">
+              {running && (
+                <button
+                  type="button"
+                  className="composer-send-btn stop"
+                  onClick={() => void handleStop()}
+                  data-testid="agent-stop-btn"
+                  title="停止当前回复 (Esc)"
+                  aria-label="停止"
+                >
+                  <StopSquareIcon size={10} />
+                </button>
+              )}
+              <button
+                type="submit"
+                className="composer-send-btn"
+                data-testid="agent-send-btn"
+                disabled={!draft.trim() && attachedRefs.length === 0}
+                title={running ? "实时追问 (Enter)" : "发送 (Enter)"}
+                aria-label={running ? "追问" : "发送"}
+              >
+                <ArrowUpIcon size={13} />
               </button>
-            )}
-            <button
-              type="submit"
-              className="flat-btn primary"
-              data-testid="agent-send-btn"
-              disabled={!draft.trim() && attachedRefs.length === 0}
-            >
-              {running ? "追问" : "发送"}
-            </button>
+            </div>
           </div>
         </div>
       </form>

@@ -34,7 +34,8 @@ interface RightRailProps {
   projectSlug?: string | null;
   activeSourceId?: string | null;
   activeSourceTitle?: string | null;
-  onAgentTurnCompleted?: () => Promise<void>;
+  onAgentTurnCompleted?: () => Promise<number | void>;
+  onRevealAiSuggestions?: () => void;
   onToast?: (msg: string) => void;
   folded: boolean;
   onFoldChange: (folded: boolean) => void;
@@ -95,6 +96,7 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
     activeSourceId = null,
     activeSourceTitle = null,
     onAgentTurnCompleted,
+    onRevealAiSuggestions,
     onToast,
     folded,
     onFoldChange,
@@ -274,7 +276,7 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
             onClick={() => onTabChange("focus")}
             data-testid="tab-focus"
           >
-            边注细项
+            当前批注
           </button>
           <button
             type="button"
@@ -284,7 +286,7 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
             onClick={() => onTabChange("criteria")}
             data-testid="tab-criteria"
           >
-            逐标准打分
+            打分
           </button>
           <button
             type="button"
@@ -294,7 +296,7 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
             onClick={() => onTabChange("all")}
             data-testid="tab-all"
           >
-            全部
+            本条汇总
             {aiEnabled && pendingStaging.length > 0 ? ` (${pendingStaging.length})` : ""}
           </button>
           <button
@@ -769,7 +771,9 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
               activeSourceTitle={activeSourceTitle}
               focusedTurn={focusedTurn}
               activeQuotationId={activeQuotationId}
-              onTurnCompleted={onAgentTurnCompleted ?? (async () => {})}
+              aiEnabled={aiEnabled}
+              onTurnCompleted={onAgentTurnCompleted ?? (async () => 0)}
+              onRevealAiSuggestions={onRevealAiSuggestions}
               onToast={onToast ?? (() => {})}
               onActivityChange={setAgentActive}
             />

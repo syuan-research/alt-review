@@ -31,6 +31,7 @@ import { api, isImportConflictError } from "./api.js";
 import { AnalysisSheet } from "./components/AnalysisSheet.js";
 import { CodeDetailPanel } from "./components/CodeDetailPanel.js";
 import { DualTraceReader } from "./components/DualTraceReader.js";
+import { ExportHtmlModal } from "./components/ExportHtmlModal.js";
 import { MemoWorkspace } from "./components/MemoWorkspace.js";
 import { SnapshotDiffModal } from "./components/SnapshotDiffModal.js";
 import { SnapshotRestoreReportModal, TrashDrawer } from "./components/TrashDrawer.js";
@@ -120,6 +121,11 @@ export const App: React.FC = () => {
   const [trashOpen, setTrashOpen] = useState(false);
   const [snapshotRestoreReport, setSnapshotRestoreReport] = useState<RestoreSnapshotResult | null>(null);
   const [diffModalSnapshot, setDiffModalSnapshot] = useState<SnapshotMeta | null>(null);
+  const [exportHtmlOpen, setExportHtmlOpen] = useState(false);
+  const [whisperAway, setWhisperAway] = useState(false);
+  const [whisperHover, setWhisperHover] = useState(false);
+  const [whisperActivityTick, setWhisperActivityTick] = useState(0);
+  const whisperDragRef = useRef<{ x: number; moved: boolean } | null>(null);
   const [checkingBatchUpdates, setCheckingBatchUpdates] = useState(false);
   const [changedSourcePaths, setChangedSourcePaths] = useState<Map<string, string>>(new Map());
   const changedSourceIds = useMemo(() => new Set(changedSourcePaths.keys()), [changedSourcePaths]);
@@ -1535,26 +1541,14 @@ export const App: React.FC = () => {
     [activeSlug, activeSourceId, pushUndo, refreshLight, showToast],
   );
 
-  const handleExportHtml = useCallback(async () => {
-    if (!activeSlug) return;
-    try {
-      const res = await fetch(api.exportProjectHtmlUrl(activeSlug));
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const html = await res.text();
-      const blob = new Blob([html], { type: "text/html;charset=utf-8" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `${activeSlug}-tracecraft.html`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
-      showToast(`已导出单文件离线 HTML（${activeSlug}-tracecraft.html）`);
-    } catch (err) {
-      showToast(`导出 HTML 失败：${err instanceof Error ? err.message : String(err)}`, true);
-    }
-  }, [activeSlug, showToast]);
+  // Auto-fold whisper-corner into compact right-edge tray after 30s of inactivity
+  useEffect(() => {
+    if (whisperAway || whisperHover || snapshotPopRect) return;
+    const timer = window.setTimeout(() => {
+      setWhisperAway(true);
+    }, 30_000);
+    return () => window.clearTimeout(timer);
+  }, [whisperAway, whisperHover, snapshotPopRect, whisperActivityTick]);
 
   const activeSlugRef = useRef<string | null>(activeSlug);
   useEffect(() => {
@@ -1836,6 +1830,7 @@ export const App: React.FC = () => {
         setTrashOpen(false);
         setSnapshotRestoreReport(null);
         setDiffModalSnapshot(null);
+        setExportHtmlOpen(false);
         return;
       }
       if (isTyping || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -1845,6 +1840,7 @@ export const App: React.FC = () => {
         trashOpen ||
         snapshotRestoreReport ||
         diffModalSnapshot ||
+        exportHtmlOpen ||
         importDialogOpen ||
         importConflict ||
         searchOpen ||
@@ -1993,6 +1989,8 @@ export const App: React.FC = () => {
         checkingUpdates={checkingBatchUpdates}
         changedSourceIds={changedSourceIds}
         onSyncChangedSource={(src) => void handleSyncChangedSource(src)}
+        onOpenWorkingDoc={handleOpenWorkingDoc}
+        onOpenExportHtml={() => setExportHtmlOpen(true)}
         onOpenTrash={() => setTrashOpen(true)}
         onTrashSource={handleTrashSource}
         sources={summary?.sources ?? []}
@@ -2033,19 +2031,92 @@ export const App: React.FC = () => {
 
       {/* Center Reading Canvas (ZERO permanent top bar) */}
       <main className="center">
-        {/* Whisper-quiet top-right utility pill */}
+        {/* Whisper-quiet top-right utility pill with Alt Theory ComposerDeck-style fold handle + 30s auto-hide */}
+        {whisperAway ? (
+          <button
+            type="button"
+            className="whisper-tray"
+            data-testid="whisper-tray"
+            onClick={(e) => {
+              e.stopPropagation();
+              setWhisperAway(false);
+              setWhisperActivityTick((n) => n + 1);
+            }}
+            title="展开顶部工具托盘（30 秒无操作自动收起）"
+          >
+            <span className="whisper-tray-arrow">‹</span>
+            <span>
+              {centerMode === "reader"
+                ? "阅读器"
+                : centerMode === "dual"
+                  ? "双轨"
+                  : centerMode === "sheet"
+                    ? "总表"
+                    : centerMode === "memo"
+                      ? "Memo"
+                      : "编码详情"}
+            </span>
+            {aiEnabled && pendingStagingCountOnSource > 0 && (
+              <span className="whisper-tray-dot" title={`${pendingStagingCountOnSource} 条待审 AI 建议`} />
+            )}
+          </button>
+        ) : (
         <div
           className="whisper-corner"
-          onClick={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            setWhisperActivityTick((n) => n + 1);
+          }}
+          onMouseEnter={() => setWhisperHover(true)}
+          onMouseLeave={() => {
+            setWhisperHover(false);
+            setWhisperActivityTick((n) => n + 1);
+          }}
           data-testid="whisper-corner"
         >
-          {progress && (
-            <span className="w-progress" title="已审阅 / 总计 · 暂缓">
-              已看 {progress.reviewed}/{progress.total}
-              {progress.deferred > 0 ? ` · 暂缓 ${progress.deferred}` : ""}
-            </span>
+          <span
+            className="whisper-handle"
+            role="button"
+            tabIndex={0}
+            data-testid="whisper-fold-handle"
+            title="点击或向右拖动收起工具托盘（30 秒无操作自动收起）"
+            aria-label="收起工具托盘"
+            onPointerDown={(e) => {
+              whisperDragRef.current = { x: e.clientX, moved: false };
+              e.currentTarget.setPointerCapture(e.pointerId);
+            }}
+            onPointerMove={(e) => {
+              const st = whisperDragRef.current;
+              if (!st || !(e.buttons & 1)) return;
+              if (e.clientX - st.x > 6) st.moved = true;
+            }}
+            onPointerUp={(e) => {
+              const st = whisperDragRef.current;
+              whisperDragRef.current = null;
+              if (st && st.moved && e.clientX - st.x > 36) {
+                setWhisperAway(true);
+              }
+            }}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (!whisperDragRef.current?.moved) setWhisperAway(true);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                setWhisperAway(true);
+              }
+            }}
+          />
+          {progress && progress.total > 0 && (
+            <>
+              <span className="w-progress" title="已审阅 / 总计 · 暂缓">
+                已看 {progress.reviewed}/{progress.total}
+                {progress.deferred > 0 ? ` · 暂缓 ${progress.deferred}` : ""}
+              </span>
+              <span className="w-sep" />
+            </>
           )}
-          <span className="w-sep" />
           {activeSlug && (
             <>
               <button
@@ -2096,59 +2167,41 @@ export const App: React.FC = () => {
             <SearchIcon size={11} />
             <span>⌘K</span>
           </button>
-          {centerMode === "reader" && (
+          {centerMode === "reader" && sourceMeta && (
             <button
               type="button"
               className={`w-pill${scanAllMargin ? " on" : ""}`}
               onClick={() => setScanAllMargin((v) => !v)}
-              title="切换随文边注（方案 1 全文扫视模式，快捷键 m）"
+              title="在正文每一轮下方直接摊开完整批注卡片（快捷键 m）"
               data-testid="toggle-scan-margin"
             >
-              随文边注
+              正文展开批注
             </button>
           )}
-          <button
-            type="button"
-            className={`w-pill${aiEnabled ? " ai-active" : ""}`}
-            onClick={() => setAiEnabled((v) => !v)}
-            title="开启/关闭 AI 辅助建议层（默认关闭零干扰，快捷键 a）"
-            data-testid="toggle-ai-btn"
-          >
-            {aiEnabled && <SparkleIcon size={11} />}
-            <span>
-              AI 建议{aiEnabled && pendingStagingCountOnSource > 0 ? ` ${pendingStagingCountOnSource}` : ""}
-            </span>
-          </button>
-          {activeSlug && (
-            <>
-              <button
-                type="button"
-                className="w-pill"
-                data-testid="snapshot-btn"
-                onClick={(e) => void openSnapshotsPopover(e.currentTarget.getBoundingClientRect())}
-                title="保存或恢复轻量 QDA 快照"
-              >
-                快照
-              </button>
-              <button
-                type="button"
-                className="w-pill"
-                data-testid="working-doc-btn"
-                onClick={handleOpenWorkingDoc}
-                title="查看或配置项目工作文档（fields.working_doc）与跨设备原件库"
-              >
-                工作文档
-              </button>
-              <button
-                type="button"
-                className="w-pill"
-                data-testid="export-html-btn"
-                onClick={() => void handleExportHtml()}
-                title="导出零依赖单文件离线可交互 HTML（含 Code/Source 筛选、Memo 与 [[quote]] 跳转）"
-              >
-                HTML
-              </button>
-            </>
+          {sourceMeta && (
+            <button
+              type="button"
+              className={`w-pill${aiEnabled ? " ai-active" : ""}`}
+              onClick={() => setAiEnabled((v) => !v)}
+              title="开启/关闭 AI 辅助建议层（默认关闭零干扰，快捷键 a）"
+              data-testid="toggle-ai-btn"
+            >
+              {aiEnabled && <SparkleIcon size={11} />}
+              <span>
+                AI 建议{aiEnabled && pendingStagingCountOnSource > 0 ? ` ${pendingStagingCountOnSource}` : ""}
+              </span>
+            </button>
+          )}
+          {activeSlug && (summary?.sources.length ?? 0) > 0 && (
+            <button
+              type="button"
+              className="w-pill"
+              data-testid="snapshot-btn"
+              onClick={(e) => void openSnapshotsPopover(e.currentTarget.getBoundingClientRect())}
+              title="保存、对比或挑回轻量 QDA 快照"
+            >
+              快照
+            </button>
           )}
           {centerMode === "reader" && sourceMeta && (
             <>
@@ -2204,6 +2257,7 @@ export const App: React.FC = () => {
             ?
           </button>
         </div>
+        )}
 
         {/* Center Workspace: Dual-Trace / Multi-View Analysis Sheet / Memo Workspace / Single-Code Detail / Reader Stage */}
         {centerMode === "dual" && activeSlug ? (
@@ -2495,7 +2549,18 @@ export const App: React.FC = () => {
         activeSourceId={activeSourceId}
         activeSourceTitle={sourceMeta?.title ?? null}
         onAgentTurnCompleted={async () => {
-          if (activeSlug) await refreshLight(activeSlug, activeSourceId);
+          if (!activeSlug) return 0;
+          await refreshLight(activeSlug, activeSourceId);
+          try {
+            const list = await api.listStaging(activeSlug, { status: "pending" });
+            return list.length;
+          } catch {
+            return 0;
+          }
+        }}
+        onRevealAiSuggestions={() => {
+          setAiEnabled(true);
+          setRightTab("all");
         }}
         onToast={showToast}
         folded={rightFolded}
@@ -2738,6 +2803,17 @@ export const App: React.FC = () => {
 
       {/* Shortcuts Help Popover */}
       {helpOpen && <ShortcutsHelpPopover onClose={() => setHelpOpen(false)} />}
+
+      {/* Export Offline Read-Only HTML Modal */}
+      {exportHtmlOpen && activeSlug && activeProjectConfig && (
+        <ExportHtmlModal
+          projectSlug={activeSlug}
+          projectName={activeProjectConfig.name}
+          codes={codes}
+          onClose={() => setExportHtmlOpen(false)}
+          onToast={showToast}
+        />
+      )}
 
       {/* Project Working Doc & Raw Library Popover */}
       {workingDocOpen && activeSlug && activeProjectConfig && (

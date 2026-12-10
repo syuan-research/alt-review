@@ -1,6 +1,6 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import type { ProjectConfig, SourceListItemDto, TurnOutlineEntry } from "@tracecraft/core";
-import { ChevronIcon } from "./Icons.js";
+import { ChevronIcon, GearIcon } from "./Icons.js";
 import { ResizableRail } from "./ResizableRail.js";
 import { roleLabel } from "../utils.js";
 
@@ -20,6 +20,8 @@ interface LeftSourceNavProps {
   checkingUpdates?: boolean;
   changedSourceIds?: ReadonlySet<string>;
   onSyncChangedSource?: (source: SourceListItemDto) => void;
+  onOpenWorkingDoc?: () => void;
+  onOpenExportHtml?: () => void;
   onOpenTrash?: () => void;
   onTrashSource?: (source: SourceListItemDto) => Promise<void>;
   sources: SourceListItemDto[];
@@ -46,6 +48,8 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
     checkingUpdates = false,
     changedSourceIds,
     onSyncChangedSource,
+    onOpenWorkingDoc,
+    onOpenExportHtml,
     onOpenTrash,
     onTrashSource,
     sources,
@@ -65,6 +69,24 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
     const [showNewProj, setShowNewProj] = useState(false);
     const [newProjName, setNewProjName] = useState("");
     const [busy, setBusy] = useState(false);
+    const [menuOpen, setMenuOpen] = useState(false);
+    const menuRef = useRef<HTMLDivElement | null>(null);
+
+    useEffect(() => {
+      if (!menuOpen) return;
+      const onDown = (e: MouseEvent) => {
+        if (!menuRef.current?.contains(e.target as Node)) setMenuOpen(false);
+      };
+      const onKey = (e: KeyboardEvent) => {
+        if (e.key === "Escape") setMenuOpen(false);
+      };
+      document.addEventListener("mousedown", onDown);
+      document.addEventListener("keydown", onKey);
+      return () => {
+        document.removeEventListener("mousedown", onDown);
+        document.removeEventListener("keydown", onKey);
+      };
+    }, [menuOpen]);
 
     const filteredSources = sources.filter((s) => {
       if (filter === "unreviewed" && s.review_state !== "unreviewed") return false;
@@ -107,7 +129,136 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
         foldLabel="轨迹与大纲"
         testId="left-col-1"
       >
-        {/* Module 1: Projects & Sources */}
+        {/* Dedicated Project Bar: project switcher + project settings gear menu */}
+        <div className="proj-header-bar" ref={menuRef}>
+          <select
+            aria-label="选择项目"
+            className="flat-select"
+            style={{ flex: 1, minWidth: 0 }}
+            value={activeSlug ?? ""}
+            onChange={(e) => e.target.value && onSelectProject(e.target.value)}
+          >
+            {projects.length === 0 && <option value="">尚无项目</option>}
+            {projects.map((p) => (
+              <option key={p.slug} value={p.slug}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            className={`icon-menu-btn${menuOpen ? " active" : ""}`}
+            data-testid="project-menu-btn"
+            onClick={() => setMenuOpen((v) => !v)}
+            title="项目操作与设置（新建项目、检查更新、工作文档、导出网页、回收站）"
+            aria-label="项目操作与设置"
+            aria-expanded={menuOpen}
+          >
+            <GearIcon size={13} />
+            {(changedSourceIds?.size ?? 0) > 0 && <span className="menu-dot" />}
+          </button>
+
+          {menuOpen && (
+            <div className="dropdown-menu" data-testid="project-menu-popover">
+              <button
+                type="button"
+                className="dropdown-item"
+                data-testid="new-project-menu-item"
+                onClick={() => {
+                  setMenuOpen(false);
+                  setShowNewProj(true);
+                }}
+              >
+                + 新建项目
+              </button>
+              <div className="dropdown-sep" />
+              {onCheckUpdates && (
+                <button
+                  type="button"
+                  className="dropdown-item"
+                  data-testid="check-updates-btn"
+                  disabled={!activeSlug || checkingUpdates}
+                  onClick={() => {
+                    setMenuOpen(false);
+                    void onCheckUpdates();
+                  }}
+                >
+                  <span>{checkingUpdates ? "检查更新中…" : "检查源文件更新"}</span>
+                  {(changedSourceIds?.size ?? 0) > 0 && (
+                    <span className="dropdown-badge">{changedSourceIds?.size}</span>
+                  )}
+                </button>
+              )}
+              {onOpenWorkingDoc && (
+                <button
+                  type="button"
+                  className="dropdown-item"
+                  data-testid="working-doc-btn"
+                  disabled={!activeSlug}
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onOpenWorkingDoc();
+                  }}
+                >
+                  工作文档与原件库…
+                </button>
+              )}
+              {onOpenExportHtml && (
+                <button
+                  type="button"
+                  className="dropdown-item"
+                  data-testid="export-html-btn"
+                  disabled={!activeSlug}
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onOpenExportHtml();
+                  }}
+                >
+                  导出只读离线网页…
+                </button>
+              )}
+              {onOpenTrash && (
+                <>
+                  <div className="dropdown-sep" />
+                  <button
+                    type="button"
+                    className="dropdown-item"
+                    data-testid="open-trash-btn"
+                    disabled={!activeSlug}
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onOpenTrash();
+                    }}
+                  >
+                    回收站
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+
+        {showNewProj && (
+          <form className="inline-panel-box" style={{ margin: "6px 8px" }} onSubmit={handleCreateProject}>
+            <input
+              className="flat-input"
+              placeholder="新项目名称，如 <sample-project>"
+              value={newProjName}
+              onChange={(e) => setNewProjName(e.target.value)}
+              autoFocus
+            />
+            <div style={{ display: "flex", gap: 4, justifyContent: "flex-end" }}>
+              <button type="button" className="flat-btn" onClick={() => setShowNewProj(false)}>
+                取消
+              </button>
+              <button type="submit" className="flat-btn primary" disabled={busy || !newProjName.trim()}>
+                创建
+              </button>
+            </div>
+          </form>
+        )}
+
+        {/* Module 1: Sources (clean single-line header with only high-frequency Import) */}
         <section className={`mod${sourcesOpen ? "" : " collapsed"}`}>
           <div className="mod-head" onClick={() => setSourcesOpen((v) => !v)}>
             <div className="mod-head-l">
@@ -127,91 +278,24 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
                 }}
                 title="导入本机对话、文件或文件夹"
               >
-                导入
-              </button>
-              {onCheckUpdates && (
-                <button
-                  type="button"
-                  className="micro-btn"
-                  data-testid="check-updates-btn"
-                  disabled={!activeSlug || checkingUpdates}
-                  onClick={() => void onCheckUpdates()}
-                  title="检查已导入会话的本机原始文件是否有新轮次"
-                >
-                  {checkingUpdates ? "检查中…" : "检更新"}
-                </button>
-              )}
-              {onOpenTrash && (
-                <button
-                  type="button"
-                  className="micro-btn"
-                  data-testid="open-trash-btn"
-                  disabled={!activeSlug}
-                  onClick={onOpenTrash}
-                  title="查看回收站中的会话（可恢复或二次确认清空）"
-                >
-                  回收站
-                </button>
-              )}
-              <button
-                type="button"
-                className="micro-btn"
-                onClick={() => {
-                  setShowNewProj((v) => !v);
-                }}
-                title="新建项目"
-              >
-                +项目
+                + 导入
               </button>
             </div>
           </div>
 
           <div className="mod-body">
-            {/* Project switcher */}
-            <div className="flat-bar">
-              <select
-                aria-label="选择项目"
-                className="flat-select"
-                value={activeSlug ?? ""}
-                onChange={(e) => e.target.value && onSelectProject(e.target.value)}
-              >
-                {projects.length === 0 && <option value="">尚无项目</option>}
-                {projects.map((p) => (
-                  <option key={p.slug} value={p.slug}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {showNewProj && (
-              <form className="inline-panel-box" onSubmit={handleCreateProject}>
-                <input
-                  className="flat-input"
-                  placeholder="新项目名称，如 <sample-project>"
-                  value={newProjName}
-                  onChange={(e) => setNewProjName(e.target.value)}
-                  autoFocus
-                />
-                <div style={{ display: "flex", gap: 4, justifyContent: "flex-end" }}>
-                  <button type="button" className="flat-btn" onClick={() => setShowNewProj(false)}>
-                    取消
-                  </button>
-                  <button type="submit" className="flat-btn primary" disabled={busy || !newProjName.trim()}>
-                    创建
-                  </button>
+            {sources.length > 0 && (
+              <>
+                <div className="flat-bar">
+                  <input
+                    className="flat-input"
+                    placeholder="筛选标题 / harness…"
+                    value={searchText}
+                    onChange={(e) => setSearchText(e.target.value)}
+                  />
                 </div>
-              </form>
+              </>
             )}
-
-            <div className="flat-bar">
-              <input
-                className="flat-input"
-                placeholder="筛选标题 / harness…"
-                value={searchText}
-                onChange={(e) => setSearchText(e.target.value)}
-              />
-            </div>
 
             <div className="filter-strip">
               {(
