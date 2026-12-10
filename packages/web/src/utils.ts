@@ -188,18 +188,36 @@ export interface UndoEntry {
   undo: () => Promise<void>;
 }
 
+export function isDocumentSource(
+  meta: { content_kind?: "conversation" | "document"; harness?: string } | null | undefined,
+): boolean {
+  if (!meta) return false;
+  if (meta.content_kind) return meta.content_kind === "document";
+  return meta.harness === "markdown";
+}
+
 /**
- * Muted, low-saturation code colors for new codes (never garish neon).
+ * 18 distinct, low-saturation code colors (plus custom color picker in UI).
  */
 export const MUTED_CODE_COLORS = [
-  "#a84a42",
-  "#a87a28",
-  "#3f7d52",
-  "#3a7a75",
-  "#466a94",
-  "#6e5688",
-  "#8c5a3c",
-  "#5a6b7c",
+  "#a84a42", // 砖红
+  "#c2643d", // 陶橙
+  "#b57b28", // 琥珀
+  "#9a8b2e", // 橄榄金
+  "#5f803c", // 苔绿
+  "#3f7d52", // 松绿
+  "#2f7d6d", // 青碧
+  "#3a7a85", // 鸭青
+  "#466a94", // 钢蓝
+  "#4c5c9e", // 靛蓝
+  "#6e5688", // 紫丁香
+  "#8e4e7c", // 梅紫
+  "#a4536b", // 豆沙红
+  "#8c5a3c", // 焦褐
+  "#7b6a58", // 暖灰褐
+  "#5a6b7c", // 石板灰
+  "#4a6b5d", // 黛绿
+  "#86694a", // 砂岩
 ];
 
 /* ==================== PURE TEXT-SPAN HIGHLIGHTING (ZERO CSS.highlights!) ==================== */
@@ -285,6 +303,49 @@ export function locateTextSpanInText(
         ? target.occurrence
         : 0;
     return { start: hits[idx], end: hits[idx] + target.exact.length };
+  }
+  // Fallback: normalize whitespace (handles cross-paragraph / cross-list-item selections cleanly)
+  const normChars: string[] = [];
+  const rawIdxForNorm: number[] = [];
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (/\s/.test(ch)) continue;
+    normChars.push(ch);
+    rawIdxForNorm.push(i);
+  }
+  const normHay = normChars.join("");
+  const normNeedle = target.exact.replace(/\s+/g, "");
+  if (!normNeedle) return null;
+  const normHits = findAll(normHay, normNeedle);
+  if (normHits.length > 0) {
+    const normPrefix = target.prefix.replace(/\s+/g, "");
+    const normSuffix = target.suffix.replace(/\s+/g, "");
+    let best = normHits[0];
+    let bestScore = -1;
+    let tied = false;
+    for (const h of normHits) {
+      const s = contextScore(normHay, h, normNeedle.length, normPrefix, normSuffix);
+      if (s > bestScore) {
+        bestScore = s;
+        best = h;
+        tied = false;
+      } else if (s === bestScore) {
+        tied = true;
+      }
+    }
+    const chosen =
+      bestScore > 0 && !tied
+        ? best
+        : normHits[
+            typeof target.occurrence === "number" &&
+            target.occurrence >= 0 &&
+            target.occurrence < normHits.length
+              ? target.occurrence
+              : 0
+          ];
+    const start = rawIdxForNorm[chosen];
+    const end = rawIdxForNorm[chosen + normNeedle.length - 1] + 1;
+    return { start, end };
   }
   return null;
 }
@@ -399,33 +460,41 @@ export function extractSelectionTarget(
   const exact = range.toString();
   if (!exact.trim()) return null;
 
-  // Compute plain text offset inside container by walking text nodes up to range start
+  // Compute plain text offset inside container by walking filtered text nodes (skipping UI badges & warnings)
   const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
   let fullText = "";
   let startOffset = -1;
   let endOffset = -1;
+  let endResolvedExact = false;
 
   let node: Node | null;
   while ((node = walker.nextNode())) {
-    if (node.parentElement?.closest(".reanchor-warn")) continue;
+    if (node.parentElement?.closest(".reanchor-warn, .code-inline-badge")) continue;
     const val = node.nodeValue ?? "";
+    const base = fullText.length;
     if (node === range.startContainer) {
-      startOffset = fullText.length + range.startOffset;
+      startOffset = base + range.startOffset;
+    } else if (startOffset < 0 && val.length > 0 && range.comparePoint(node, 0) === 0) {
+      startOffset = base;
     }
     if (node === range.endContainer) {
-      endOffset = fullText.length + range.endOffset;
+      endOffset = base + range.endOffset;
+      endResolvedExact = true;
+    } else if (!endResolvedExact && val.length > 0 && range.comparePoint(node, val.length) === 0) {
+      endOffset = base + val.length;
     }
     fullText += val;
   }
 
   if (startOffset < 0 || endOffset <= startOffset) {
-    // Fallback when range anchor is an element node
-    const preRange = document.createRange();
-    preRange.selectNodeContents(container);
-    preRange.setEnd(range.startContainer, range.startOffset);
-    startOffset = preRange.toString().length;
-    endOffset = startOffset + exact.length;
-    fullText = container.textContent ?? "";
+    const fallbackIdx = fullText.indexOf(exact);
+    if (fallbackIdx >= 0) {
+      startOffset = fallbackIdx;
+      endOffset = fallbackIdx + exact.length;
+    } else {
+      startOffset = 0;
+      endOffset = fullText.length;
+    }
   }
 
   const exactFromContainer = fullText.slice(startOffset, endOffset) || exact;

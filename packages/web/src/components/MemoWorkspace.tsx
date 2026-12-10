@@ -21,6 +21,10 @@ interface MemoWorkspaceProps {
   sources: SourceListItemDto[];
   dataVersion: number;
   initialMemoId?: string | null;
+  compact?: boolean;
+  testId?: string;
+  pendingInsertQuote?: { quotationId: string; seq: number } | null;
+  onConsumedInsertQuote?: () => void;
   onActiveMemoChange?: (memoId: string | null) => void;
   onJumpToQuotation: (sourceId: string, quotationId: string, blockId?: string) => void;
   onDataMutated: () => Promise<void>;
@@ -54,6 +58,10 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
   sources,
   dataVersion,
   initialMemoId,
+  compact = false,
+  testId,
+  pendingInsertQuote = null,
+  onConsumedInsertQuote,
   onActiveMemoChange,
   onJumpToQuotation,
   onDataMutated,
@@ -65,10 +73,12 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
 
   // Left list state
   const [memos, setMemos] = useState<AnalyticalMemo[]>([]);
+  const [memosLoaded, setMemosLoaded] = useState(false);
   const [scopeFilter, setScopeFilter] = useState<"all" | "free" | "code">("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [searchIds, setSearchIds] = useState<Set<string> | null>(null);
   const [activeMemoId, setActiveMemoId] = useState<string | null>(initialMemoId ?? null);
+  const lastConsumedInsertSeqRef = useRef<number>(0);
 
   // Create form
   const [showNew, setShowNew] = useState(false);
@@ -132,12 +142,13 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
     try {
       const list = await api.listMemos(projectSlug);
       setMemos(list);
+      setMemosLoaded(true);
       setActiveMemoId((prev) => {
         if (prev && list.some((m) => m.memo_id === prev)) return prev;
         return list[0]?.memo_id ?? null;
       });
     } catch {
-      // non-fatal
+      setMemosLoaded(true);
     }
   }, [projectSlug]);
 
@@ -440,7 +451,7 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
     };
   }, [flushSave]);
 
-  const insertQuotationToken = (qid: string) => {
+  const insertQuotationToken = useCallback((qid: string) => {
     const token = `[[quote:${qid}]]`;
     if (editMode === "wysiwyg" && editor) {
       const { from } = editor.state.selection;
@@ -463,7 +474,52 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
     }
     setQuotePickerOpen(false);
     setQuoteSearch("");
-  };
+  }, [editMode, editor, scheduleAutosave]);
+
+  // Handle external 1-click "插入当前 Memo" trigger from Reader highlights/cards
+  useEffect(() => {
+    if (!pendingInsertQuote || pendingInsertQuote.seq === lastConsumedInsertSeqRef.current) return;
+    if (!memosLoaded) return;
+
+    const { quotationId, seq } = pendingInsertQuote;
+    if (loadedMemo && hydratedMemoIdRef.current === `${projectSlug}::${loadedMemo.memo_id}`) {
+      lastConsumedInsertSeqRef.current = seq;
+      insertQuotationToken(quotationId);
+      onConsumedInsertQuote?.();
+      onToastRef.current(`已插入引用到「${loadedMemo.title}」`);
+      return;
+    }
+
+    if (memos.length === 0) {
+      lastConsumedInsertSeqRef.current = seq;
+      void (async () => {
+        try {
+          const created = await api.createMemo(projectSlug, {
+            title: "分析笔记",
+            scope: "free",
+            code_id: null,
+            markdown: `[[quote:${quotationId}]] \n`,
+          });
+          await refreshMemoList();
+          setActiveMemoId(created.memo_id);
+          await onDataMutatedRef.current();
+          onConsumedInsertQuote?.();
+          onToastRef.current(`已新建「${created.title}」并插入引用`);
+        } catch (err) {
+          onToastRef.current(err instanceof Error ? err.message : "插入 Memo 失败", true);
+        }
+      })();
+    }
+  }, [
+    pendingInsertQuote,
+    memosLoaded,
+    memos.length,
+    loadedMemo,
+    projectSlug,
+    insertQuotationToken,
+    refreshMemoList,
+    onConsumedInsertQuote,
+  ]);
 
   const handleCreateMemo = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -608,8 +664,12 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
   }, [projectQuotes, quoteSearch, sourceMap]);
 
   return (
-    <div className="memo-shell" data-testid="memo-workspace">
-      {/* Left Memo List */}
+    <div
+      className={`memo-shell${compact ? " compact" : ""}`}
+      data-testid={testId ?? (compact ? "memo-compact-workspace" : "memo-workspace")}
+    >
+      {/* Left Memo List (hidden in compact sidebar/split mode; replaced by compact switcher bar) */}
+      {!compact && (
       <aside className="memo-list-pane">
         <div className="memo-list-head">
           <strong style={{ fontSize: "var(--fs-sm)", color: "var(--ink)" }}>分析 Memo ({memos.length})</strong>
@@ -734,12 +794,91 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
           )}
         </div>
       </aside>
+      )}
 
       {/* Right TipTap Rich Markdown Editor */}
       <section className="memo-editor-pane">
+        {compact && (
+          <div className="memo-compact-bar">
+            <select
+              className="flat-select"
+              style={{ flex: 1, minWidth: 0 }}
+              value={activeMemoId ?? ""}
+              onChange={(e) => setActiveMemoId(e.target.value || null)}
+              aria-label="选择 Memo"
+              data-testid="memo-compact-select"
+            >
+              {memos.length === 0 && <option value="">暂无 Memo</option>}
+              {memos.map((m) => (
+                <option key={m.memo_id} value={m.memo_id}>
+                  {m.title}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className="micro-btn"
+              data-testid="memo-compact-new-btn"
+              onClick={() => setShowNew((v) => !v)}
+            >
+              + 新建
+            </button>
+          </div>
+        )}
+        {compact && showNew && (
+          <form className="inline-panel-box" style={{ margin: "6px 10px" }} onSubmit={handleCreateMemo} data-testid="memo-compact-new-form">
+            <input
+              className="flat-input"
+              placeholder="Memo 标题"
+              value={newTitle}
+              onChange={(e) => setNewTitle(e.target.value)}
+              autoFocus
+            />
+            <div style={{ display: "flex", gap: 4 }}>
+              <button
+                type="button"
+                className={`filter-chip${newScope === "free" ? " active" : ""}`}
+                onClick={() => setNewScope("free")}
+              >
+                自由主题
+              </button>
+              <button
+                type="button"
+                className={`filter-chip${newScope === "code" ? " active" : ""}`}
+                disabled={activeCodes.length === 0}
+                onClick={() => setNewScope("code")}
+              >
+                绑定编码
+              </button>
+            </div>
+            {newScope === "code" && (
+              <select
+                className="flat-select"
+                value={resolvedNewCodeId}
+                onChange={(e) => setNewCodeId(e.target.value)}
+              >
+                {activeCodes.map((c) => (
+                  <option key={c.code_id} value={c.code_id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            )}
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 4 }}>
+              <button type="button" className="flat-btn" onClick={() => setShowNew(false)}>
+                取消
+              </button>
+              <button type="submit" className="flat-btn primary" disabled={!newTitle.trim()}>
+                创建
+              </button>
+            </div>
+          </form>
+        )}
         {!loadedMemo ? (
-          <div style={{ padding: 28, fontSize: "var(--fs-sm)", color: "var(--text-3)" }}>
-            选择左侧一篇分析 Memo，或新建一篇自由主题 / 编码级 Memo（底层落盘为标准 Markdown `.md` 文件，Obsidian 与外部 Agent 均可直接读写）。
+          <div style={{ padding: compact ? 16 : 28, fontSize: "var(--fs-sm)", color: "var(--text-3)" }}>
+            {compact
+              ? "点上方「+ 新建」开始边读边写 Memo，或在任意高亮片段点「插入 Memo」自动创建。"
+              : "选择左侧一篇分析 Memo，或新建一篇自由主题 / 编码级 Memo（底层落盘为标准 Markdown `.md` 文件，Obsidian 与外部 Agent 均可直接读写）。"}
           </div>
         ) : (
           <>

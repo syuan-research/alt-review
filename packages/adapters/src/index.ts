@@ -8,6 +8,7 @@ import {
   type OpenFields,
   type QuotationTarget,
   type SaveImportedSourceResult,
+  type SourceContentKind,
   type SourceIdentityKind,
   type SourceMeta,
 } from "@tracecraft/core";
@@ -20,6 +21,7 @@ import { zcode, zcodeInput } from "./zcode.js";
 export interface AdapterDecodeResult {
   title: string;
   harness: string;
+  content_kind?: SourceContentKind;
   source_identity_kind: SourceIdentityKind;
   native_session_id?: string | null;
   primary_model?: string | null;

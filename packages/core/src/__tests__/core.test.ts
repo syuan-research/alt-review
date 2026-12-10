@@ -723,4 +723,29 @@ describe("@tracecraft/core WP1 acceptance suite", () => {
     expect(approved.previous_coding?.code_ids).toEqual([cC.code_id]);
     expect(approved.previous_coding?.memo).toBe("新备忘");
   });
+
+  it("reanchors cross-paragraph, cross-heading, and cross-list-item Markdown selections without fallback warnings", () => {
+    const raw = "## 第一节\n\n第一段结尾。\n\n- 列表一\n- 列表二\n";
+    const crossList = reanchorTextSpan(raw, {
+      kind: "text_span",
+      block_id: "b1",
+      exact: "第一段结尾。列表一列表二",
+      prefix: "第一节",
+      suffix: "",
+      occurrence: 0,
+    });
+    expect(crossList.matched).toBe(true);
+    expect(raw.slice(crossList.start_offset, crossList.end_offset)).toContain("列表二");
+
+    const crossHeading = reanchorTextSpan(raw, {
+      kind: "text_span",
+      block_id: "b1",
+      exact: "第一节第一段结尾。",
+      prefix: "",
+      suffix: "列表一",
+      occurrence: 0,
+    });
+    expect(crossHeading.matched).toBe(true);
+    expect(raw.slice(crossHeading.start_offset, crossHeading.end_offset)).toContain("第一段结尾");
+  });
 });

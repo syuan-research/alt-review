@@ -22,6 +22,7 @@ import type {
   ResolvedStagingItem,
   ReviewState,
   SnapshotMeta,
+  SourceContentKind,
   SourceMeta,
   TurnOutlineEntry,
 } from "./types.js";
@@ -48,6 +49,7 @@ export interface SourceListItemDto {
   project_slug: string;
   title: string;
   harness: string;
+  content_kind?: SourceContentKind;
   primary_model?: string | null;
   review_state: ReviewState;
   trashed_at?: string | null;

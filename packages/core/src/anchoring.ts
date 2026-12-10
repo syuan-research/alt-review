@@ -103,15 +103,58 @@ export function buildTextSpanAnchor(
   };
 }
 
+/**
+ * Compact cross-block normalization: strips line-leading Markdown block prefixes
+ * (`# `, `> `, `- `, `* `, `+ `, `1. `), inline formatting markers, and ALL whitespace
+ * so selections dragged across paragraphs/list items/headings re-anchor cleanly.
+ */
+function normalizeCompactWithMap(raw: string): { norm: string; rawOffsets: number[] } {
+  let norm = "";
+  const rawOffsets: number[] = [];
+  let lineStart = true;
+
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (ch === "\n" || ch === "\r") {
+      lineStart = true;
+      continue;
+    }
+    if (lineStart) {
+      const rest = raw.slice(i);
+      const m = rest.match(/^[ \t]{0,3}(?:#{1,6}[ \t]+|>[ \t]*|[-*+][ \t]+|\d+\.[ \t]+)/);
+      if (m) {
+        i += m[0].length - 1;
+        lineStart = false;
+        continue;
+      }
+      if (!/[ \t]/.test(ch)) {
+        lineStart = false;
+      }
+    }
+    if (ch === "`" || ch === "*" || ch === "_" || /\s/.test(ch)) {
+      continue;
+    }
+    norm += ch.toLowerCase();
+    rawOffsets.push(i);
+  }
+  return { norm, rawOffsets };
+}
+
 /** Convert a cut in an existing selector to one boundary in the original block. */
 export function textSpanSplitBoundary(blockText: string, target: TextSpanTarget, offset: number, anchor: ReanchorResult): number {
   if (!anchor.matched) return -1;
   if (anchor.strategy !== "normalized_fuzzy") return anchor.start_offset + offset;
-  const selected = normalizeWithMap(target.exact);
-  const raw = normalizeWithMap(blockText.slice(anchor.start_offset, anchor.end_offset));
-  const boundary = selected.rawOffsets.findIndex((i) => i >= offset);
-  const rawCut = raw.rawOffsets[boundary];
-  return selected.norm === raw.norm && boundary > 0 && rawCut !== undefined ? anchor.start_offset + rawCut : -1;
+  const rawSlice = blockText.slice(anchor.start_offset, anchor.end_offset);
+  for (const fn of [normalizeWithMap, normalizeCompactWithMap]) {
+    const selected = fn(target.exact);
+    const raw = fn(rawSlice);
+    const boundary = selected.rawOffsets.findIndex((i) => i >= offset);
+    const rawCut = raw.rawOffsets[boundary];
+    if (selected.norm === raw.norm && boundary > 0 && rawCut !== undefined) {
+      return anchor.start_offset + rawCut;
+    }
+  }
+  return -1;
 }
 
 /**
@@ -170,16 +213,17 @@ export function reanchorTextSpan(blockText: string, target: TextSpanTarget): Rea
     };
   }
 
-  // Normalized fuzzy match (bridges rendered DOM text vs raw Markdown source)
-  const hay = normalizeWithMap(blockText);
-  const needle = normalizeWithMap(exact).norm;
-  if (needle) {
+  // Normalized fuzzy match (bridges rendered DOM text vs raw Markdown source, including cross-block selections)
+  for (const normFn of [normalizeWithMap, normalizeCompactWithMap]) {
+    const hay = normFn(blockText);
+    const needle = normFn(exact).norm;
+    if (!needle) continue;
     const normHits = findAllOccurrences(hay.norm, needle);
     if (normHits.length > 0) {
       let chosen = normHits[0];
       if (normHits.length > 1) {
-        const normPref = normalizeWithMap(prefix).norm;
-        const normSuff = normalizeWithMap(suffix).norm;
+        const normPref = normFn(prefix).norm;
+        const normSuff = normFn(suffix).norm;
         let bestScore = -1;
         for (const nh of normHits) {
           const s = scoreContext(hay.norm, nh, needle.length, normPref, normSuff);

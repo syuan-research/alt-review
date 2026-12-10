@@ -24,7 +24,7 @@ interface CodeDetailPanelProps {
 const ROLE_SECTIONS: Array<{ role: CodeExemplar["role"]; label: string; hint: string }> = [
   { role: "typical", label: "典型正例 · Typical", hint: "最能代表本编码核心特征的标杆片段" },
   { role: "atypical", label: "非典型正例 · Atypical", hint: "形式特殊但仍属于本编码的多样性样本" },
-  { role: "close_but_no", label: "擦边反例 · Close-but-no", hint: "极易误判为本编码、实则不属于的边界对照" },
+  { role: "close_but_no", label: "边界反例 · Close-but-no", hint: "极易误判为本编码、实则不属于的边界对照" },
 ];
 
 export const CodeDetailPanel: React.FC<CodeDetailPanelProps> = ({
@@ -137,9 +137,9 @@ export const CodeDetailPanel: React.FC<CodeDetailPanelProps> = ({
 
         {/* Definition & Templates */}
         <div className="code-detail-card">
-          <div style={{ fontSize: "var(--fs-xs)", fontWeight: 600, color: "var(--text-3)" }}>判据定义</div>
+          <div style={{ fontSize: "var(--fs-xs)", fontWeight: 600, color: "var(--text-3)" }}>说明 / 定义</div>
           <div style={{ fontSize: "var(--fs-sm)", color: "var(--ink)", lineHeight: 1.55 }}>
-            {code.definition || "（尚未填写定义，可在左侧编码树点「编」补充）"}
+            {code.definition || "（尚未填写说明，可在左侧编码树右键编辑补充）"}
           </div>
           {code.templates.length > 0 && (
             <div className="wc-templates">
@@ -158,7 +158,7 @@ export const CodeDetailPanel: React.FC<CodeDetailPanelProps> = ({
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
               <strong style={{ fontSize: "var(--fs-sm)" }}>
                 Judge 切片就绪：典型 {judgeSlice.samples.typical.length} · 非典型{" "}
-                {judgeSlice.samples.atypical.length} · 擦边反例 {judgeSlice.samples.close_but_no.length}
+                {judgeSlice.samples.atypical.length} · 边界反例 {judgeSlice.samples.close_but_no.length}
               </strong>
               <button type="button" className="flat-btn" onClick={() => void handleCopyJudgeJson()}>
                 复制 JSON
@@ -169,8 +169,8 @@ export const CodeDetailPanel: React.FC<CodeDetailPanelProps> = ({
                 {judgeSlice.warnings.map((w, idx) => (
                   <div key={idx}>
                     {w.code === "MISSING_CLOSE_BUT_NO"
-                      ? "⚠ 分布告警：缺少「擦边反例（close_but_no）」，Few-shot Judge 易出现高假阳性偏置。"
-                      : "⚠ 分布告警：典型 / 非典型 / 擦边反例比例严重失衡（≥ 4:1），建议补齐薄弱类别后再用于自动评分。"}
+                      ? "⚠ 分布告警：缺少「边界反例（close_but_no）」，Few-shot Judge 易出现高假阳性偏置。"
+                      : "⚠ 分布告警：典型 / 非典型 / 边界反例比例严重失衡（≥ 4:1），建议补齐薄弱类别后再用于自动评分。"}
                   </div>
                 ))}
               </div>

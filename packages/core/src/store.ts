@@ -112,6 +112,7 @@ export interface SaveImportedSourceInput {
   project_slug: string;
   title: string;
   harness: string;
+  content_kind?: SourceMeta["content_kind"];
   source_identity_kind: SourceIdentityKind;
   native_session_id?: string | null;
   raw_ref?: SourceMeta["raw_ref"];
@@ -604,6 +605,7 @@ export class WorkspaceStore {
         project_slug: input.project_slug,
         title: input.title,
         harness: input.harness,
+        ...(input.content_kind ? { content_kind: input.content_kind } : {}),
         source_identity_kind: input.source_identity_kind,
         dedupe_key: forkParent ? `${dedupeKey}:fork:${sourceId}` : dedupeKey,
         native_session_id: input.native_session_id ?? null,
@@ -2176,6 +2178,7 @@ export class WorkspaceStore {
         project_slug: m.project_slug,
         title: m.title,
         harness: m.harness,
+        ...(m.content_kind ? { content_kind: m.content_kind } : {}),
         primary_model: m.primary_model,
         review_state: m.review_state,
         ...(m.trashed_at !== undefined && { trashed_at: m.trashed_at }),

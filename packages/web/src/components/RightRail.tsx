@@ -11,10 +11,12 @@ import type {
   OpenFields,
   QuotationTarget,
   ResolvedStagingItem,
+  SourceListItemDto,
   SplitQuotationInput,
 } from "@tracecraft/core";
 import { AgentSidebarTab } from "./AgentSidebarTab.js";
 import { ChevronIcon, ThumbDownIcon, ThumbUpIcon } from "./Icons.js";
+import { MemoWorkspace } from "./MemoWorkspace.js";
 import { ResizableRail } from "./ResizableRail.js";
 import {
   AiSuggestionCard,
@@ -28,15 +30,26 @@ import {
   targetTouchesTurn,
 } from "../utils.js";
 
-export type RightTab = "focus" | "criteria" | "all" | "agent";
+export type RightTab = "focus" | "criteria" | "all" | "memo" | "agent";
 
 interface RightRailProps {
   projectSlug?: string | null;
   activeSourceId?: string | null;
   activeSourceTitle?: string | null;
+  isDocument?: boolean;
+  evalMode?: boolean;
+  codes?: CodeNode[];
+  sources?: SourceListItemDto[];
+  dataVersion?: number;
+  activeMemoId?: string | null;
+  onActiveMemoChange?: (memoId: string | null) => void;
+  pendingInsertQuote?: { quotationId: string; seq: number } | null;
+  onConsumedInsertQuote?: () => void;
+  onJumpToQuotation?: (sourceId: string, quotationId: string, blockId?: string) => void;
+  onDataMutated?: () => Promise<void>;
   onAgentTurnCompleted?: () => Promise<number | void>;
   onRevealAiSuggestions?: () => void;
-  onToast?: (msg: string) => void;
+  onToast?: (msg: string, isError?: boolean) => void;
   folded: boolean;
   onFoldChange: (folded: boolean) => void;
   width: number;
@@ -45,8 +58,16 @@ interface RightRailProps {
   onTabChange: (tab: RightTab) => void;
   focusedTurn: number;
   activeQuotationId: string | null;
+  exemplarQuotationIds?: ReadonlySet<string>;
   onFocusQuotation: (qid: string) => void;
   onJumpTurn: (turnIdx: number) => void;
+  onHoverTurn?: (turnIdx: number | null) => void;
+  onDropCodeOnQuotation?: (
+    quotationId: string,
+    codeId: string,
+    mode: "append" | "replace",
+  ) => void;
+  onInsertIntoMemo?: (quotationId: string) => void;
   annotations: TurnAnnotationItem[];
   quotationMap: Map<string, AnchoredQuotationDto>;
   codeMap: Map<string, CodeNode>;
@@ -95,6 +116,17 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
     projectSlug = null,
     activeSourceId = null,
     activeSourceTitle = null,
+    isDocument = false,
+    evalMode = false,
+    codes = [],
+    sources = [],
+    dataVersion = 0,
+    activeMemoId = null,
+    onActiveMemoChange,
+    pendingInsertQuote = null,
+    onConsumedInsertQuote,
+    onJumpToQuotation,
+    onDataMutated,
     onAgentTurnCompleted,
     onRevealAiSuggestions,
     onToast,
@@ -106,8 +138,12 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
     onTabChange,
     focusedTurn,
     activeQuotationId,
+    exemplarQuotationIds,
     onFocusQuotation,
     onJumpTurn,
+    onHoverTurn,
+    onDropCodeOnQuotation,
+    onInsertIntoMemo,
     annotations,
     quotationMap,
     codeMap,
@@ -148,9 +184,17 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
     const [dismissedOpen, setDismissedOpen] = useState(false);
     const [agentActive, setAgentActive] = useState(false);
     const [agentMounted, setAgentMounted] = useState(activeTab === "agent");
+    const [memoMounted, setMemoMounted] = useState(activeTab === "memo");
     React.useEffect(() => {
       if (activeTab === "agent") setAgentMounted(true);
+      if (activeTab === "memo") setMemoMounted(true);
     }, [activeTab]);
+    const showCriteriaTab = evalMode;
+    React.useEffect(() => {
+      if (!showCriteriaTab && activeTab === "criteria") {
+        onTabChange("focus");
+      }
+    }, [showCriteriaTab, activeTab, onTabChange]);
 
     const alignmentByCrit = useMemo(() => {
       const m = new Map<string, { pass: number; fail: number }>();
@@ -275,19 +319,22 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
             className={`r-tab${activeTab === "focus" ? " active" : ""}`}
             onClick={() => onTabChange("focus")}
             data-testid="tab-focus"
+            title={isDocument ? "当前聚焦段落的片段与整篇编码" : "当前聚焦轮次的片段与整条编码"}
           >
-            当前批注
+            当前段
           </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === "criteria"}
-            className={`r-tab${activeTab === "criteria" ? " active" : ""}`}
-            onClick={() => onTabChange("criteria")}
-            data-testid="tab-criteria"
-          >
-            打分
-          </button>
+          {showCriteriaTab && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "criteria"}
+              className={`r-tab${activeTab === "criteria" ? " active" : ""}`}
+              onClick={() => onTabChange("criteria")}
+              data-testid="tab-criteria"
+            >
+              打分
+            </button>
+          )}
           <button
             type="button"
             role="tab"
@@ -295,9 +342,21 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
             className={`r-tab${activeTab === "all" ? " active" : ""}`}
             onClick={() => onTabChange("all")}
             data-testid="tab-all"
+            title="本篇所有已标注片段汇总"
           >
-            本条汇总
+            全文
             {aiEnabled && pendingStaging.length > 0 ? ` (${pendingStaging.length})` : ""}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "memo"}
+            className={`r-tab${activeTab === "memo" ? " active" : ""}`}
+            onClick={() => onTabChange("memo")}
+            data-testid="tab-memo"
+            title="边读边写分析 Memo"
+          >
+            Memo
           </button>
           <button
             type="button"
@@ -316,11 +375,11 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
         {activeTab === "focus" && (
           <div className="right-scroll">
             {!hasSource ? (
-              <div style={{ fontSize: 12, color: "var(--text-3)" }}>未打开轨迹。</div>
+              <div style={{ fontSize: 12, color: "var(--text-3)" }}>未打开材料。</div>
             ) : (
               <>
                 <div className="sec-title">
-                  <span>轮次 #{focusedTurn} 及整条批注</span>
+                  <span>{isDocument ? `段落 §${focusedTurn} 及整篇编码` : `轮次 #${focusedTurn} 及整条编码`}</span>
                   {focusedTurnTarget && (
                     <button
                       type="button"
@@ -334,7 +393,7 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
                         );
                       }}
                     >
-                      + 新批注
+                      + 编码
                     </button>
                   )}
                 </div>
@@ -350,7 +409,9 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
                       marginBottom: 10,
                     }}
                   >
-                    当前轮次尚无批注。可在正文划词、按 <span className="kbd">c</span> 或点左栏编码直接贴码。
+                    {isDocument
+                      ? "当前段落尚无标注。在正文划词、按 c 或从左栏拖入编码即可。"
+                      : "当前轮次尚无标注。在正文划词、按 c 或点左栏编码直接添加。"}
                   </div>
                 ) : (
                   <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 12 }}>
@@ -361,6 +422,7 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
                         codeMap={codeMap}
                         blockToTurn={blockToTurn}
                         activeQuotationId={activeQuotationId}
+                        isExemplar={exemplarQuotationIds?.has(ann.quotation.quotation_id)}
                         onFocusQuotation={onFocusQuotation}
                         onUpdateCoding={onUpdateCoding}
                         onDeleteCoding={onDeleteCoding}
@@ -368,6 +430,9 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
                         onStartTrim={onStartTrim}
                         onSplitQuotation={onSplitQuotation}
                         onAddExemplar={onAddExemplar}
+                        onInsertIntoMemo={onInsertIntoMemo}
+                        onHoverTurn={onHoverTurn}
+                        onDropCodeOnQuotation={onDropCodeOnQuotation}
                         onOpenCodePicker={onOpenCodePicker}
                       />
                     ))}
@@ -529,7 +594,7 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
         {activeTab === "all" && (
           <div className="right-scroll">
             <div className="sec-title">
-              <span>本条全部批注 ({filteredAllAnnotations.length})</span>
+              <span>全文全部片段 ({filteredAllAnnotations.length})</span>
             </div>
 
             {(usedCodesInSource.length > 0 || annotations.some((a) => a.coding.code_ids.length === 0)) && (
@@ -578,6 +643,10 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
                       key={coding.coding_id}
                       className={`wc-note${activeQuotationId === quotation.quotation_id ? " active-note" : ""}`}
                       style={{ cursor: "pointer" }}
+                      onMouseEnter={() => {
+                        if (turn !== null) onHoverTurn?.(turn);
+                      }}
+                      onMouseLeave={() => onHoverTurn?.(null)}
                       onClick={() => {
                         onFocusQuotation(quotation.quotation_id);
                         if (turn !== null) onJumpTurn(turn);
@@ -585,7 +654,7 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
                     >
                       <div className="wc-chips" style={{ marginBottom: 3 }}>
                         {coding.code_ids.length === 0 && (
-                          <span className="uncoded-pill">未编码短注</span>
+                          <span className="uncoded-pill">仅短评</span>
                         )}
                         {coding.code_ids.map((cid) => {
                           const node = codeMap.get(cid);
@@ -605,7 +674,10 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
                           {coding.memo}
                         </div>
                       )}
-                      <div style={{ fontSize: 11, color: "var(--text-3)" }}>
+                      <div
+                        style={{ fontSize: 11, color: "var(--text-3)" }}
+                        title={quotation.target.kind === "text_span" ? quotation.target.exact : undefined}
+                      >
                         {describeQuotationTarget(quotation.target, blockToTurn)}
                       </div>
                     </div>
@@ -753,7 +825,38 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
           </div>
         )}
 
-        {/* ==================== TAB 4: LOCAL AGENT BRIDGE (TRACK F5) ==================== */}
+        {/* ==================== TAB 4: INLINE COMPACT MEMO (COEXIST WITH READER) ==================== */}
+        {memoMounted && projectSlug && (
+          <div
+            style={{
+              display: activeTab === "memo" ? "flex" : "none",
+              flexDirection: "column",
+              flex: 1,
+              minHeight: 0,
+              overflow: "hidden",
+            }}
+            data-testid="right-rail-memo-pane"
+          >
+            <MemoWorkspace
+              key={projectSlug}
+              projectSlug={projectSlug}
+              codes={codes}
+              sources={sources}
+              dataVersion={dataVersion}
+              initialMemoId={activeMemoId}
+              compact
+              testId="right-rail-memo-workspace"
+              pendingInsertQuote={pendingInsertQuote}
+              onConsumedInsertQuote={onConsumedInsertQuote}
+              onActiveMemoChange={onActiveMemoChange}
+              onJumpToQuotation={onJumpToQuotation ?? (() => {})}
+              onDataMutated={onDataMutated ?? (async () => {})}
+              onToast={onToast ?? (() => {})}
+            />
+          </div>
+        )}
+
+        {/* ==================== TAB 5: LOCAL AGENT BRIDGE (TRACK F5) ==================== */}
         {/* Keep mounted once opened so switching tabs never aborts live SSE runs or clears draft */}
         {agentMounted && (
           <div

@@ -14,12 +14,15 @@ import type {
 } from "@tracecraft/core";
 import { api } from "../api.js";
 import { CodePickerPopover } from "./InlinePopovers.js";
+import { MemoWorkspace } from "./MemoWorkspace.js";
+import { type CodeLabelDisplayMode, type QuotationHighlightMeta } from "./MarkdownText.js";
 import { TurnRow, type TurnAnnotationItem } from "./TurnStream.js";
 import {
   buildCodingByQuotation,
   buildQuotationLookup,
   extractSelectionTarget,
   groupBlocksByTurn,
+  isDocumentSource,
   targetTouchesTurn,
   type UndoEntry,
 } from "../utils.js";
@@ -35,9 +38,13 @@ interface DualTracePaneProps {
   onChangeSourceId: (sourceId: string) => void;
   codes: CodeNode[];
   codeMap: Map<string, CodeNode>;
+  codeLabelMode?: CodeLabelDisplayMode;
+  jumpRequest?: { sourceId: string; quotationId: string; blockId?: string; seq: number } | null;
+  onConsumedJumpRequest?: () => void;
   dataVersion: number;
   onDataMutated: () => Promise<void>;
   onCreateCode: (name: string) => Promise<CodeNode>;
+  onInsertIntoMemo?: (quotationId: string) => void;
   onToast: (msg: string) => void;
   onOpenInSingleReader: (sourceId: string, turnIdx?: number) => void;
 }
@@ -58,9 +65,13 @@ const DualTracePane: React.FC<DualTracePaneProps> = ({
   onChangeSourceId,
   codes,
   codeMap,
+  codeLabelMode = "none",
+  jumpRequest = null,
+  onConsumedJumpRequest,
   dataVersion,
   onDataMutated,
   onCreateCode,
+  onInsertIntoMemo,
   onToast,
   onOpenInSingleReader,
 }) => {
@@ -171,6 +182,29 @@ const DualTracePane: React.FC<DualTracePaneProps> = ({
   const codingByQuotation = useMemo(() => buildCodingByQuotation(codings), [codings]);
   const quotationMap = useMemo(() => buildQuotationLookup(quotations), [quotations]);
 
+  const lastHandledJumpSeqRef = useRef<number>(0);
+  useEffect(() => {
+    if (!jumpRequest || jumpRequest.seq === lastHandledJumpSeqRef.current) return;
+    if (jumpRequest.sourceId !== sourceId || blocks.length === 0) return;
+    lastHandledJumpSeqRef.current = jumpRequest.seq;
+    setActiveQuotationId(jumpRequest.quotationId);
+    let targetTurn: number | undefined;
+    if (jumpRequest.blockId) targetTurn = blockToTurn.get(jumpRequest.blockId);
+    if (targetTurn === undefined) {
+      const q = quotationMap.get(jumpRequest.quotationId);
+      if (q?.target.kind === "text_span") targetTurn = blockToTurn.get(q.target.block_id);
+      else if (q?.target.kind === "block_range") targetTurn = blockToTurn.get(q.target.start_block_id);
+    }
+    if (targetTurn !== undefined) {
+      setFocusedTurn(targetTurn);
+      const tid = `dual-${paneId}-turn-${targetTurn}`;
+      window.setTimeout(() => {
+        document.getElementById(tid)?.scrollIntoView({ block: "center", behavior: "smooth" });
+      }, 40);
+    }
+    onConsumedJumpRequest?.();
+  }, [jumpRequest, sourceId, blocks.length, blockToTurn, quotationMap, paneId, onConsumedJumpRequest]);
+
   const allAnnotations: TurnAnnotationItem[] = useMemo(() => {
     const list: TurnAnnotationItem[] = [];
     for (const q of quotations) {
@@ -179,6 +213,23 @@ const DualTracePane: React.FC<DualTracePaneProps> = ({
     }
     return list;
   }, [quotations, codingByQuotation]);
+
+  const quotationMetaMap = useMemo(() => {
+    const map = new Map<string, QuotationHighlightMeta>();
+    for (const { quotation, coding } of allAnnotations) {
+      const resolvedCodes = coding.code_ids
+        .map((cid) => codeMap.get(cid))
+        .filter((n): n is CodeNode => Boolean(n))
+        .map((n) => ({ id: n.code_id, name: n.name, color: n.color }));
+      map.set(quotation.quotation_id, {
+        codes: resolvedCodes,
+        memo: coding.memo,
+      });
+    }
+    return map;
+  }, [allAnnotations, codeMap]);
+
+  const isDoc = isDocumentSource(meta);
 
   const annotationsByTurn = useMemo(() => {
     const map = new Map<number, TurnAnnotationItem[]>();
@@ -489,11 +540,14 @@ const DualTracePane: React.FC<DualTracePaneProps> = ({
                 idPrefix={`dual-${paneId}-`}
                 turn={turn}
                 prevModel={idx > 0 ? visibleTurns[idx - 1].model : null}
+                isDocument={isDoc}
                 focused={focusedTurn === turn.turn_idx}
                 multiSelected={false}
                 dimmed={false}
                 scanAllMargin={scanAllMargin}
                 aiEnabled={false}
+                codeLabelMode={codeLabelMode}
+                quotationMetaMap={quotationMetaMap}
                 annotations={annotationsByTurn.get(turn.turn_idx) ?? []}
                 pendingStaging={EMPTY_STAGING}
                 codeMap={codeMap}
@@ -508,6 +562,7 @@ const DualTracePane: React.FC<DualTracePaneProps> = ({
                 onFocusTurn={setFocusedTurn}
                 onToggleMultiSelect={NOOP}
                 onClickQuotation={(qid) => setActiveQuotationId(qid)}
+                onInsertIntoMemo={onInsertIntoMemo}
                 onOpenCodePicker={handleOpenCodePicker}
                 onUpdateCoding={handleUpdateCoding}
                 onDeleteCoding={handleDeleteCoding}
@@ -535,7 +590,7 @@ const DualTracePane: React.FC<DualTracePaneProps> = ({
             className="sel-btn primary"
             onClick={() => handleOpenCodePicker(pendingSpan.target, null, pendingSpan.rect)}
           >
-            贴码 / 短注
+            添加编码 / 短评
           </button>
           <button type="button" className="sel-btn" onClick={() => setPendingSpan(null)}>
             取消
@@ -562,33 +617,65 @@ const DualTracePane: React.FC<DualTracePaneProps> = ({
   );
 };
 
+export type DualRightMode = "trace" | "memo";
+
 export interface DualTraceReaderProps {
   projectSlug: string;
   sources: SourceListItemDto[];
   initialLeftSourceId: string | null;
+  initialRightMode?: DualRightMode;
+  activeMemoId?: string | null;
+  onActiveMemoChange?: (memoId: string | null) => void;
   codes: CodeNode[];
   codeMap: Map<string, CodeNode>;
+  codeLabelMode?: CodeLabelDisplayMode;
   dataVersion: number;
   onDataMutated: () => Promise<void>;
   onCreateCode: (name: string) => Promise<CodeNode>;
-  onToast: (msg: string) => void;
+  onToast: (msg: string, isError?: boolean) => void;
   onOpenInSingleReader: (sourceId: string, turnIdx?: number) => void;
+  onJumpToQuotation?: (sourceId: string, quotationId: string, blockId?: string) => void;
 }
 
 export const DualTraceReader: React.FC<DualTraceReaderProps> = ({
   projectSlug,
   sources,
   initialLeftSourceId,
+  initialRightMode = "trace",
+  activeMemoId = null,
+  onActiveMemoChange,
   codes,
   codeMap,
+  codeLabelMode = "none",
   dataVersion,
   onDataMutated,
   onCreateCode,
   onToast,
   onOpenInSingleReader,
+  onJumpToQuotation,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [splitPct, setSplitPct] = useState(50);
+  const [rightMode, setRightMode] = useState<DualRightMode>(initialRightMode);
+  const [pendingInsertQuote, setPendingInsertQuote] = useState<{ quotationId: string; seq: number } | null>(null);
+  const insertSeqRef = useRef(0);
+  const [leftJumpRequest, setLeftJumpRequest] = useState<{
+    sourceId: string;
+    quotationId: string;
+    blockId?: string;
+    seq: number;
+  } | null>(null);
+  const jumpSeqRef = useRef(0);
+
+  useEffect(() => {
+    setRightMode(initialRightMode);
+  }, [initialRightMode]);
+
+  const handleInsertIntoMemo = useCallback((quotationId: string) => {
+    setRightMode("memo");
+    insertSeqRef.current += 1;
+    setPendingInsertQuote({ quotationId, seq: insertSeqRef.current });
+  }, []);
   const [leftSourceId, setLeftSourceId] = useState<string | null>(() => {
     if (initialLeftSourceId && sources.some((s) => s.source_id === initialLeftSourceId)) {
       return initialLeftSourceId;
@@ -637,21 +724,43 @@ export const DualTraceReader: React.FC<DualTraceReaderProps> = ({
   return (
     <div className="dual-reader-shell" data-testid="dual-trace-reader">
       <div className="dual-reader-toolbar">
-        <span style={{ fontSize: "var(--fs-xs)", color: "var(--text-2)", fontWeight: 550 }}>
-          双轨并排对比（左右独立滚动、独立选区与独立撤销栈）
-        </span>
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <span style={{ fontSize: "var(--fs-xs)", color: "var(--text-2)", fontWeight: 550 }}>
+            {rightMode === "memo" ? "并排模式 · 左读原文 / 右写 Memo" : "双轨模式 · 左右独立对照"}
+          </span>
+          <div style={{ display: "inline-flex", gap: 4 }}>
+            <button
+              type="button"
+              className={`filter-chip${rightMode === "trace" ? " active" : ""}`}
+              data-testid="dual-mode-trace"
+              onClick={() => setRightMode("trace")}
+            >
+              对比轨迹
+            </button>
+            <button
+              type="button"
+              className={`filter-chip${rightMode === "memo" ? " active" : ""}`}
+              data-testid="dual-mode-memo"
+              onClick={() => setRightMode("memo")}
+            >
+              并排写 Memo
+            </button>
+          </div>
+        </div>
         <div style={{ display: "flex", gap: 6 }}>
-          <button
-            type="button"
-            className="micro-btn"
-            data-testid="dual-swap-btn"
-            onClick={() => {
-              setLeftSourceId(rightSourceId);
-              setRightSourceId(leftSourceId);
-            }}
-          >
-            左右互换
-          </button>
+          {rightMode === "trace" && (
+            <button
+              type="button"
+              className="micro-btn"
+              data-testid="dual-swap-btn"
+              onClick={() => {
+                setLeftSourceId(rightSourceId);
+                setRightSourceId(leftSourceId);
+              }}
+            >
+              左右互换
+            </button>
+          )}
           <button
             type="button"
             className="micro-btn"
@@ -672,9 +781,13 @@ export const DualTraceReader: React.FC<DualTraceReaderProps> = ({
             onChangeSourceId={setLeftSourceId}
             codes={codes}
             codeMap={codeMap}
+            codeLabelMode={codeLabelMode}
+            jumpRequest={leftJumpRequest}
+            onConsumedJumpRequest={() => setLeftJumpRequest(null)}
             dataVersion={dataVersion}
             onDataMutated={onDataMutated}
             onCreateCode={onCreateCode}
+            onInsertIntoMemo={handleInsertIntoMemo}
             onToast={onToast}
             onOpenInSingleReader={onOpenInSingleReader}
           />
@@ -687,20 +800,46 @@ export const DualTraceReader: React.FC<DualTraceReaderProps> = ({
         />
 
         <div style={{ width: `${100 - splitPct}%`, minWidth: 0, height: "100%", display: "flex" }}>
-          <DualTracePane
-            paneId="right"
-            projectSlug={projectSlug}
-            sources={sources}
-            sourceId={rightSourceId}
-            onChangeSourceId={setRightSourceId}
-            codes={codes}
-            codeMap={codeMap}
-            dataVersion={dataVersion}
-            onDataMutated={onDataMutated}
-            onCreateCode={onCreateCode}
-            onToast={onToast}
-            onOpenInSingleReader={onOpenInSingleReader}
-          />
+          {rightMode === "memo" ? (
+            <div className="dual-pane" data-testid="dual-pane-memo">
+              <MemoWorkspace
+                projectSlug={projectSlug}
+                codes={codes}
+                sources={sources}
+                dataVersion={dataVersion}
+                initialMemoId={activeMemoId}
+                compact
+                testId="dual-memo-workspace"
+                pendingInsertQuote={pendingInsertQuote}
+                onConsumedInsertQuote={() => setPendingInsertQuote(null)}
+                onActiveMemoChange={onActiveMemoChange}
+                onJumpToQuotation={(sid, qid, bid) => {
+                  setLeftSourceId(sid);
+                  jumpSeqRef.current += 1;
+                  setLeftJumpRequest({ sourceId: sid, quotationId: qid, blockId: bid, seq: jumpSeqRef.current });
+                }}
+                onDataMutated={onDataMutated}
+                onToast={onToast}
+              />
+            </div>
+          ) : (
+            <DualTracePane
+              paneId="right"
+              projectSlug={projectSlug}
+              sources={sources}
+              sourceId={rightSourceId}
+              onChangeSourceId={setRightSourceId}
+              codes={codes}
+              codeMap={codeMap}
+              codeLabelMode={codeLabelMode}
+              dataVersion={dataVersion}
+              onDataMutated={onDataMutated}
+              onCreateCode={onCreateCode}
+              onInsertIntoMemo={handleInsertIntoMemo}
+              onToast={onToast}
+              onOpenInSingleReader={onOpenInSingleReader}
+            />
+          )}
         </div>
       </div>
     </div>

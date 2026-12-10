@@ -68,10 +68,17 @@
   --shadow-card: 0 1px 2px rgba(31, 30, 26, 0.05);
   --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Consolas, Menlo, monospace;
+
+  /* Global narrow Alt Theory-style scrollbars across all current & future scroll containers */
+  scrollbar-color: var(--hairline) transparent;
+  color-scheme: light;
 }
 
-* {
+*,
+*::before,
+*::after {
   box-sizing: border-box;
+  scrollbar-width: thin;
 }
 
 html,
@@ -1280,6 +1287,16 @@ mark.pending-highlight {
   padding-top: 4px;
 }
 
+.margin-track.aligned {
+  position: relative;
+  display: block;
+  padding-top: 0;
+}
+
+.margin-aligned-slot {
+  width: 100%;
+}
+
 .wc-note {
   background: var(--surface);
   border: 1px solid var(--hairline-soft);
@@ -1407,11 +1424,18 @@ mark.pending-highlight {
   flex-direction: column;
   gap: 3px;
   margin-bottom: 6px;
-  opacity: 0.55;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.14s ease 0s, visibility 0s linear 0.14s;
 }
 
-.nav-pair:hover .nav-micro-controls {
+.nav-pair:hover .nav-micro-controls,
+.nav-pair:focus-within .nav-micro-controls {
   opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition: opacity 0.16s ease 0.3s, visibility 0s linear 0.3s;
 }
 
 .nav-tiny-btn {
@@ -1477,10 +1501,15 @@ mark.pending-highlight {
 }
 
 .s-slot:hover .s-line,
-.s-slot.active .s-line {
+.s-slot.active .s-line,
+.s-slot.hovered .s-line {
   width: 16px;
   height: 2.5px;
   background: var(--steel);
+}
+
+.s-slot.hovered .s-line {
+  background: var(--c-ochre);
 }
 
 .s-aidot {
@@ -2848,4 +2877,150 @@ mark.pending-highlight {
   height: 6px;
   border-radius: 50%;
   background: var(--ai-ink);
+}
+
+/* ==================== v0.2.1 QDA WORKFLOW & UX POLISH ==================== */
+
+.whisper-tail-blank {
+  display: inline-block;
+  width: 18px;
+  height: 20px;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.code-inline-badge {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: baseline;
+  margin-left: 3px;
+  padding: 0 4px;
+  border-radius: 3px;
+  border: 1px solid var(--hairline);
+  background: var(--surface);
+  font-size: 10.5px;
+  line-height: 1.35;
+  font-weight: 500;
+  color: var(--ink-soft);
+  user-select: none;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.code-inline-badge:hover {
+  filter: brightness(0.96);
+}
+
+.drop-code-hover {
+  outline: 2px dashed var(--steel) !important;
+  outline-offset: 1px;
+  background: var(--steel-soft) !important;
+}
+
+.color-custom-wrap {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 1px dashed var(--text-3);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  line-height: 1;
+  color: var(--text-2);
+  cursor: pointer;
+  position: relative;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.color-custom-wrap:hover {
+  border-color: var(--ink);
+  color: var(--ink);
+}
+
+.color-custom-input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+  width: 100%;
+  height: 100%;
+  border: none;
+  padding: 0;
+}
+
+.f-row.drag-merge-target {
+  background: var(--ai-ground);
+  outline: 1.5px dashed var(--steel);
+  outline-offset: -1px;
+}
+
+.micro-btn.star-active {
+  color: #a87a28;
+  background: rgba(168, 122, 40, 0.12);
+  font-weight: 550;
+}
+
+.wc-excerpt-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}
+
+.t-role.doc-sec {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+  font-weight: 500;
+}
+
+.doc-ops-reveal {
+  min-width: 24px;
+  justify-content: center;
+  opacity: 0.65;
+}
+
+.doc-ops-reveal:hover {
+  opacity: 1;
+}
+
+/* Compact Memo mode for RightRail tab & Dual-Pane right side */
+.memo-shell.compact {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  width: 100%;
+  min-height: 0;
+}
+
+.memo-compact-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--hairline-soft);
+  background: var(--panel-soft);
+  flex-shrink: 0;
+}
+
+.memo-shell.compact .memo-editor-top {
+  padding: 6px 10px;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.memo-shell.compact .memo-toolbar {
+  padding: 4px 8px;
+  gap: 2px;
+}
+
+.memo-shell.compact .memo-body-scroll {
+  padding: 10px 12px;
+}
+
+.highlight-action-bar {
+  z-index: 60;
 }

@@ -46,7 +46,7 @@ const REVIEW_STATE_LABELS: Record<ReviewState, string> = {
 const ROLE_LABELS: Record<CodeExemplar["role"], string> = {
   typical: "典型正例",
   atypical: "非典型正例",
-  close_but_no: "擦边反例",
+  close_but_no: "边界反例",
 };
 
 function quotationPreviewText(q: Quotation | undefined): string {
@@ -482,7 +482,7 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
                   {activeCoding && (
                     <div className="wc-chips" style={{ marginBottom: 6 }}>
                       {activeCoding.code_ids.length === 0 ? (
-                        <span className="uncoded-pill">未编码短注</span>
+                        <span className="uncoded-pill">仅短评</span>
                       ) : (
                         activeCoding.code_ids.map((cid) => {
                           const node = codeMap.get(cid);
@@ -509,7 +509,7 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
                           );
                         }}
                       >
-                        {activeCoding.code_ids.length === 0 ? "升格为编码" : "+ 改码"}
+                        {activeCoding.code_ids.length === 0 ? "+ 添加编码" : "+ 改编码"}
                       </button>
                     </div>
                   )}
@@ -640,7 +640,7 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
                 data-testid="sheet-code-filter"
               >
                 <option value="">全部编码（含子树）</option>
-                <option value="__uncoded__">仅看未编码短注</option>
+                <option value="__uncoded__">仅看无编码短评</option>
                 {activeCodes.map((c) => (
                   <option key={c.code_id} value={c.code_id}>
                     {c.name}
@@ -758,7 +758,7 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
                         <td>
                           <div className="wc-chips">
                             {c.code_ids.length === 0 ? (
-                              <span className="uncoded-pill">未编码短注</span>
+                              <span className="uncoded-pill">仅短评</span>
                             ) : (
                               c.code_ids.map((cid) => {
                                 const node = codeMap.get(cid);
@@ -786,7 +786,7 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
                                   );
                                 }}
                               >
-                                {c.code_ids.length === 0 ? "升格" : "+"}
+                                {c.code_ids.length === 0 ? "+ 编码" : "+"}
                               </button>
                             )}
                           </div>
@@ -985,14 +985,14 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
               )}
 
               <div className="sheet-section-label" style={{ marginTop: 20 }}>
-                <span>擦边反例边界区 · Close-but-no（{focusCloseButNoItems.length}）</span>
+                <span>边界反例区 · Close-but-no（{focusCloseButNoItems.length}）</span>
                 <span style={{ fontWeight: 400, color: "var(--text-3)" }}>
                   未打此编码但极易误判的边界案例（不混入正例计数）
                 </span>
               </div>
               {focusCloseButNoItems.length === 0 ? (
                 <div style={{ padding: "8px 0", fontSize: "var(--fs-xs)", color: "var(--text-3)" }}>
-                  尚未标记擦边反例。可在阅读器右栏或单 Code 详情中把易混淆片段加入此区。
+                  尚未标记边界反例。可在阅读器右栏或单 Code 详情中把易混淆片段加入此区。
                 </div>
               ) : (
                 <table className="sheet-table" data-testid="sheet-close-but-no-table">
@@ -1017,7 +1017,7 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
                         }}
                       >
                         <td style={{ whiteSpace: "nowrap" }}>
-                          <span className="role-badge close_but_no">擦边反例</span>
+                          <span className="role-badge close_but_no">边界反例</span>
                         </td>
                         <td>
                           <div className="sheet-excerpt">{quotationPreviewText(q)}</div>

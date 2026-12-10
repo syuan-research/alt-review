@@ -1,4 +1,4 @@
-import React, { useMemo } from "react";
+import React, { useMemo, useState } from "react";
 import type { AnchoredQuotationDto, TextSpanTarget } from "@tracecraft/core";
 import {
   locateTextSpanInText,
@@ -6,12 +6,22 @@ import {
   type HighlightSpan,
 } from "../utils.js";
 
+export type CodeLabelDisplayMode = "none" | "short" | "full";
+
+export interface QuotationHighlightMeta {
+  codes: Array<{ id: string; name: string; color: string }>;
+  memo?: string;
+}
+
 interface HighlightedTextProps {
   text: string;
   quotations: AnchoredQuotationDto[];
   pendingSpan: TextSpanTarget | null;
   activeQuotationId: string | null;
+  codeLabelMode?: CodeLabelDisplayMode;
+  quotationMetaMap?: Map<string, QuotationHighlightMeta>;
   onClickQuotation: (quotationId: string, allQuotationIds?: string[], anchorRect?: DOMRect) => void;
+  onDropCodeOnQuotation?: (quotationId: string, codeId: string, mode: "append" | "replace") => void;
 }
 
 interface MarkdownBlock {
@@ -109,11 +119,37 @@ function parseMarkdownBlocks(raw: string): MarkdownBlock[] {
   return blocks;
 }
 
+function hexToSoftBg(hex: string, alpha = 0.16): string {
+  const clean = hex.replace("#", "");
+  if (clean.length !== 6) return `rgba(168, 122, 40, ${alpha})`;
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) return `rgba(168, 122, 40, ${alpha})`;
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+function shortCodeLabel(name: string): string {
+  const chars = Array.from(name.trim());
+  if (chars.length <= 2) return chars.join("");
+  return chars.slice(0, 2).join("") + "…";
+}
+
+interface RenderCtx {
+  activeQuotationId: string | null;
+  codeLabelMode: CodeLabelDisplayMode;
+  quotationMetaMap?: Map<string, QuotationHighlightMeta>;
+  spanEndsMap: Map<string, number>;
+  dragHoverQid: string | null;
+  setDragHoverQid: (qid: string | null) => void;
+  onClickQuotation: (quotationId: string, allQuotationIds?: string[], anchorRect?: DOMRect) => void;
+  onDropCodeOnQuotation?: (quotationId: string, codeId: string, mode: "append" | "replace") => void;
+}
+
 function renderSegmentMark(
-  seg: { text: string; spans: HighlightSpan[] },
+  seg: { text: string; spans: HighlightSpan[]; absEnd: number },
   key: React.Key,
-  activeQuotationId: string | null,
-  onClickQuotation: (quotationId: string, allQuotationIds?: string[], anchorRect?: DOMRect) => void,
+  ctx: RenderCtx,
 ): React.ReactNode {
   if (seg.spans.length === 0) return <React.Fragment key={key}>{seg.text}</React.Fragment>;
   const hasPending = seg.spans.some((s) => s.kind === "pending");
@@ -127,35 +163,117 @@ function renderSegmentMark(
   }
   const primaryId = savedIds[0];
   const depth = Math.min(3, savedIds.length);
-  const isActive = activeQuotationId !== null && savedIds.includes(activeQuotationId);
+  const isActive = ctx.activeQuotationId !== null && savedIds.includes(ctx.activeQuotationId);
+  const meta = ctx.quotationMetaMap?.get(primaryId);
+  const primaryColor = meta?.codes[0]?.color;
+
+  // Build informative hover tooltip showing all attached codes & short note
+  const tipParts: string[] = [];
+  if (savedIds.length > 1) {
+    tipParts.push(`此处有 ${savedIds.length} 条重叠片段（点击选择）`);
+  }
+  if (meta?.codes.length) {
+    tipParts.push(`编码：${meta.codes.map((c) => c.name).join(" · ")}`);
+  } else {
+    tipParts.push("仅短评（点击可添加编码或编辑）");
+  }
+  if (meta?.memo?.trim()) {
+    tipParts.push(`短评：${meta.memo.trim().slice(0, 80)}`);
+  }
+
+  // Render inline code badges strictly at the final character of each ending quotation
+  const endingBadges: React.ReactNode[] = [];
+  if (ctx.codeLabelMode !== "none") {
+    for (const qid of savedIds) {
+      if (ctx.spanEndsMap.get(qid) !== seg.absEnd) continue;
+      const qMeta = ctx.quotationMetaMap?.get(qid);
+      if (!qMeta || qMeta.codes.length === 0) continue;
+      for (const c of qMeta.codes) {
+        const label = ctx.codeLabelMode === "short" ? shortCodeLabel(c.name) : c.name;
+        endingBadges.push(
+          <span
+            key={`badge-${qid}-${c.id}`}
+            className="code-inline-badge"
+            data-code-badge="1"
+            data-testid={`inline-code-badge-${qid}`}
+            title={`编码：${c.name}`}
+            style={{
+              background: hexToSoftBg(c.color, 0.14),
+              color: c.color,
+              borderColor: hexToSoftBg(c.color, 0.35),
+            }}
+            onClick={(e) => {
+              e.stopPropagation();
+              ctx.onClickQuotation(qid, [qid], e.currentTarget.getBoundingClientRect());
+            }}
+          >
+            {label}
+          </span>,
+        );
+      }
+    }
+  }
+
+  const inlineStyle: React.CSSProperties | undefined =
+    primaryColor && depth === 1
+      ? {
+          background: hexToSoftBg(primaryColor, isActive ? 0.28 : 0.16),
+          borderBottomColor: hexToSoftBg(primaryColor, 0.55),
+        }
+      : undefined;
+
   return (
-    <mark
-      key={key}
-      className={`span-hl span-depth-${depth}${isActive ? " active-hl" : ""}${hasPending ? " has-pending" : ""}`}
-      data-qid={primaryId}
-      data-qids={savedIds.join(",")}
-      data-depth={depth}
-      title={savedIds.length > 1 ? `此处有 ${savedIds.length} 条重叠批注，点击选择` : undefined}
-      onClick={(e) => {
-        const sel = window.getSelection();
-        if (sel && !sel.isCollapsed && sel.toString().trim()) return;
-        e.stopPropagation();
-        onClickQuotation(primaryId, savedIds, e.currentTarget.getBoundingClientRect());
-      }}
-    >
-      {seg.text}
-    </mark>
+    <React.Fragment key={key}>
+      <mark
+        className={`span-hl span-depth-${depth}${isActive ? " active-hl" : ""}${hasPending ? " has-pending" : ""}${
+          ctx.dragHoverQid === primaryId ? " drop-code-hover" : ""
+        }`}
+        style={inlineStyle}
+        data-qid={primaryId}
+        data-qids={savedIds.join(",")}
+        data-depth={depth}
+        title={tipParts.join("\n")}
+        onClick={(e) => {
+          const sel = window.getSelection();
+          if (sel && !sel.isCollapsed && sel.toString().trim()) return;
+          e.stopPropagation();
+          ctx.onClickQuotation(primaryId, savedIds, e.currentTarget.getBoundingClientRect());
+        }}
+        onDragOver={(e) => {
+          if (!ctx.onDropCodeOnQuotation) return;
+          if (!e.dataTransfer.types.includes("application/x-tracecraft-code")) return;
+          e.preventDefault();
+          e.stopPropagation();
+          e.dataTransfer.dropEffect = e.altKey ? "move" : "copy";
+          if (ctx.dragHoverQid !== primaryId) ctx.setDragHoverQid(primaryId);
+        }}
+        onDragLeave={() => {
+          if (ctx.dragHoverQid === primaryId) ctx.setDragHoverQid(null);
+        }}
+        onDrop={(e) => {
+          if (!ctx.onDropCodeOnQuotation) return;
+          const codeId = e.dataTransfer.getData("application/x-tracecraft-code");
+          if (!codeId) return;
+          e.preventDefault();
+          e.stopPropagation();
+          ctx.setDragHoverQid(null);
+          ctx.onDropCodeOnQuotation(primaryId, codeId, e.altKey ? "replace" : "append");
+        }}
+      >
+        {seg.text}
+      </mark>
+      {endingBadges}
+    </React.Fragment>
   );
 }
 
 function renderInlineWithMarks(
   text: string,
+  lineAbsStart: number,
   spans: HighlightSpan[],
-  activeQuotationId: string | null,
-  onClickQuotation: (quotationId: string, allQuotationIds?: string[], anchorRect?: DOMRect) => void,
+  ctx: RenderCtx,
   keyPrefix: string,
 ): React.ReactNode {
-  // First strip inline markdown into runs while preserving visible text offsets
   interface Run {
     kind: "plain" | "code" | "bold" | "italic";
     text: string;
@@ -209,9 +327,12 @@ function renderInlineWithMarks(
       }
     }
     const segs = sliceTextWithHighlights(run.text, localSpans);
-    const content = segs.map((seg, sIdx) =>
-      renderSegmentMark(seg, sIdx, activeQuotationId, onClickQuotation),
-    );
+    let offsetInRun = 0;
+    const content = segs.map((seg, sIdx) => {
+      const absEnd = lineAbsStart + run.start + offsetInRun + seg.text.length;
+      offsetInRun += seg.text.length;
+      return renderSegmentMark({ ...seg, absEnd }, sIdx, ctx);
+    });
 
     const key = `${keyPrefix}-${rIdx}`;
     if (run.kind === "code") return <code key={key}>{content}</code>;
@@ -227,14 +348,24 @@ function visibleTextOfInline(text: string): string {
 
 /**
  * Pure React Markdown + Text-Span Highlight renderer.
- * Uses `<mark className="span-hl">` / `<mark className="pending-highlight">` directly in React
- * so there are zero DOM mutations and zero `CSS.highlights` repaint regressions.
+ * Supports cross-paragraph / cross-list-item span matching, inline code badges,
+ * and drag-drop coding directly onto highlights.
  */
 export const MarkdownText: React.FC<HighlightedTextProps> = React.memo(
-  ({ text, quotations, pendingSpan, activeQuotationId, onClickQuotation }) => {
+  ({
+    text,
+    quotations,
+    pendingSpan,
+    activeQuotationId,
+    codeLabelMode = "none",
+    quotationMetaMap,
+    onClickQuotation,
+    onDropCodeOnQuotation,
+  }) => {
+    const [dragHoverQid, setDragHoverQid] = useState<string | null>(null);
     const blocks = useMemo(() => parseMarkdownBlocks(text), [text]);
 
-    // Build flattened visible text map across blocks so spans can match cleanly
+    // Build flattened visible text map across blocks so spans (including cross-paragraph/list) match cleanly
     const { blockOffsets, flatVisible } = useMemo(() => {
       const offsets: Array<{ blockIdx: number; lineOffsets: number[] }> = [];
       let combined = "";
@@ -251,8 +382,9 @@ export const MarkdownText: React.FC<HighlightedTextProps> = React.memo(
       return { blockOffsets: offsets, flatVisible: combined };
     }, [blocks]);
 
-    const { allSpans, unmatchedLocalQuotations } = useMemo(() => {
+    const { allSpans, spanEndsMap, unmatchedLocalQuotations } = useMemo(() => {
       const spans: HighlightSpan[] = [];
+      const ends = new Map<string, number>();
       const unmatched: AnchoredQuotationDto[] = [];
       for (const q of quotations) {
         if (q.target.kind !== "text_span") continue;
@@ -264,8 +396,8 @@ export const MarkdownText: React.FC<HighlightedTextProps> = React.memo(
             id: q.quotation_id,
             kind: "saved",
           });
+          ends.set(q.quotation_id, loc.end);
         } else if (q.anchor.matched) {
-          // Server matched raw markdown, but client stripped-markdown lookup failed -> surface badge instead of silent drop!
           unmatched.push(q);
         }
       }
@@ -280,8 +412,19 @@ export const MarkdownText: React.FC<HighlightedTextProps> = React.memo(
           });
         }
       }
-      return { allSpans: spans, unmatchedLocalQuotations: unmatched };
+      return { allSpans: spans, spanEndsMap: ends, unmatchedLocalQuotations: unmatched };
     }, [flatVisible, quotations, pendingSpan]);
+
+    const ctx: RenderCtx = {
+      activeQuotationId,
+      codeLabelMode,
+      quotationMetaMap,
+      spanEndsMap,
+      dragHoverQid,
+      setDragHoverQid,
+      onClickQuotation,
+      onDropCodeOnQuotation,
+    };
 
     const sliceSpansForLine = (lineStart: number, lineLen: number): HighlightSpan[] => {
       const lineEnd = lineStart + lineLen;
@@ -319,12 +462,15 @@ export const MarkdownText: React.FC<HighlightedTextProps> = React.memo(
             const start0 = lineOffsets[0] ?? 0;
             const local = sliceSpansForLine(start0, fullCode.length);
             const segs = sliceTextWithHighlights(fullCode, local);
+            let cur = 0;
             return (
               <pre key={bIdx}>
                 <code>
-                  {segs.map((seg, idx) =>
-                    renderSegmentMark(seg, idx, activeQuotationId, onClickQuotation),
-                  )}
+                  {segs.map((seg, idx) => {
+                    const absEnd = start0 + cur + seg.text.length;
+                    cur += seg.text.length;
+                    return renderSegmentMark({ ...seg, absEnd }, idx, ctx);
+                  })}
                 </code>
               </pre>
             );
@@ -332,15 +478,10 @@ export const MarkdownText: React.FC<HighlightedTextProps> = React.memo(
 
           if (blk.type === "heading") {
             const line = blk.lines[0] ?? "";
+            const lineStart = lineOffsets[0] ?? 0;
             const visLen = visibleTextOfInline(line).length;
-            const local = sliceSpansForLine(lineOffsets[0] ?? 0, visLen);
-            const rendered = renderInlineWithMarks(
-              line,
-              local,
-              activeQuotationId,
-              onClickQuotation,
-              `h-${bIdx}`,
-            );
+            const local = sliceSpansForLine(lineStart, visLen);
+            const rendered = renderInlineWithMarks(line, lineStart, local, ctx, `h-${bIdx}`);
             if (blk.level === 1) return <h1 key={bIdx}>{rendered}</h1>;
             if (blk.level === 2) return <h2 key={bIdx}>{rendered}</h2>;
             if (blk.level === 3) return <h3 key={bIdx}>{rendered}</h3>;
@@ -351,17 +492,12 @@ export const MarkdownText: React.FC<HighlightedTextProps> = React.memo(
             return (
               <blockquote key={bIdx}>
                 {blk.lines.map((line, lIdx) => {
+                  const lineStart = lineOffsets[lIdx] ?? 0;
                   const visLen = visibleTextOfInline(line).length;
-                  const local = sliceSpansForLine(lineOffsets[lIdx] ?? 0, visLen);
+                  const local = sliceSpansForLine(lineStart, visLen);
                   return (
                     <React.Fragment key={lIdx}>
-                      {renderInlineWithMarks(
-                        line,
-                        local,
-                        activeQuotationId,
-                        onClickQuotation,
-                        `q-${bIdx}-${lIdx}`,
-                      )}
+                      {renderInlineWithMarks(line, lineStart, local, ctx, `q-${bIdx}-${lIdx}`)}
                       {lIdx < blk.lines.length - 1 ? "\n" : null}
                     </React.Fragment>
                   );
@@ -375,17 +511,12 @@ export const MarkdownText: React.FC<HighlightedTextProps> = React.memo(
             return (
               <ListTag key={bIdx}>
                 {blk.lines.map((line, lIdx) => {
+                  const lineStart = lineOffsets[lIdx] ?? 0;
                   const visLen = visibleTextOfInline(line).length;
-                  const local = sliceSpansForLine(lineOffsets[lIdx] ?? 0, visLen);
+                  const local = sliceSpansForLine(lineStart, visLen);
                   return (
                     <li key={lIdx}>
-                      {renderInlineWithMarks(
-                        line,
-                        local,
-                        activeQuotationId,
-                        onClickQuotation,
-                        `li-${bIdx}-${lIdx}`,
-                      )}
+                      {renderInlineWithMarks(line, lineStart, local, ctx, `li-${bIdx}-${lIdx}`)}
                     </li>
                   );
                 })}
@@ -393,21 +524,15 @@ export const MarkdownText: React.FC<HighlightedTextProps> = React.memo(
             );
           }
 
-          // Paragraph
           return (
             <p key={bIdx}>
               {blk.lines.map((line, lIdx) => {
+                const lineStart = lineOffsets[lIdx] ?? 0;
                 const visLen = visibleTextOfInline(line).length;
-                const local = sliceSpansForLine(lineOffsets[lIdx] ?? 0, visLen);
+                const local = sliceSpansForLine(lineStart, visLen);
                 return (
                   <React.Fragment key={lIdx}>
-                    {renderInlineWithMarks(
-                      line,
-                      local,
-                      activeQuotationId,
-                      onClickQuotation,
-                      `p-${bIdx}-${lIdx}`,
-                    )}
+                    {renderInlineWithMarks(line, lineStart, local, ctx, `p-${bIdx}-${lIdx}`)}
                     {lIdx < blk.lines.length - 1 ? "\n" : null}
                   </React.Fragment>
                 );

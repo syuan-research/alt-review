@@ -38,6 +38,7 @@ interface LeftCodeTreeProps {
     },
   ) => Promise<void>;
   onMoveCode?: (codeId: string, newParentId: string | null) => Promise<void>;
+  onSyncChildrenColor?: (parentCodeId: string, color: string) => Promise<void>;
   onMergeCodes: (fromCodeId: string, toCodeId: string) => Promise<void>;
   onSplitCode: (sourceCodeId: string, newNames: string[], asChildren: boolean) => Promise<void>;
 }
@@ -87,11 +88,13 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
     onAddCode,
     onPatchCode,
     onMoveCode,
+    onSyncChildrenColor,
     onMergeCodes,
     onSplitCode,
   }) => {
     const [q, setQ] = useState("");
     const [showNew, setShowNew] = useState(false);
+    const [newAdvancedOpen, setNewAdvancedOpen] = useState(false);
     const [newName, setNewName] = useState("");
     const [newParent, setNewParent] = useState<string>("");
     const [newColor, setNewColor] = useState(MUTED_CODE_COLORS[0]);
@@ -131,9 +134,25 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
       };
     }, [treeMenuOpen]);
 
-    // Drag-to-reparent state
+    // Drag-to-reparent / Alt-drag-to-merge state
     const [dragCodeId, setDragCodeId] = useState<string | null>(null);
     const [dragOverId, setDragOverId] = useState<string | null>(null);
+    const [dragAltMerge, setDragAltMerge] = useState(false);
+    const [ctxMenu, setCtxMenu] = useState<{ code: CodeNode; x: number; y: number } | null>(null);
+
+    useEffect(() => {
+      if (!ctxMenu) return;
+      const close = () => setCtxMenu(null);
+      const onKey = (e: KeyboardEvent) => {
+        if (e.key === "Escape") setCtxMenu(null);
+      };
+      document.addEventListener("mousedown", close);
+      document.addEventListener("keydown", onKey);
+      return () => {
+        document.removeEventListener("mousedown", close);
+        document.removeEventListener("keydown", onKey);
+      };
+    }, [ctxMenu]);
 
     const [hoverTip, setHoverTip] = useState<{ code: CodeNode; x: number; y: number } | null>(null);
 
@@ -204,20 +223,20 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
       };
     }, [projectSlug, editMode, editingId, mergeTargetId]);
 
-    const openEditor = (code: CodeNode) => {
-      if (editingId === code.code_id) {
+    const openEditor = (code: CodeNode, initialMode: "edit" | "split" | "merge" = "edit", targetMergeId?: string) => {
+      if (editingId === code.code_id && initialMode === "edit" && !targetMergeId) {
         setEditingId(null);
         return;
       }
       setEditingId(code.code_id);
-      setEditMode("edit");
+      setEditMode(initialMode);
       setEditName(code.name);
       setEditDef(code.definition);
       setEditTpls((code.templates ?? []).join(" / "));
       setEditColor(code.color || MUTED_CODE_COLORS[0]);
       setSplitNames("");
       const firstOther = activeCodes.find((c) => c.code_id !== code.code_id);
-      setMergeTargetId(firstOther?.code_id ?? "");
+      setMergeTargetId(targetMergeId ?? firstOther?.code_id ?? "");
     };
 
     const submitNewCode = async (e: React.FormEvent) => {
@@ -238,6 +257,7 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
       setNewDef("");
       setNewTpls("");
       setNewParent("");
+      setNewAdvancedOpen(false);
       setShowNew(false);
     };
 
@@ -302,7 +322,11 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
               <button
                 type="button"
                 className="micro-btn"
-                onClick={() => setShowNew((v) => !v)}
+                onClick={() => {
+                  setNewParent("");
+                  setNewAdvancedOpen(false);
+                  setShowNew((v) => !v);
+                }}
                 data-testid="new-code-btn"
               >
                 + 新建
@@ -420,21 +444,26 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
               </div>
             )}
 
-            {dragCodeId && onMoveCode && codeMap.get(dragCodeId)?.parent_id != null && (
+            {dragCodeId && (
               <div
                 className="tree-root-drop"
-                onDragOver={(e) => e.preventDefault()}
+                onDragOver={(e) => {
+                  if (onMoveCode && codeMap.get(dragCodeId)?.parent_id != null) e.preventDefault();
+                }}
                 onDrop={(e) => {
                   e.preventDefault();
                   const id = dragCodeId;
                   setDragCodeId(null);
                   setDragOverId(null);
-                  if (codeMap.get(id)?.parent_id != null) {
+                  setDragAltMerge(false);
+                  if (onMoveCode && codeMap.get(id)?.parent_id != null) {
                     void onMoveCode(id, null);
                   }
                 }}
               >
-                松开此处移至顶层
+                {codeMap.get(dragCodeId)?.parent_id != null
+                  ? "拖至此处移到顶层 · 按住 Alt 拖到另一编码可合并 · 拖到高亮可打标"
+                  : "拖到另一编码移入子级 · 按住 Alt 拖到另一编码可合并 · 拖到高亮可打标"}
               </div>
             )}
 
@@ -442,34 +471,10 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
               <form className="inline-panel-box" onSubmit={submitNewCode} data-testid="new-code-form">
                 <input
                   className="flat-input"
-                  placeholder="编码名称"
+                  placeholder="编码名称（回车保存）"
                   value={newName}
                   onChange={(e) => setNewName(e.target.value)}
                   autoFocus
-                />
-                <select
-                  className="flat-select"
-                  value={newParent}
-                  onChange={(e) => setNewParent(e.target.value)}
-                >
-                  <option value="">顶层编码（无父级）</option>
-                  {activeCodes.map((c) => (
-                    <option key={c.code_id} value={c.code_id}>
-                      父级：{c.name}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  className="flat-input"
-                  placeholder="判据释义（悬停可见）"
-                  value={newDef}
-                  onChange={(e) => setNewDef(e.target.value)}
-                />
-                <input
-                  className="flat-input"
-                  placeholder="常用批注短语，用 / 分隔"
-                  value={newTpls}
-                  onChange={(e) => setNewTpls(e.target.value)}
                 />
                 <div className="color-swatches">
                   {MUTED_CODE_COLORS.map((col) => (
@@ -482,9 +487,65 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                       aria-label={`颜色 ${col}`}
                     />
                   ))}
+                  <label className="color-custom-wrap" title="自定义颜色">
+                    <input
+                      type="color"
+                      className="color-custom-input"
+                      value={newColor}
+                      onChange={(e) => setNewColor(e.target.value)}
+                      aria-label="自定义编码颜色"
+                    />
+                    <span>+</span>
+                  </label>
                 </div>
+                <button
+                  type="button"
+                  className="micro-btn"
+                  data-testid="new-code-advanced-toggle"
+                  style={{ alignSelf: "flex-start", paddingLeft: 0 }}
+                  onClick={() => setNewAdvancedOpen((v) => !v)}
+                >
+                  {newAdvancedOpen ? "▾ 收起更多选项" : "▸ 更多选项（父级 / 说明 / 常用短语）"}
+                </button>
+                {newAdvancedOpen && (
+                  <>
+                    <select
+                      className="flat-select"
+                      value={newParent}
+                      onChange={(e) => setNewParent(e.target.value)}
+                    >
+                      <option value="">顶层编码（无父级）</option>
+                      {activeCodes.map((c) => (
+                        <option key={c.code_id} value={c.code_id}>
+                          父级：{c.name}
+                        </option>
+                      ))}
+                    </select>
+                    <textarea
+                      className="flat-input"
+                      style={{ height: 48, padding: "4px 6px", resize: "vertical" }}
+                      placeholder="简短说明、边界或待确认的疑惑（悬停可见）"
+                      value={newDef}
+                      onChange={(e) => setNewDef(e.target.value)}
+                    />
+                    <input
+                      className="flat-input"
+                      placeholder="常用短评短语，用 / 分隔（可选）"
+                      value={newTpls}
+                      onChange={(e) => setNewTpls(e.target.value)}
+                    />
+                  </>
+                )}
                 <div style={{ display: "flex", gap: 4, justifyContent: "flex-end" }}>
-                  <button type="button" className="flat-btn" onClick={() => setShowNew(false)}>
+                  <button
+                    type="button"
+                    className="flat-btn"
+                    onClick={() => {
+                      setShowNew(false);
+                      setNewAdvancedOpen(false);
+                      setNewParent("");
+                    }}
+                  >
                     取消
                   </button>
                   <button type="submit" className="flat-btn primary" disabled={!newName.trim()}>
@@ -510,7 +571,7 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                       ? String(ownCount)
                       : "";
                 const isActive = activeFilterCodeId === node.code_id;
-                const isInvalidDrop = (() => {
+                const isInvalidMoveDrop = (() => {
                   if (!dragCodeId || dragCodeId === node.code_id) return true;
                   const dragged = codeMap.get(dragCodeId);
                   if (dragged?.parent_id === node.code_id) return true;
@@ -524,21 +585,28 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                   }
                   return false;
                 })();
-                const isDragTarget = dragOverId === node.code_id && !isInvalidDrop;
+                const canAcceptDrop = Boolean(dragCodeId && dragCodeId !== node.code_id && (dragAltMerge || !isInvalidMoveDrop));
+                const isDragTarget = dragOverId === node.code_id && canAcceptDrop;
+                const hasChildren = activeCodes.some((c) => c.parent_id === node.code_id);
                 return (
                   <React.Fragment key={node.code_id}>
                     <div
-                      className={`f-row${isActive ? " active" : ""}${isDragTarget ? " drag-target" : ""}`}
+                      className={`f-row${isActive ? " active" : ""}${isDragTarget ? (dragAltMerge ? " drag-merge-target" : " drag-target") : ""}`}
                       data-testid={`code-row-${node.code_id}`}
                       style={{ paddingLeft: 10 + depth * 14 }}
-                      draggable={Boolean(onMoveCode)}
+                      draggable
                       onDragStart={(e) => {
                         setDragCodeId(node.code_id);
+                        setDragAltMerge(e.altKey);
                         e.dataTransfer.setData("text/plain", node.code_id);
-                        e.dataTransfer.effectAllowed = "move";
+                        e.dataTransfer.setData("application/x-tracecraft-code", node.code_id);
+                        e.dataTransfer.effectAllowed = "copyMove";
                       }}
                       onDragOver={(e) => {
-                        if (isInvalidDrop) return;
+                        if (!dragCodeId || dragCodeId === node.code_id) return;
+                        const isAlt = e.altKey;
+                        if (isAlt !== dragAltMerge) setDragAltMerge(isAlt);
+                        if (!isAlt && isInvalidMoveDrop) return;
                         e.preventDefault();
                         setDragOverId(node.code_id);
                       }}
@@ -547,15 +615,35 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                       }}
                       onDrop={(e) => {
                         e.preventDefault();
-                        if (!onMoveCode || !dragCodeId || isInvalidDrop) return;
+                        if (!dragCodeId || dragCodeId === node.code_id) return;
                         const moving = dragCodeId;
+                        const isAlt = e.altKey;
                         setDragCodeId(null);
                         setDragOverId(null);
-                        void onMoveCode(moving, node.code_id);
+                        setDragAltMerge(false);
+                        if (isAlt) {
+                          const srcNode = codeMap.get(moving);
+                          if (srcNode) openEditor(srcNode, "merge", node.code_id);
+                          return;
+                        }
+                        if (onMoveCode && !isInvalidMoveDrop) {
+                          void onMoveCode(moving, node.code_id);
+                        }
                       }}
                       onDragEnd={() => {
                         setDragCodeId(null);
                         setDragOverId(null);
+                        setDragAltMerge(false);
+                      }}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setHoverTip(null);
+                        setCtxMenu({
+                          code: node,
+                          x: Math.min(window.innerWidth - 196, e.clientX),
+                          y: Math.min(window.innerHeight - 260, e.clientY),
+                        });
                       }}
                       onClick={() =>
                         onToggleFilterCode(isActive ? null : node.code_id)
@@ -603,9 +691,9 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                           type="button"
                           className="micro-btn"
                           onClick={() => onApplyCodeToFocused(node.code_id)}
-                          title="直接贴到当前聚焦轮次"
+                          title="将此编码添加到当前聚焦段落"
                         >
-                          +贴
+                          +编
                         </button>
                         {onInspectCode && (
                           <button
@@ -613,7 +701,7 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                             className="micro-btn"
                             data-testid={`code-detail-btn-${node.code_id}`}
                             onClick={() => onInspectCode(node.code_id)}
-                            title="打开单 Code 详情、代表案例 Key Cases 与编码 Memo"
+                            title="打开单编码详情、代表案例与编码 Memo"
                           >
                             详
                           </button>
@@ -623,7 +711,7 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                           className="micro-btn"
                           data-testid={`code-edit-btn-${node.code_id}`}
                           onClick={() => openEditor(node)}
-                          title="编辑定义 / 模板 / 拆分 / 合并"
+                          title="编辑说明 / 颜色 / 拆分 / 合并（也可右键此行）"
                         >
                           编
                         </button>
@@ -677,13 +765,13 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                               style={{ height: 50, padding: "4px 6px", resize: "vertical" }}
                               value={editDef}
                               onChange={(e) => setEditDef(e.target.value)}
-                              placeholder="判据释义"
+                              placeholder="简短说明、边界或待确认的疑惑"
                             />
                             <input
                               className="flat-input"
                               value={editTpls}
                               onChange={(e) => setEditTpls(e.target.value)}
-                              placeholder="批注模板，用 / 分隔"
+                              placeholder="常用短评短语，用 / 分隔"
                             />
                             <div className="color-swatches">
                               {MUTED_CODE_COLORS.map((col) => (
@@ -695,7 +783,26 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                                   onClick={() => setEditColor(col)}
                                 />
                               ))}
+                              <label className="color-custom-wrap" title="自定义颜色">
+                                <input
+                                  type="color"
+                                  className="color-custom-input"
+                                  value={editColor}
+                                  onChange={(e) => setEditColor(e.target.value)}
+                                />
+                                <span>+</span>
+                              </label>
                             </div>
+                            {hasChildren && onSyncChildrenColor && (
+                              <button
+                                type="button"
+                                className="flat-btn"
+                                data-testid={`sync-children-color-${node.code_id}`}
+                                onClick={() => void onSyncChildrenColor(node.code_id, editColor)}
+                              >
+                                子编码同步此颜色
+                              </button>
+                            )}
                           </>
                         )}
 
@@ -799,6 +906,98 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                 ))}
               </div>
             )}
+          </div>
+        )}
+
+        {ctxMenu && (
+          <div
+            className="dropdown-menu context-menu-fixed"
+            data-testid="code-context-menu"
+            style={{ position: "fixed", left: ctxMenu.x, top: ctxMenu.y, right: "auto" }}
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              className="dropdown-item"
+              data-testid="ctx-add-child-code"
+              onClick={() => {
+                setNewParent(ctxMenu.code.code_id);
+                setNewColor(ctxMenu.code.color || MUTED_CODE_COLORS[0]);
+                setNewAdvancedOpen(true);
+                setShowNew(true);
+                setCtxMenu(null);
+              }}
+            >
+              + 新建子编码
+            </button>
+            {onInspectCode && (
+              <button
+                type="button"
+                className="dropdown-item"
+                onClick={() => {
+                  onInspectCode(ctxMenu.code.code_id);
+                  setCtxMenu(null);
+                }}
+              >
+                查看详情与案例
+              </button>
+            )}
+            <button
+              type="button"
+              className="dropdown-item"
+              onClick={() => {
+                openEditor(ctxMenu.code, "edit");
+                setCtxMenu(null);
+              }}
+            >
+              编辑说明与颜色
+            </button>
+            {onSyncChildrenColor && activeCodes.some((c) => c.parent_id === ctxMenu.code.code_id) && (
+              <button
+                type="button"
+                className="dropdown-item"
+                data-testid="ctx-sync-children-color"
+                onClick={() => {
+                  void onSyncChildrenColor(ctxMenu.code.code_id, ctxMenu.code.color || MUTED_CODE_COLORS[0]);
+                  setCtxMenu(null);
+                }}
+              >
+                子编码同步此颜色
+              </button>
+            )}
+            <div className="dropdown-sep" />
+            <button
+              type="button"
+              className="dropdown-item"
+              onClick={() => {
+                openEditor(ctxMenu.code, "merge");
+                setCtxMenu(null);
+              }}
+            >
+              合并到其他编码…
+            </button>
+            <button
+              type="button"
+              className="dropdown-item"
+              onClick={() => {
+                openEditor(ctxMenu.code, "split");
+                setCtxMenu(null);
+              }}
+            >
+              拆分此编码…
+            </button>
+            <div className="dropdown-sep" />
+            <button
+              type="button"
+              className="dropdown-item"
+              onClick={() => {
+                onToggleFilterCode(activeFilterCodeId === ctxMenu.code.code_id ? null : ctxMenu.code.code_id);
+                setCtxMenu(null);
+              }}
+            >
+              {activeFilterCodeId === ctxMenu.code.code_id ? "取消按此编码筛选" : "按此编码筛选正文"}
+            </button>
           </div>
         )}
       </ResizableRail>

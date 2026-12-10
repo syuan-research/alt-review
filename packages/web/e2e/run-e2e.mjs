@@ -172,8 +172,10 @@ try {
   await page.getByTestId("left-col-1").getByText("social-theory-trace").click();
   await page.waitForSelector("#turn-2");
 
-  // 1. Default AI OFF => literally zero AI cards anywhere
+  // 1. Default AI OFF & Eval Mode OFF => zero AI cards, zero Pass/Fail, zero Criteria tab clutter
   assert.equal(await page.locator('[data-testid^="ai-card-"]').count(), 0, "AI OFF must hide all AI cards");
+  assert.equal(await page.locator(".verdict-group").count(), 0, "Eval Mode OFF must hide Pass/Fail by default");
+  assert.equal(await page.getByTestId("tab-criteria").count(), 0, "Eval Mode OFF must hide Criteria tab by default");
 
   // 2. Hygiene Rules 1 & 3: Strict left alignment, right-aligned metadata, user light-grey ground vs assistant transparent
   const layoutCheck = await page.evaluate(() => {
@@ -295,8 +297,15 @@ try {
 
   const navPair = page.getByTestId("coupled-nav-pair");
   assert.equal(await navPair.getAttribute("data-snap"), "right");
+  // ScrubRail micro-controls stay hidden at rest and appear after 0.3s hover delay
+  const restOpacity = await page.locator(".nav-micro-controls").evaluate((el) => getComputedStyle(el).opacity);
+  assert.equal(restOpacity, "0", "ScrubRail micro-controls must be hidden at rest");
+  await navPair.hover();
+  await page.waitForTimeout(360);
   await page.getByTestId("nav-snap-toggle").click();
   assert.equal(await navPair.getAttribute("data-snap"), "left");
+  await navPair.hover();
+  await page.waitForTimeout(360);
   await page.getByTestId("dsh-toggle-btn").click();
   await page.getByTestId("dsh-attached").waitFor();
 
@@ -308,7 +317,9 @@ try {
   const unfoldedW = await page.getByTestId("left-col-2").evaluate((el) => el.getBoundingClientRect().width);
   assert.ok(unfoldedW >= 175, "Clicking folded strip must expand column");
 
-  // 9. EvalGen Per-Criteria Grading + Add + Edit + Reload Persistence
+  // 9. Toggle Eval Mode ON -> EvalGen Per-Criteria Grading + Pass/Fail + Reload Persistence
+  await page.getByTestId("toggle-eval-mode-btn").click();
+  await page.locator(".verdict-group").waitFor();
   await page.getByTestId("tab-criteria").click();
   await page.getByTestId("add-criterion-btn").click();
   await page.getByTestId("new-criterion-form").locator("input").fill("引用具体理论概念");
@@ -622,7 +633,7 @@ try {
   // Code turn #1 inside right pane and verify right-pane-only Undo works cleanly
   const rightPane = page.getByTestId("dual-pane-right");
   await rightPane.locator(".turn-row").first().hover();
-  await rightPane.locator(".turn-row").first().getByRole("button", { name: "贴码" }).click({ force: true });
+  await rightPane.locator(".turn-row").first().locator(".t-op", { hasText: "+ 编码" }).click({ force: true });
   await page.getByTestId("code-picker-popover").getByText("强行折中回避立场").click();
   await page.getByTestId("code-picker-save").click();
   await page.getByTestId("code-picker-popover").waitFor({ state: "detached" });
@@ -704,17 +715,77 @@ try {
   await page.getByTestId("check-updates-btn").click();
   await page.waitForTimeout(250);
 
-  // 27. Whisper-corner Alt Theory ComposerDeck-style fold handle & compact tray restore
+  // 27. Whisper-corner Alt Theory ComposerDeck-style fold handle, right-tail double-click fold, & compact tray restore
   await page.getByTestId("whisper-fold-handle").click();
   await page.getByTestId("whisper-tray").waitFor();
   await page.getByTestId("whisper-tray").click();
   await page.getByTestId("whisper-corner").waitFor();
+  await page.getByTestId("whisper-tail-blank").dblclick();
+  await page.getByTestId("whisper-tray").waitFor();
+  await page.getByTestId("whisper-tray").click();
+  await page.getByTestId("whisper-corner").waitFor();
+
+  // 28. v0.2.1: Direct Save-creates-code in CodePicker + Click-on-Highlight floating bar + Inline Code Badges
+  await page.locator("#turn-4 .turn-main").click();
+  await page.locator("#turn-4 .turn-main").hover();
+  await page.locator("#turn-4 .turn-main").locator(".t-op", { hasText: "+ 编码" }).click({ force: true });
+  await page.getByTestId("code-picker-popover").locator("input").first().fill("即时新建直存码");
+  await page.getByTestId("code-picker-save").click();
+  await page.getByTestId("code-picker-popover").waitFor({ state: "detached" });
+  await page.getByTestId("left-col-2").getByText("即时新建直存码").waitFor();
+
+  await page.getByTestId("code-label-mode-btn").click(); // none -> short
+  await page.locator(".code-inline-badge").first().waitFor();
+  await page.getByTestId("code-label-mode-btn").click(); // short -> full
+  await page.locator(".code-inline-badge").first().waitFor();
+  await page.getByTestId("code-label-mode-btn").click(); // full -> none
+
+  await page.locator(`mark.span-hl[data-qid="${outerQid}"]`).first().click();
+  await page.getByTestId("highlight-action-popover").waitFor();
+  await page.keyboard.press("Escape");
+
+  // 29. v0.2.1: CodeTree right-click context menu & minimal new-code form (advanced collapsed by default)
+  await page.getByTestId("new-code-btn").click();
+  assert.equal(
+    await page.getByTestId("new-code-form").locator("select").count(),
+    0,
+    "Parent select must be collapsed by default in minimal new-code form",
+  );
+  await page.getByTestId("new-code-advanced-toggle").click();
+  assert.equal(
+    await page.getByTestId("new-code-form").locator("select").count(),
+    1,
+    "Parent select must appear after expanding advanced options",
+  );
+  await page.getByTestId("new-code-form").getByRole("button", { name: "取消" }).click();
+  await page.getByTestId(`code-row-${code1.code_id}`).click({ button: "right" });
+  await page.getByTestId("code-context-menu").waitFor();
+  await page.keyboard.press("Escape");
+
+  // 30. v0.2.1: Reader x Memo coexistence (RightRail Memo tab + Dual-Pane Memo side-by-side)
+  await page.getByTestId("tab-memo").click();
+  await page.getByTestId("right-rail-memo-workspace").waitFor();
+  await page.getByTestId("mode-dual-btn").click();
+  await page.getByTestId("dual-mode-memo").click();
+  await page.getByTestId("dual-memo-workspace").waitFor();
+  await page.getByTestId("mode-reader-btn").click();
+
+  // 31. v0.2.1: Toggle Eval Mode OFF + Document mode hides Pass/Fail & 用户 role + global narrow Alt Theory scrollbars
+  await page.getByTestId("toggle-eval-mode-btn").click();
+  await page.getByTestId("left-col-1").getByText("访谈观察笔记").click();
+  await page.waitForFunction(() => document.querySelector(".doc-title")?.textContent?.includes("访谈观察笔记"));
+  assert.equal(await page.locator(".verdict-group").count(), 0, "Eval Mode OFF must hide Pass/Fail verdict buttons");
+  assert.equal(await page.getByTestId("tab-criteria").count(), 0, "Eval Mode OFF must hide Criteria tab");
+  const docRoleText = await page.locator(".t-role").first().innerText();
+  assert.ok(!docRoleText.includes("用户"), `Document mode must not show 用户 role (got ${docRoleText})`);
+  const scrollbarWidth = await page.evaluate(() => getComputedStyle(document.querySelector(".stage-scroll")).scrollbarWidth);
+  assert.equal(scrollbarWidth, "thin", "Global Alt Theory narrow scrollbar-width: thin must apply everywhere");
 
   assert.equal(consoleErrors.length, 0, `Console errors: ${consoleErrors.join("; ")}`);
   assert.equal(pageErrors.length, 0, `Page errors: ${pageErrors.join("; ")}`);
   assert.equal(dialogEvents.length, 0, `Browser dialogs triggered: ${dialogEvents.join("; ")}`);
 
-  console.log("WP4 + WP-B..G + Track F5 + UX Polish Playwright E2E: ALL 27 ASSERTION GROUPS PASSED (0 console/page/dialog errors).");
+  console.log("WP4 + WP-B..G + Track F5 + v0.2.1 Playwright E2E: ALL 31 ASSERTION GROUPS PASSED (0 console/page/dialog errors).");
 } finally {
   await browser.close();
   server.close();

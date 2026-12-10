@@ -63,11 +63,14 @@ export interface NormalizedBlock {
   raw_ref?: RawFileRef;
 }
 
+export type SourceContentKind = "conversation" | "document";
+
 export interface SourceMeta {
   source_id: string;
   project_slug: string;
   title: string;
   harness: string;
+  content_kind?: SourceContentKind;
   source_identity_kind: SourceIdentityKind;
   /** Cross-machine idempotent dedupe key: `${harness}:${native_id}` or `${harness}:sha256:${hash}`. */
   dedupe_key: string;

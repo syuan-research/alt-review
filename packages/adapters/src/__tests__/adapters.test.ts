@@ -93,7 +93,7 @@ describe("trajectory and note adapters", () => {
     const file = path.join(fixtures, "note.md");
     const result = decodeSource(file);
     expect(result).toMatchObject({
-      harness: "markdown", title: "Standalone note", source_identity_kind: "content",
+      harness: "markdown", content_kind: "document", title: "Standalone note", source_identity_kind: "content",
       fields: { topic: "evaluation", labels: ["toy", "notes"] },
     });
     expect(result.blocks).toHaveLength(3);
@@ -102,6 +102,25 @@ describe("trajectory and note adapters", () => {
     expect(result.blocks[2].content).toContain("# This is inside a code fence");
     expect(result.blocks.every((block) => block.duration_ms === null && block.think_tokens === null)).toBe(true);
     expect(decodeSource(file).blocks.map((block) => block.block_id)).toEqual(result.blocks.map((block) => block.block_id));
+  });
+
+  it("chunks long headingless Markdown notes and long lists naturally while preserving byte-exact content", () => {
+    const file = path.join(tempDir(), "long-note.md");
+    const shortParas = ["短句一。", "", "短句二。", ""];
+    const longList = Array.from({ length: 14 }, (_, idx) =>
+      `- 第 ${idx + 1} 条观察记录：当模型面对多约束社会科学写作提示时，如果缺少显式结构化提纲，往往会在结论段把本来对立的理论立场平滑折中并拉长篇幅。`,
+    );
+    const content = [...shortParas, ...longList].join("\n") + "\n";
+    fs.writeFileSync(file, content, "utf8");
+    const result = decodeSource(file);
+    expect(result.content_kind).toBe("document");
+    expect(result.blocks.map((b) => b.content).join("")).toBe(content);
+    // Should split into 2-4 comfortable chunks rather than 1 giant block or 16 tiny fragments
+    expect(result.blocks.length).toBeGreaterThanOrEqual(2);
+    expect(result.blocks.length).toBeLessThanOrEqual(5);
+    // Two tiny opening sentences must stay merged together in block 0
+    expect(result.blocks[0].content).toContain("短句一。");
+    expect(result.blocks[0].content).toContain("短句二。");
   });
 
   it("falls back to JSONL and keeps ChatML rows, open fields, and unfamiliar records", () => {

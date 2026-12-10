@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type {
   AnchoredQuotationDto,
   BinaryVerdict,
@@ -15,13 +15,19 @@ import type {
   TextSpanTarget,
 } from "@tracecraft/core";
 import { ChevronIcon, DotsIcon, FocusMarkerIcon, SparkleIcon, ThumbDownIcon, ThumbUpIcon } from "./Icons.js";
-import { MarkdownText } from "./MarkdownText.js";
+import {
+  MarkdownText,
+  type CodeLabelDisplayMode,
+  type QuotationHighlightMeta,
+} from "./MarkdownText.js";
 import {
   describeQuotationTarget,
   formatBytes,
   formatDuration,
   formatTokens,
+  isDocumentSource,
   roleLabel,
+  targetFirstTurn,
   type TurnGroup,
 } from "../utils.js";
 
@@ -35,6 +41,7 @@ interface InlineNoteCardProps {
   codeMap: Map<string, CodeNode>;
   blockToTurn: Map<string, number>;
   activeQuotationId: string | null;
+  isExemplar?: boolean;
   onFocusQuotation: (qid: string) => void;
   onUpdateCoding: (
     coding: Coding,
@@ -45,6 +52,13 @@ interface InlineNoteCardProps {
   onStartTrim?: (quotationId: string) => void;
   onSplitQuotation?: (quotationId: string, input: SplitQuotationInput) => Promise<void>;
   onAddExemplar?: (quotationId: string, codeId: string, role: ExemplarRole, rationale: string) => Promise<void>;
+  onInsertIntoMemo?: (quotationId: string) => void;
+  onHoverTurn?: (turnIdx: number | null) => void;
+  onDropCodeOnQuotation?: (
+    quotationId: string,
+    codeId: string,
+    mode: "append" | "replace",
+  ) => void;
   onOpenCodePicker: (target: QuotationTarget, existingQuotationId: string, anchorRect: DOMRect) => void;
 }
 
@@ -54,6 +68,7 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
     codeMap,
     blockToTurn,
     activeQuotationId,
+    isExemplar = false,
     onFocusQuotation,
     onUpdateCoding,
     onDeleteCoding,
@@ -61,11 +76,15 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
     onStartTrim,
     onSplitQuotation,
     onAddExemplar,
+    onInsertIntoMemo,
+    onHoverTurn,
+    onDropCodeOnQuotation,
     onOpenCodePicker,
   }) => {
     const { quotation, coding } = item;
     const [memoDraft, setMemoDraft] = useState(coding.memo);
     const [memoFocused, setMemoFocused] = useState(false);
+    const [dropHover, setDropHover] = useState(false);
     const [addingField, setAddingField] = useState(false);
     const [fieldKey, setFieldKey] = useState("");
     const [fieldVal, setFieldVal] = useState("");
@@ -78,21 +97,25 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
     const [splitPolicy, setSplitPolicy] = useState<"duplicate" | "keep_left" | "keep_right">("duplicate");
     const [splitBeforeBlockId, setSplitBeforeBlockId] = useState("");
     const [splitBusy, setSplitBusy] = useState(false);
-    const [moreOpen, setMoreOpen] = useState(false);
+    const [moreMenuPos, setMoreMenuPos] = useState<{ top?: number; bottom?: number; right: number } | null>(null);
+    const moreOpen = moreMenuPos !== null;
     const moreMenuRef = React.useRef<HTMLDivElement | null>(null);
     React.useEffect(() => {
       if (!moreOpen) return;
       const onDown = (e: MouseEvent) => {
-        if (!moreMenuRef.current?.contains(e.target as Node)) setMoreOpen(false);
+        if (!moreMenuRef.current?.contains(e.target as Node)) setMoreMenuPos(null);
       };
       const onKey = (e: KeyboardEvent) => {
-        if (e.key === "Escape") setMoreOpen(false);
+        if (e.key === "Escape") setMoreMenuPos(null);
       };
+      const onScroll = () => setMoreMenuPos(null);
       document.addEventListener("mousedown", onDown);
       document.addEventListener("keydown", onKey);
+      window.addEventListener("scroll", onScroll, true);
       return () => {
         document.removeEventListener("mousedown", onDown);
         document.removeEventListener("keydown", onKey);
+        window.removeEventListener("scroll", onScroll, true);
       };
     }, [moreOpen]);
     const validTextSplitOffsets = useMemo(() => {
@@ -171,9 +194,42 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
       ([, v]) => v !== null && v !== undefined && v !== "",
     );
 
+    const fullExcerptTooltip =
+      quotation.target.kind === "text_span" ? quotation.target.exact : undefined;
+
     return (
       <div
-        className={`wc-note${activeQuotationId === quotation.quotation_id ? " active-note" : ""}`}
+        className={`wc-note${activeQuotationId === quotation.quotation_id ? " active-note" : ""}${dropHover ? " drop-code-hover" : ""}`}
+        onMouseEnter={() => {
+          const turnIdx = targetFirstTurn(quotation.target, blockToTurn);
+          if (turnIdx !== null) onHoverTurn?.(turnIdx);
+        }}
+        onMouseLeave={() => onHoverTurn?.(null)}
+        onDragOver={(e) => {
+          if (!onDropCodeOnQuotation) return;
+          if (!e.dataTransfer.types.includes("application/x-tracecraft-code")) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = e.altKey ? "move" : "copy";
+          if (!dropHover) setDropHover(true);
+        }}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+            setDropHover(false);
+          }
+        }}
+        onDrop={(e) => {
+          setDropHover(false);
+          if (!onDropCodeOnQuotation) return;
+          const codeId = e.dataTransfer.getData("application/x-tracecraft-code");
+          if (!codeId) return;
+          e.preventDefault();
+          e.stopPropagation();
+          onDropCodeOnQuotation(
+            quotation.quotation_id,
+            codeId,
+            e.altKey ? "replace" : "append",
+          );
+        }}
         onClick={(e) => {
           e.stopPropagation();
           onFocusQuotation(quotation.quotation_id);
@@ -182,7 +238,7 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
         <div className="wc-chips">
           {coding.code_ids.length === 0 && (
             <span className="uncoded-pill" data-testid={`uncoded-note-badge-${coding.coding_id}`}>
-              未编码短注
+              仅短评
             </span>
           )}
           {coding.code_ids.map((cid) => {
@@ -218,13 +274,13 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
               );
             }}
           >
-            {coding.code_ids.length === 0 ? "升格为编码" : "+ 码"}
+            {coding.code_ids.length === 0 ? "+ 添加编码" : "+ 编码"}
           </button>
         </div>
 
         <textarea
           className="wc-memo"
-          placeholder="记录批注备忘…"
+          placeholder="写一句短评…"
           value={memoDraft}
           rows={memoDraft.length > 54 ? 3 : 2}
           onFocus={() => setMemoFocused(true)}
@@ -330,12 +386,12 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
               >
                 <option value="typical">典型正例</option>
                 <option value="atypical">非典型正例</option>
-                <option value="close_but_no">擦边反例</option>
+                <option value="close_but_no">边界反例</option>
               </select>
             </div>
             <input
               className="flat-input"
-              placeholder="可选：为什么作为典型 / 非典型 / 擦边反例…"
+              placeholder="可选：为什么作为典型 / 非典型 / 边界反例…"
               value={exRationale}
               onChange={(e) => setExRationale(e.target.value)}
             />
@@ -446,22 +502,29 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
         )}
 
         <div className="wc-foot">
-          <span>{describeQuotationTarget(quotation.target, blockToTurn)}</span>
+          <span className="wc-excerpt-label" title={fullExcerptTooltip}>
+            {describeQuotationTarget(quotation.target, blockToTurn)}
+          </span>
           <div ref={moreMenuRef} style={{ position: "relative", display: "inline-flex", alignItems: "center", gap: 4 }}>
             {onAddExemplar && activeCodesList.length > 0 && (
               <button
                 type="button"
-                className="micro-btn"
+                className={`micro-btn${isExemplar ? " star-active" : ""}`}
                 data-testid={`add-exemplar-btn-${quotation.quotation_id}`}
-                title="加入某个编码的代表案例（典型 / 非典型 / 擦边反例）"
+                data-is-exemplar={isExemplar ? "true" : "false"}
+                title={
+                  isExemplar
+                    ? "已收藏为代表案例（点击可继续添加到其他编码）"
+                    : "加入某个编码的代表案例（典型 / 非典型 / 边界反例）"
+                }
                 onClick={(e) => {
                   e.stopPropagation();
-                  setMoreOpen(false);
+                  setMoreMenuPos(null);
                   setExCodeId(coding.code_ids[0] || activeCodesList[0]?.code_id || "");
                   setAddingExemplar((v) => !v);
                 }}
               >
-                ★ 案例
+                {isExemplar ? "★ 已为案例" : "☆ 案例"}
               </button>
             )}
             <button
@@ -472,13 +535,34 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
               aria-label="更多批注操作"
               onClick={(e) => {
                 e.stopPropagation();
-                setMoreOpen((v) => !v);
+                if (moreOpen) {
+                  setMoreMenuPos(null);
+                  return;
+                }
+                const rect = e.currentTarget.getBoundingClientRect();
+                const right = Math.max(8, window.innerWidth - rect.right);
+                const openDown = rect.bottom + 210 <= window.innerHeight || rect.top < 220;
+                setMoreMenuPos(
+                  openDown
+                    ? { top: Math.min(window.innerHeight - 210, rect.bottom + 4), right }
+                    : { bottom: Math.max(8, window.innerHeight - rect.top + 4), right },
+                );
               }}
             >
               <DotsIcon size={12} />
             </button>
-            {moreOpen && (
-              <div className="dropdown-menu" style={{ bottom: "100%", top: "auto", right: 0, marginBottom: 4 }}>
+            {moreMenuPos && (
+              <div
+                className="dropdown-menu"
+                style={{
+                  position: "fixed",
+                  top: moreMenuPos.top,
+                  bottom: moreMenuPos.bottom,
+                  right: moreMenuPos.right,
+                  left: "auto",
+                  zIndex: 80,
+                }}
+              >
                 {onStartTrim && quotation.target.kind === "text_span" && (
                   <button
                     type="button"
@@ -486,7 +570,7 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
                     data-testid={`trim-quote-btn-${quotation.quotation_id}`}
                     onClick={(e) => {
                       e.stopPropagation();
-                      setMoreOpen(false);
+                      setMoreMenuPos(null);
                       onStartTrim(quotation.quotation_id);
                     }}
                   >
@@ -503,7 +587,7 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
                       data-testid={`split-btn-${quotation.quotation_id}`}
                       onClick={(e) => {
                         e.stopPropagation();
-                        setMoreOpen(false);
+                        setMoreMenuPos(null);
                         if (quotation.target.kind === "text_span") {
                           setSplitIdx(Math.floor(validTextSplitOffsets.length / 2));
                         } else if (quotation.target.kind === "block_range") {
@@ -518,13 +602,27 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
                       拆分片段（一拆二）
                     </button>
                   )}
+                {onInsertIntoMemo && (
+                  <button
+                    type="button"
+                    className="dropdown-item"
+                    data-testid={`insert-memo-btn-${quotation.quotation_id}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setMoreMenuPos(null);
+                      onInsertIntoMemo(quotation.quotation_id);
+                    }}
+                  >
+                    插入当前 Memo
+                  </button>
+                )}
                 {onCopyRef && (
                   <button
                     type="button"
                     className="dropdown-item"
                     onClick={(e) => {
                       e.stopPropagation();
-                      setMoreOpen(false);
+                      setMoreMenuPos(null);
                       onCopyRef(item);
                     }}
                   >
@@ -536,7 +634,7 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
                   className="dropdown-item"
                   onClick={(e) => {
                     e.stopPropagation();
-                    setMoreOpen(false);
+                    setMoreMenuPos(null);
                     setAddingField((v) => !v);
                   }}
                 >
@@ -548,7 +646,7 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
                   className="dropdown-item danger"
                   onClick={(e) => {
                     e.stopPropagation();
-                    setMoreOpen(false);
+                    setMoreMenuPos(null);
                     void onDeleteCoding(coding.coding_id);
                   }}
                 >
@@ -592,7 +690,7 @@ export const AiSuggestionCard: React.FC<AiSuggestionCardProps> = React.memo(
             : item.role === "atypical"
               ? "非典型正例"
               : item.role === "close_but_no"
-                ? "擦边反例"
+                ? "边界反例"
                 : "代表案例";
         return `代表案例建议 · ${codeName} (${roleTxt})`;
       }
@@ -657,6 +755,13 @@ interface BlockViewProps {
   spanQuotations: AnchoredQuotationDto[];
   pendingSpan: TextSpanTarget | null;
   activeQuotationId: string | null;
+  codeLabelMode: CodeLabelDisplayMode;
+  quotationMetaMap?: Map<string, QuotationHighlightMeta>;
+  onDropCodeOnQuotation?: (
+    quotationId: string,
+    codeId: string,
+    mode: "append" | "replace",
+  ) => void;
   onClickQuotation: (qid: string, allQids?: string[], anchorRect?: DOMRect) => void;
   expandedFoldIds: ReadonlySet<string>;
   onToggleFold: (blockId: string) => void;
@@ -671,6 +776,9 @@ const BlockView: React.FC<BlockViewProps> = React.memo(
     spanQuotations,
     pendingSpan,
     activeQuotationId,
+    codeLabelMode,
+    quotationMetaMap,
+    onDropCodeOnQuotation,
     onClickQuotation,
     expandedFoldIds,
     onToggleFold,
@@ -834,6 +942,9 @@ const BlockView: React.FC<BlockViewProps> = React.memo(
           quotations={spanQuotations}
           pendingSpan={pendingSpan}
           activeQuotationId={activeQuotationId}
+          codeLabelMode={codeLabelMode}
+          quotationMetaMap={quotationMetaMap}
+          onDropCodeOnQuotation={onDropCodeOnQuotation}
           onClickQuotation={onClickQuotation}
         />
       </div>
@@ -849,11 +960,16 @@ interface TurnRowProps {
   idPrefix?: string;
   turn: TurnGroup;
   prevModel: string | null;
+  isDocument?: boolean;
   focused: boolean;
   multiSelected: boolean;
   dimmed: boolean;
   scanAllMargin: boolean;
+  alignedMargin?: boolean;
   aiEnabled: boolean;
+  codeLabelMode?: CodeLabelDisplayMode;
+  quotationMetaMap?: Map<string, QuotationHighlightMeta>;
+  exemplarQuotationIds?: ReadonlySet<string>;
   annotations: TurnAnnotationItem[];
   pendingStaging: ResolvedStagingItem[];
   codeMap: Map<string, CodeNode>;
@@ -868,6 +984,14 @@ interface TurnRowProps {
   onFocusTurn: (turnIdx: number) => void;
   onToggleMultiSelect: (turnIdx: number, shiftKey: boolean) => void;
   onClickQuotation: (qid: string, allQids?: string[], anchorRect?: DOMRect) => void;
+  onFocusMarginQuotation?: (qid: string) => void;
+  onDropCodeOnQuotation?: (
+    quotationId: string,
+    codeId: string,
+    mode: "append" | "replace",
+  ) => void;
+  onHoverTurn?: (turnIdx: number | null) => void;
+  onInsertIntoMemo?: (quotationId: string) => void;
   onStartTrim?: (quotationId: string) => void;
   onSplitQuotation?: (quotationId: string, input: SplitQuotationInput) => Promise<void>;
   onAddExemplar?: (quotationId: string, codeId: string, role: ExemplarRole, rationale: string) => Promise<void>;
@@ -890,11 +1014,16 @@ export const TurnRow: React.FC<TurnRowProps> = React.memo(
     idPrefix = "",
     turn,
     prevModel,
+    isDocument = false,
     focused,
     multiSelected,
     dimmed,
     scanAllMargin,
+    alignedMargin = false,
     aiEnabled,
+    codeLabelMode = "none",
+    quotationMetaMap,
+    exemplarQuotationIds,
     annotations,
     pendingStaging,
     codeMap,
@@ -909,6 +1038,10 @@ export const TurnRow: React.FC<TurnRowProps> = React.memo(
     onFocusTurn,
     onToggleMultiSelect,
     onClickQuotation,
+    onFocusMarginQuotation,
+    onDropCodeOnQuotation,
+    onHoverTurn,
+    onInsertIntoMemo,
     onStartTrim,
     onSplitQuotation,
     onAddExemplar,
@@ -922,16 +1055,120 @@ export const TurnRow: React.FC<TurnRowProps> = React.memo(
     onCopyTurnRef,
     onCopyQuotationRef,
   }) => {
-    const isUser = turn.role === "user";
+    const isUser = !isDocument && turn.role === "user";
     const durStr = formatDuration(turn.duration_ms);
     const tokStr = formatTokens(
       turn.output_tokens ?? turn.think_tokens,
     );
-    const showModel = Boolean(turn.model && turn.model !== prevModel);
+    const showModel = !isDocument && Boolean(turn.model && turn.model !== prevModel);
     const metaParts = [showModel ? turn.model : null, durStr, tokStr].filter(Boolean);
 
     // Inline code chips shown under turn when Option 3 default (scanAllMargin OFF)
     const inlineAnnotations = annotations;
+
+    // Word-Comment-style vertical alignment for scanAllMargin mode
+    const turnMainRef = useRef<HTMLDivElement | null>(null);
+    const marginCardRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+    const [marginLayout, setMarginLayout] = useState<{
+      tops: Record<string, number>;
+      minHeight: number;
+    }>({ tops: {}, minHeight: 0 });
+
+    const marginVisibleAi = useMemo(
+      () => (aiEnabled ? pendingStaging : []),
+      [aiEnabled, pendingStaging],
+    );
+
+    useLayoutEffect(() => {
+      if (
+        !scanAllMargin ||
+        !alignedMargin ||
+        (annotations.length === 0 && marginVisibleAi.length === 0)
+      ) {
+        setMarginLayout((prev) =>
+          prev.minHeight === 0 && Object.keys(prev.tops).length === 0
+            ? prev
+            : { tops: {}, minHeight: 0 },
+        );
+        return;
+      }
+      const mainEl = turnMainRef.current;
+      if (!mainEl) return;
+
+      const recompute = () => {
+        const mainTop = mainEl.getBoundingClientRect().top;
+        const marks = Array.from(mainEl.querySelectorAll<HTMLElement>("mark[data-qids], mark[data-qid]"));
+        const findMarkTop = (qid: string): number => {
+          for (const m of marks) {
+            const qidsAttr = m.dataset.qids;
+            if (qidsAttr && qidsAttr.split(",").includes(qid)) {
+              return Math.max(0, m.getBoundingClientRect().top - mainTop);
+            }
+            if (m.dataset.qid === qid) {
+              return Math.max(0, m.getBoundingClientRect().top - mainTop);
+            }
+          }
+          return 0;
+        };
+
+        const entries: Array<{ key: string; rawTop: number; order: number }> = [];
+        annotations.forEach((ann, idx) => {
+          entries.push({
+            key: `c:${ann.coding.coding_id}`,
+            rawTop:
+              ann.quotation.target.kind === "text_span"
+                ? findMarkTop(ann.quotation.quotation_id)
+                : 0,
+            order: idx,
+          });
+        });
+        marginVisibleAi.forEach((st, idx) => {
+          entries.push({
+            key: `ai:${st.staging_id}`,
+            rawTop: 0,
+            order: annotations.length + idx,
+          });
+        });
+
+        entries.sort((a, b) => a.rawTop - b.rawTop || a.order - b.order);
+
+        const nextTops: Record<string, number> = {};
+        let cursor = 0;
+        for (const entry of entries) {
+          const top = Math.max(entry.rawTop, cursor);
+          const cardEl = marginCardRefs.current.get(entry.key);
+          const h = cardEl ? cardEl.offsetHeight : 92;
+          nextTops[entry.key] = Math.round(top);
+          cursor = top + h + 8;
+        }
+        const nextMinHeight = Math.ceil(cursor);
+
+        setMarginLayout((prev) => {
+          if (Math.abs(prev.minHeight - nextMinHeight) >= 1) {
+            return { tops: nextTops, minHeight: nextMinHeight };
+          }
+          const prevKeys = Object.keys(prev.tops);
+          const nextKeys = Object.keys(nextTops);
+          if (prevKeys.length !== nextKeys.length) {
+            return { tops: nextTops, minHeight: nextMinHeight };
+          }
+          for (const k of nextKeys) {
+            if (Math.abs((prev.tops[k] ?? -999) - nextTops[k]) >= 1) {
+              return { tops: nextTops, minHeight: nextMinHeight };
+            }
+          }
+          return prev;
+        });
+      };
+
+      recompute();
+      const ro = new ResizeObserver(() => recompute());
+      ro.observe(mainEl);
+      for (const el of marginCardRefs.current.values()) {
+        ro.observe(el);
+      }
+      return () => ro.disconnect();
+    }, [scanAllMargin, alignedMargin, annotations, marginVisibleAi, codeLabelMode, expandedFoldIds, fullBlockCache]);
 
     const handleCodeThisTurn = (e: React.MouseEvent<HTMLButtonElement>) => {
       e.stopPropagation();
@@ -971,9 +1208,10 @@ export const TurnRow: React.FC<TurnRowProps> = React.memo(
         <div
           id={`${idPrefix}turn-${turn.turn_idx}`}
           data-turn-idx={turn.turn_idx}
-          className={`turn-row${dimmed ? " dimmed" : ""}`}
+          className={`turn-row${dimmed ? " dimmed" : ""}${isDocument ? " doc-turn" : ""}${scanAllMargin && alignedMargin ? " aligned-margin" : ""}`}
         >
         <div
+          ref={turnMainRef}
           className={`turn-main${isUser ? " role-user" : ""}${focused ? " focused" : ""}${multiSelected ? " multi-sel" : ""}`}
           onClick={() => onFocusTurn(turn.turn_idx)}
         >
@@ -981,7 +1219,7 @@ export const TurnRow: React.FC<TurnRowProps> = React.memo(
           <input
             type="checkbox"
             className="t-chk-gutter"
-            aria-label={`选择轮次 #${turn.turn_idx}`}
+            aria-label={isDocument ? `选择段落 §${turn.turn_idx}` : `选择轮次 #${turn.turn_idx}`}
             checked={multiSelected}
             onChange={() => {}}
             onClick={(e) => {
@@ -992,12 +1230,12 @@ export const TurnRow: React.FC<TurnRowProps> = React.memo(
 
           <div className="t-head">
             <div className="t-head-l">
-              <span className={`t-role${isUser ? " user" : ""}`}>
-                {roleLabel(turn.role)} #{turn.turn_idx}
+              <span className={`t-role${isUser ? " user" : ""}${isDocument ? " doc-sec" : ""}`}>
+                {isDocument ? `§${turn.turn_idx}` : `${roleLabel(turn.role)} #${turn.turn_idx}`}
               </span>
               {/* Rule 3: Local focus cue placed right after role so left edge NEVER jitters */}
               {focused && (
-                <span className="focus-cue" aria-label="当前聚焦" title="当前聚焦轮次">
+                <span className="focus-cue" aria-label="当前聚焦" title={isDocument ? "当前聚焦段落" : "当前聚焦轮次"}>
                   <FocusMarkerIcon size={9} />
                 </span>
               )}
@@ -1011,7 +1249,7 @@ export const TurnRow: React.FC<TurnRowProps> = React.memo(
                   <button
                     type="button"
                     className="t-op"
-                    title="复制当前轮次定位给外部代理"
+                    title="复制当前定位给外部代理"
                     onClick={(e) => {
                       e.stopPropagation();
                       onCopyTurnRef(turn);
@@ -1021,7 +1259,7 @@ export const TurnRow: React.FC<TurnRowProps> = React.memo(
                   </button>
                 )}
                 <button type="button" className="t-op" onClick={handleCodeThisTurn}>
-                  + 贴码
+                  + 编码
                 </button>
               </div>
             </div>
@@ -1045,6 +1283,9 @@ export const TurnRow: React.FC<TurnRowProps> = React.memo(
                 spanQuotations={spanQs}
                 pendingSpan={blockPending}
                 activeQuotationId={activeQuotationId}
+                codeLabelMode={codeLabelMode}
+                quotationMetaMap={quotationMetaMap}
+                onDropCodeOnQuotation={onDropCodeOnQuotation}
                 onClickQuotation={onClickQuotation}
                 expandedFoldIds={expandedFoldIds}
                 onToggleFold={onToggleFold}
@@ -1060,13 +1301,13 @@ export const TurnRow: React.FC<TurnRowProps> = React.memo(
                   <span
                     key={`${coding.coding_id}-uncoded`}
                     className="uncoded-pill"
-                    title={coding.memo || "未编码短注，点击查看或升格为编码"}
+                    title={coding.memo || "仅短评，点击查看或添加编码"}
                     onClick={(e) => {
                       e.stopPropagation();
                       onClickQuotation(quotation.quotation_id);
                     }}
                   >
-                    <span>短注{coding.memo ? ` · ${coding.memo.slice(0, 18)}` : ""}</span>
+                    <span>短评{coding.memo ? ` · ${coding.memo.slice(0, 18)}` : ""}</span>
                   </span>
                 ) : (
                   coding.code_ids.map((cid) => {
@@ -1108,38 +1349,76 @@ export const TurnRow: React.FC<TurnRowProps> = React.memo(
             ))}
         </div>
 
-        {/* Option 1 Scan-All Word-Comment Margin Column */}
+        {/* Option 1 Scan-All Word-Comment Margin Column (aligned when in 2-col layout) */}
         {scanAllMargin && (
-          <div className="margin-track" data-testid={`margin-turn-${turn.turn_idx}`}>
-            {annotations.map((ann) => (
-              <MarginNoteCard
-                key={ann.coding.coding_id}
-                item={ann}
-                codeMap={codeMap}
-                blockToTurn={blockToTurn}
-                activeQuotationId={activeQuotationId}
-                onFocusQuotation={onClickQuotation}
-                onUpdateCoding={onUpdateCoding}
-                onDeleteCoding={onDeleteCoding}
-                onCopyRef={onCopyQuotationRef}
-                onStartTrim={onStartTrim}
-                onSplitQuotation={onSplitQuotation}
-                onAddExemplar={onAddExemplar}
-                onOpenCodePicker={onOpenCodePicker}
-              />
-            ))}
+          <div
+            className={`margin-track${alignedMargin ? " aligned" : ""}`}
+            data-testid={`margin-turn-${turn.turn_idx}`}
+            style={
+              alignedMargin && marginLayout.minHeight > 0
+                ? { minHeight: marginLayout.minHeight }
+                : undefined
+            }
+          >
+            {annotations.map((ann) => {
+              const k = `c:${ann.coding.coding_id}`;
+              const top = alignedMargin ? marginLayout.tops[k] : undefined;
+              return (
+                <div
+                  key={ann.coding.coding_id}
+                  ref={(el) => {
+                    if (el) marginCardRefs.current.set(k, el);
+                    else marginCardRefs.current.delete(k);
+                  }}
+                  className="margin-aligned-slot"
+                  style={top !== undefined ? { position: "absolute", top, left: 0, right: 0 } : undefined}
+                >
+                  <MarginNoteCard
+                    item={ann}
+                    codeMap={codeMap}
+                    blockToTurn={blockToTurn}
+                    activeQuotationId={activeQuotationId}
+                    isExemplar={exemplarQuotationIds?.has(ann.quotation.quotation_id)}
+                    onFocusQuotation={onFocusMarginQuotation ?? onClickQuotation}
+                    onUpdateCoding={onUpdateCoding}
+                    onDeleteCoding={onDeleteCoding}
+                    onCopyRef={onCopyQuotationRef}
+                    onStartTrim={onStartTrim}
+                    onSplitQuotation={onSplitQuotation}
+                    onAddExemplar={onAddExemplar}
+                    onInsertIntoMemo={onInsertIntoMemo}
+                    onHoverTurn={onHoverTurn}
+                    onDropCodeOnQuotation={onDropCodeOnQuotation}
+                    onOpenCodePicker={onOpenCodePicker}
+                  />
+                </div>
+              );
+            })}
             {aiEnabled &&
-              pendingStaging.map((st) => (
-                <AiSuggestionCard
-                  key={st.staging_id}
-                  item={st}
-                  codeMap={codeMap}
-                  compact
-                  onApprove={onApproveStaging}
-                  onReassign={onReassignStaging}
-                  onDismiss={onDismissStaging}
-                />
-              ))}
+              pendingStaging.map((st) => {
+                const k = `ai:${st.staging_id}`;
+                const top = alignedMargin ? marginLayout.tops[k] : undefined;
+                return (
+                  <div
+                    key={st.staging_id}
+                    ref={(el) => {
+                      if (el) marginCardRefs.current.set(k, el);
+                      else marginCardRefs.current.delete(k);
+                    }}
+                    className="margin-aligned-slot"
+                    style={top !== undefined ? { position: "absolute", top, left: 0, right: 0 } : undefined}
+                  >
+                    <AiSuggestionCard
+                      item={st}
+                      codeMap={codeMap}
+                      compact
+                      onApprove={onApproveStaging}
+                      onReassign={onReassignStaging}
+                      onDismiss={onDismissStaging}
+                    />
+                  </div>
+                );
+              })}
           </div>
         )}
         </div>
@@ -1154,6 +1433,7 @@ TurnRow.displayName = "TurnRow";
 
 interface DocHeaderProps {
   meta: SourceMeta;
+  evalMode?: boolean;
   outlierFlags: OutlierFlag[];
   needsDriftRereview: boolean;
   wholeSourceAnnotations: TurnAnnotationItem[];
@@ -1173,6 +1453,7 @@ interface DocHeaderProps {
 export const DocHeader: React.FC<DocHeaderProps> = React.memo(
   ({
     meta,
+    evalMode = false,
     outlierFlags,
     needsDriftRereview,
     wholeSourceAnnotations,
@@ -1187,13 +1468,35 @@ export const DocHeader: React.FC<DocHeaderProps> = React.memo(
   }) => {
     const primaryWhole = wholeSourceAnnotations[0] ?? null;
     const hasOriginalSourcePath = Boolean(meta.raw_ref?.original_path || meta.raw_ref?.path);
+    const isDoc = isDocumentSource(meta);
+    const [opsHidden, setOpsHidden] = useState(false);
+    const [opsHover, setOpsHover] = useState(false);
+    const [opsTick, setOpsTick] = useState(0);
+    const revealTimerRef = useRef<number | null>(null);
+
+    React.useEffect(() => {
+      setOpsHidden(false);
+      setOpsTick((n) => n + 1);
+    }, [meta.source_id]);
+
+    React.useEffect(() => {
+      if (opsHidden || opsHover || checkingUpdate) return;
+      const timer = window.setTimeout(() => setOpsHidden(true), 30_000);
+      return () => window.clearTimeout(timer);
+    }, [opsHidden, opsHover, checkingUpdate, opsTick]);
+
+    React.useEffect(() => {
+      return () => {
+        if (revealTimerRef.current) window.clearTimeout(revealTimerRef.current);
+      };
+    }, []);
 
     return (
       <header className="doc-head">
         <div className="doc-kicker">
           <span>{meta.harness}</span>
-          {meta.primary_model && <span>· {meta.primary_model}</span>}
-          <span>· {meta.turn_count} 轮</span>
+          {!isDoc && meta.primary_model && <span>· {meta.primary_model}</span>}
+          <span>· {meta.turn_count} {isDoc ? "段" : "轮"}</span>
           {meta.source_truncated && (
             <span className="warn-pill" title="原始导入文件本身已截断">
               源日志有截断
@@ -1205,7 +1508,7 @@ export const DocHeader: React.FC<DocHeaderProps> = React.memo(
             </span>
           ))}
           {needsDriftRereview && (
-            <span className="drift-pill" title="该轨迹关联的编码曾拆分或漂移，建议复核">
+            <span className="drift-pill" title="该材料关联的编码曾拆分或漂移，建议复核">
               含待复核编码
             </span>
           )}
@@ -1213,29 +1516,41 @@ export const DocHeader: React.FC<DocHeaderProps> = React.memo(
 
         <div className="doc-title-row">
           <h1 className="doc-title">{meta.title}</h1>
-          <div className="verdict-group" aria-label="整条轨迹判定">
-            <button
-              type="button"
-              className={`thumb-btn${meta.verdict === "pass" ? " up-on" : ""}`}
-              onClick={() => void onUpdateVerdict(meta.verdict === "pass" ? null : "pass")}
-              title="整条通过 (Pass)"
-            >
-              <ThumbUpIcon size={12} />
-              <span>Pass</span>
-            </button>
-            <button
-              type="button"
-              className={`thumb-btn${meta.verdict === "fail" ? " dn-on" : ""}`}
-              onClick={() => void onUpdateVerdict(meta.verdict === "fail" ? null : "fail")}
-              title="整条失败 (Fail)"
-            >
-              <ThumbDownIcon size={12} />
-              <span>Fail</span>
-            </button>
-          </div>
+          {evalMode && (
+            <div className="verdict-group" aria-label="整条轨迹判定">
+              <button
+                type="button"
+                className={`thumb-btn${meta.verdict === "pass" ? " up-on" : ""}`}
+                onClick={() => void onUpdateVerdict(meta.verdict === "pass" ? null : "pass")}
+                title="整条通过 (Pass)"
+              >
+                <ThumbUpIcon size={12} />
+                <span>Pass</span>
+              </button>
+              <button
+                type="button"
+                className={`thumb-btn${meta.verdict === "fail" ? " dn-on" : ""}`}
+                onClick={() => void onUpdateVerdict(meta.verdict === "fail" ? null : "fail")}
+                title="整条失败 (Fail)"
+              >
+                <ThumbDownIcon size={12} />
+                <span>Fail</span>
+              </button>
+            </div>
+          )}
         </div>
 
-        <div className="doc-tags-line">
+        <div
+          className="doc-tags-line"
+          onMouseEnter={() => setOpsHover(true)}
+          onMouseLeave={() => {
+            setOpsHover(false);
+            if (revealTimerRef.current) {
+              window.clearTimeout(revealTimerRef.current);
+              revealTimerRef.current = null;
+            }
+          }}
+        >
           {wholeSourceAnnotations.map(({ quotation, coding }) =>
             coding.code_ids.map((cid) => {
               const node = codeMap.get(cid);
@@ -1251,7 +1566,7 @@ export const DocHeader: React.FC<DocHeaderProps> = React.memo(
                   <button
                     type="button"
                     className="rm"
-                    aria-label="移除整条编码"
+                    aria-label="移除整篇编码"
                     onClick={(e) => {
                       e.stopPropagation();
                       const next = coding.code_ids.filter((id) => id !== cid);
@@ -1264,48 +1579,76 @@ export const DocHeader: React.FC<DocHeaderProps> = React.memo(
               );
             }),
           )}
-          <button
-            type="button"
-            className="chip-add"
-            data-testid="whole-source-code-btn"
-            onClick={(e) => {
-              e.stopPropagation();
-              onOpenWholeCodePicker(
-                primaryWhole?.quotation.quotation_id ?? null,
-                e.currentTarget.getBoundingClientRect(),
-              );
-            }}
-          >
-            + 整条贴码
-          </button>
-          {onCopySourceRef && (
+          {opsHidden ? (
             <button
               type="button"
-              className="chip-add"
-              data-testid="copy-source-ref-btn"
-              title="复制此轨迹定位锚点，直接粘贴给任意外部代理"
+              className="chip-add doc-ops-reveal"
+              data-testid="doc-ops-reveal-btn"
+              title="展开整篇操作（+ 编码 / 复制给代理 / 检查更新）"
+              onMouseEnter={() => {
+                if (revealTimerRef.current) window.clearTimeout(revealTimerRef.current);
+                revealTimerRef.current = window.setTimeout(() => {
+                  setOpsHidden(false);
+                  setOpsTick((n) => n + 1);
+                }, 300);
+              }}
               onClick={(e) => {
                 e.stopPropagation();
-                onCopySourceRef();
+                setOpsHidden(false);
+                setOpsTick((n) => n + 1);
               }}
             >
-              复制给代理
+              ⋯
             </button>
-          )}
-          {onCheckSourceUpdate && hasOriginalSourcePath && (
-            <button
-              type="button"
-              className="chip-add"
-              data-testid="check-source-update-btn"
-              disabled={checkingUpdate}
-              title="检查原对话文件是否有续聊新增轮次或改写"
-              onClick={(e) => {
-                e.stopPropagation();
-                onCheckSourceUpdate();
-              }}
-            >
-              {checkingUpdate ? "检查中…" : "检查更新"}
-            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="chip-add"
+                data-testid="whole-source-code-btn"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setOpsTick((n) => n + 1);
+                  onOpenWholeCodePicker(
+                    primaryWhole?.quotation.quotation_id ?? null,
+                    e.currentTarget.getBoundingClientRect(),
+                  );
+                }}
+              >
+                {isDoc ? "+ 整篇编码" : "+ 整条编码"}
+              </button>
+              {onCopySourceRef && (
+                <button
+                  type="button"
+                  className="chip-add"
+                  data-testid="copy-source-ref-btn"
+                  title="复制此定位锚点，直接粘贴给任意外部代理"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setOpsTick((n) => n + 1);
+                    onCopySourceRef();
+                  }}
+                >
+                  复制给代理
+                </button>
+              )}
+              {onCheckSourceUpdate && hasOriginalSourcePath && (
+                <button
+                  type="button"
+                  className="chip-add"
+                  data-testid="check-source-update-btn"
+                  disabled={checkingUpdate}
+                  title="检查原文件是否有续聊新增轮次或改写"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setOpsTick((n) => n + 1);
+                    onCheckSourceUpdate();
+                  }}
+                >
+                  {checkingUpdate ? "检查中…" : "检查更新"}
+                </button>
+              )}
+            </>
           )}
         </div>
       </header>

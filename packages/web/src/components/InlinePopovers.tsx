@@ -87,7 +87,24 @@ export const CodePickerPopover: React.FC<CodePickerPopoverProps> = ({
     if (saving) return;
     setSaving(true);
     try {
-      await onSave(selected, memo);
+      let nextSelected = selected;
+      const pendingName = query.trim();
+      if (pendingName && filtered.length === 0) {
+        const existing = activeCodes.find((c) => c.name === pendingName);
+        if (existing) {
+          if (!nextSelected.includes(existing.code_id)) {
+            nextSelected = [...nextSelected, existing.code_id];
+          }
+        } else {
+          const created = await onQuickAddCode(pendingName);
+          nextSelected = nextSelected.includes(created.code_id)
+            ? nextSelected
+            : [...nextSelected, created.code_id];
+        }
+        setSelected(nextSelected);
+        setQuery("");
+      }
+      await onSave(nextSelected, memo);
       onClose();
     } finally {
       setSaving(false);
@@ -99,6 +116,12 @@ export const CodePickerPopover: React.FC<CodePickerPopoverProps> = ({
     if (!name || saving) return;
     setSaving(true);
     try {
+      const existing = activeCodes.find((c) => c.name === name);
+      if (existing) {
+        setSelected((prev) => (prev.includes(existing.code_id) ? prev : [...prev, existing.code_id]));
+        setQuery("");
+        return;
+      }
       const created = await onQuickAddCode(name);
       setSelected((prev) => (prev.includes(created.code_id) ? prev : [...prev, created.code_id]));
       setQuery("");
@@ -117,12 +140,19 @@ export const CodePickerPopover: React.FC<CodePickerPopoverProps> = ({
       <div style={{ display: "flex", gap: 4, marginBottom: 6 }}>
         <input
           className="flat-input"
-          placeholder="搜索编码，或直接输入新编码名…"
+          placeholder="搜索编码，或直接输入新编码名（回车新建）…"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return;
             if (e.key === "Escape") onClose();
-            if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) void handleSave();
+            else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+              e.preventDefault();
+              void handleSave();
+            } else if (e.key === "Enter" && query.trim()) {
+              e.preventDefault();
+              void handleQuickCreate();
+            }
           }}
           autoFocus
         />
@@ -136,7 +166,7 @@ export const CodePickerPopover: React.FC<CodePickerPopoverProps> = ({
       <div style={{ maxHeight: 150, overflowY: "auto", marginBottom: 6 }}>
         {filtered.length === 0 ? (
           <div style={{ fontSize: 11.5, color: "var(--text-3)", padding: "4px 2px" }}>
-            无匹配编码，可点右侧「+ 新建」直接创建
+            回车或直接点「保存」将自动创建编码「{query.trim()}」并挂载
           </div>
         ) : (
           filtered.map((c) => {
@@ -741,7 +771,7 @@ export const ShortcutsHelpPopover: React.FC<{ onClose: () => void }> = ({ onClos
         </span>
         <span>展开或折叠当前轮思考/工具块</span>
         <span className="kbd">o</span>
-        <span>给当前聚焦轮次贴码</span>
+        <span>给当前聚焦段落/轮次添加编码</span>
         <span className="kbd">c</span>
         <span>标记当前轨迹已看并切下一条</span>
         <span className="kbd">Space</span>
@@ -1225,6 +1255,110 @@ export const ImportConflictModal: React.FC<ImportConflictModalProps> = ({
           )}
         </div>
       </div>
+    </div>
+  );
+};
+
+/* ==================== 10. HIGHLIGHT CLICK ACTION BAR (v0.2.1) ==================== */
+
+interface HighlightActionPopoverProps {
+  rect: DOMRect;
+  quotation: AnchoredQuotationDto;
+  coding: Coding;
+  codeMap: Map<string, CodeNode>;
+  onClose: () => void;
+  onEditCodes: () => void;
+  onStartTrim?: () => void;
+  onInsertIntoMemo?: () => void;
+  onDelete: () => Promise<void>;
+}
+
+export const HighlightActionPopover: React.FC<HighlightActionPopoverProps> = ({
+  rect,
+  quotation,
+  coding,
+  codeMap,
+  onClose,
+  onEditCodes,
+  onStartTrim,
+  onInsertIntoMemo,
+  onDelete,
+}) => {
+  const left = Math.max(12, Math.min(window.innerWidth - 360, rect.left));
+  const top = rect.top > 56 ? rect.top - 42 : rect.bottom + 8;
+  const codeNames = coding.code_ids
+    .map((id) => codeMap.get(id)?.name)
+    .filter((n): n is string => Boolean(n));
+
+  return (
+    <div
+      className="sel-bar highlight-action-bar"
+      data-testid="highlight-action-popover"
+      style={{ left, top }}
+      onClick={(e) => e.stopPropagation()}
+    >
+      {codeNames.length > 0 && (
+        <span
+          style={{
+            fontSize: 11,
+            opacity: 0.85,
+            maxWidth: 110,
+            overflow: "hidden",
+            textOverflow: "ellipsis",
+            whiteSpace: "nowrap",
+            padding: "0 4px",
+          }}
+          title={codeNames.join(" · ")}
+        >
+          {codeNames[0]}
+          {codeNames.length > 1 ? ` +${codeNames.length - 1}` : ""}
+        </span>
+      )}
+      <button
+        type="button"
+        data-testid="hl-action-edit-codes"
+        onClick={() => {
+          onClose();
+          onEditCodes();
+        }}
+      >
+        {coding.code_ids.length === 0 ? "添加编码" : "改编码 / 短评"}
+      </button>
+      {onStartTrim && quotation.target.kind === "text_span" && (
+        <button
+          type="button"
+          data-testid="hl-action-trim"
+          onClick={() => {
+            onClose();
+            onStartTrim();
+          }}
+        >
+          重框边界
+        </button>
+      )}
+      {onInsertIntoMemo && (
+        <button
+          type="button"
+          data-testid="hl-action-memo"
+          onClick={() => {
+            onClose();
+            onInsertIntoMemo();
+          }}
+        >
+          插入 Memo
+        </button>
+      )}
+      <button
+        type="button"
+        data-testid="hl-action-delete"
+        style={{ color: "#f6b8b3" }}
+        onClick={() => {
+          onClose();
+          void onDelete();
+        }}
+      >
+        删除
+      </button>
     </div>
   );
 };

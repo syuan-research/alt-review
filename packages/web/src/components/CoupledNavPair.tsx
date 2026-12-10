@@ -9,6 +9,8 @@ export type DshScaleMode = "sequence" | "duration";
 interface CoupledNavPairProps {
   turnOutline: TurnOutlineEntry[];
   focusedTurn: number;
+  hoveredTurn?: number | null;
+  isDocument?: boolean;
   aiEnabled: boolean;
   snapSide: NavSnapSide;
   onToggleSnapSide: () => void;
@@ -62,6 +64,8 @@ export const CoupledNavPair: React.FC<CoupledNavPairProps> = React.memo(
   ({
     turnOutline,
     focusedTurn,
+    hoveredTurn = null,
+    isDocument = false,
     aiEnabled,
     snapSide,
     onToggleSnapSide,
@@ -83,7 +87,8 @@ export const CoupledNavPair: React.FC<CoupledNavPairProps> = React.memo(
 
     const showTip = (entry: TurnOutlineEntry, e: React.MouseEvent) => {
       const dur = formatDuration(entry.duration_ms);
-      const text = `#${entry.turn_idx} ${roleLabel(entry.role)}${dur ? ` (${dur})` : ""} · ${entry.preview_60 || "（无正文）"}`;
+      const prefix = isDocument ? `§${entry.turn_idx}` : `#${entry.turn_idx} ${roleLabel(entry.role)}`;
+      const text = `${prefix}${dur ? ` (${dur})` : ""} · ${entry.preview_60 || "（无正文）"}`;
       const key = `${entry.turn_idx}`;
       if (lastTipKey.current === key && tip) return;
       lastTipKey.current = key;
@@ -135,11 +140,12 @@ export const CoupledNavPair: React.FC<CoupledNavPairProps> = React.memo(
             <div className="scrub-ticks" onMouseLeave={hideTip}>
               {turnOutline.map((t) => {
                 const isActive = focusedTurn === t.turn_idx;
+                const isHovered = hoveredTurn === t.turn_idx;
                 const primaryColor = t.code_colors[0];
                 return (
                   <div
                     key={t.turn_idx}
-                    className={`s-slot${t.role === "user" ? " is-user" : ""}${isActive ? " active" : ""}`}
+                    className={`s-slot${!isDocument && t.role === "user" ? " is-user" : ""}${isActive ? " active" : ""}${isHovered ? " hovered" : ""}`}
                     onClick={() => onJumpTurn(t.turn_idx)}
                     onMouseEnter={(e) => showTip(t, e)}
                   >

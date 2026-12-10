@@ -30,7 +30,7 @@ import type {
 import { api, isImportConflictError } from "./api.js";
 import { AnalysisSheet } from "./components/AnalysisSheet.js";
 import { CodeDetailPanel } from "./components/CodeDetailPanel.js";
-import { DualTraceReader } from "./components/DualTraceReader.js";
+import { DualTraceReader, type DualRightMode } from "./components/DualTraceReader.js";
 import { ExportHtmlModal } from "./components/ExportHtmlModal.js";
 import { MemoWorkspace } from "./components/MemoWorkspace.js";
 import { SnapshotDiffModal } from "./components/SnapshotDiffModal.js";
@@ -51,6 +51,7 @@ import {
 import {
   CodePickerPopover,
   DismissNoisePopover,
+  HighlightActionPopover,
   ImportConflictModal,
   OverlapDisambiguationPopover,
   SearchPalette,
@@ -62,6 +63,10 @@ import {
 } from "./components/InlinePopovers.js";
 import { LeftCodeTree } from "./components/LeftCodeTree.js";
 import { LeftSourceNav } from "./components/LeftSourceNav.js";
+import {
+  type CodeLabelDisplayMode,
+  type QuotationHighlightMeta,
+} from "./components/MarkdownText.js";
 import { RightRail, type RightTab } from "./components/RightRail.js";
 import { DocHeader, TurnRow, type TurnAnnotationItem } from "./components/TurnStream.js";
 import {
@@ -70,6 +75,7 @@ import {
   describeQuotationTarget,
   extractSelectionTarget,
   groupBlocksByTurn,
+  isDocumentSource,
   MUTED_CODE_COLORS,
   resolveStagingTarget,
   targetTouchesTurn,
@@ -116,8 +122,23 @@ export const App: React.FC = () => {
   const [rightWidth, setRightWidth] = useState(314);
   const [rightTab, setRightTab] = useState<RightTab>("focus");
   const [centerMode, setCenterMode] = useState<"reader" | "dual" | "sheet" | "memo" | "code">("reader");
+  const [dualInitialRightMode, setDualInitialRightMode] = useState<DualRightMode>("trace");
   const [activeMemoId, setActiveMemoId] = useState<string | null>(null);
   const [inspectedCodeId, setInspectedCodeId] = useState<string | null>(null);
+  const [codeLabelMode, setCodeLabelMode] = useState<CodeLabelDisplayMode>(() => {
+    try {
+      const saved = window.localStorage.getItem("tracecraft:codeLabelMode");
+      if (saved === "none" || saved === "short" || saved === "full") return saved;
+    } catch {
+      // ignore storage failure
+    }
+    return "none";
+  });
+  const [exemplarQuotationIds, setExemplarQuotationIds] = useState<Set<string>>(new Set());
+  const [hoveredTurn, setHoveredTurn] = useState<number | null>(null);
+  const [highlightAction, setHighlightAction] = useState<{ rect: DOMRect; quotationId: string } | null>(null);
+  const [railMemoInsertQuote, setRailMemoInsertQuote] = useState<{ quotationId: string; seq: number } | null>(null);
+  const railMemoInsertSeqRef = useRef(0);
   const [trashOpen, setTrashOpen] = useState(false);
   const [snapshotRestoreReport, setSnapshotRestoreReport] = useState<RestoreSnapshotResult | null>(null);
   const [diffModalSnapshot, setDiffModalSnapshot] = useState<SnapshotMeta | null>(null);
@@ -131,8 +152,15 @@ export const App: React.FC = () => {
   const changedSourceIds = useMemo(() => new Set(changedSourcePaths.keys()), [changedSourcePaths]);
 
   const [scanAllMargin, setScanAllMargin] = useState(false);
-  // AI layer OFF by default -> zero AI visual presence when off!
+  // AI layer & Eval layer OFF by default -> zero clutter during open QDA reading!
   const [aiEnabled, setAiEnabled] = useState(false);
+  const [evalMode, setEvalMode] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem("tracecraft:evalMode") === "true";
+    } catch {
+      return false;
+    }
+  });
   const [navSnapSide, setNavSnapSide] = useState<NavSnapSide>("right");
   const [dshDock, setDshDock] = useState<DshDockMode>("collapsed");
   const [dshScale, setDshScale] = useState<DshScaleMode>("sequence");
@@ -253,6 +281,39 @@ export const App: React.FC = () => {
     }
     return list;
   }, [codings, quotationMap]);
+
+  const isCurrentDocument = useMemo(() => isDocumentSource(sourceMeta), [sourceMeta]);
+
+  const quotationMetaMap = useMemo(() => {
+    const map = new Map<string, QuotationHighlightMeta>();
+    for (const { quotation, coding } of allAnnotations) {
+      const resolvedCodes = coding.code_ids
+        .map((cid) => codeMap.get(cid))
+        .filter((n): n is CodeNode => Boolean(n))
+        .map((n) => ({ id: n.code_id, name: n.name, color: n.color }));
+      map.set(quotation.quotation_id, {
+        codes: resolvedCodes,
+        memo: coding.memo,
+      });
+    }
+    return map;
+  }, [allAnnotations, codeMap]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem("tracecraft:codeLabelMode", codeLabelMode);
+    } catch {
+      // ignore storage error
+    }
+  }, [codeLabelMode]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem("tracecraft:evalMode", evalMode ? "true" : "false");
+    } catch {
+      // ignore storage error
+    }
+  }, [evalMode]);
 
   const wholeSourceAnnotations = useMemo(
     () => allAnnotations.filter((a) => a.quotation.target.kind === "whole_source"),
@@ -382,16 +443,18 @@ export const App: React.FC = () => {
 
   // ---- Data Loading ----
   const loadProjectMeta = useCallback(async (slug: string) => {
-    const [sum, cb, cr, cal] = await Promise.all([
+    const [sum, cb, cr, cal, exs] = await Promise.all([
       api.getSummary(slug),
       api.getCodes(slug),
       api.getCriteria(slug),
       api.getCalibration(slug),
+      api.listExemplars(slug).catch(() => []),
     ]);
     setSummary(sum);
     setCodes(cb.codes);
     setCriteria(cr.criteria);
     setCalibration(cal);
+    setExemplarQuotationIds(new Set(exs.map((e) => e.quotation_id)));
     return sum;
   }, []);
 
@@ -410,6 +473,7 @@ export const App: React.FC = () => {
     setExpandedFoldIds(new Set());
     setMultiSelectedTurns(new Set());
     setActiveQuotationId(null);
+    setHighlightAction(null);
     setTrimmingQuotationId(null);
     setOverlapPop(null);
     setPendingSelection(null);
@@ -461,6 +525,10 @@ export const App: React.FC = () => {
         api.getCodes(slug).then((cb) => setCodes(cb.codes)),
         api.getCriteria(slug).then((cr) => setCriteria(cr.criteria)),
         api.getCalibration(slug).then(setCalibration),
+        api
+          .listExemplars(slug)
+          .then((exs) => setExemplarQuotationIds(new Set(exs.map((e) => e.quotation_id))))
+          .catch(() => {}),
       ];
       if (sourceId) {
         promises.push(
@@ -889,6 +957,52 @@ export const App: React.FC = () => {
     [activeSlug, activeSourceId, refreshLight, showToast],
   );
 
+  const handleSyncChildrenColor = useCallback(
+    async (parentCodeId: string, color: string) => {
+      if (!activeSlug) return;
+      const slug = activeSlug;
+      const descendants: CodeNode[] = [];
+      const seen = new Set<string>([parentCodeId]);
+      let grew = true;
+      while (grew) {
+        grew = false;
+        for (const c of codes) {
+          if (!c.merged_into && c.parent_id && seen.has(c.parent_id) && !seen.has(c.code_id)) {
+            seen.add(c.code_id);
+            descendants.push(c);
+            grew = true;
+          }
+        }
+      }
+      if (descendants.length === 0) {
+        showToast("当前编码下暂无子编码");
+        return;
+      }
+      const prevColors = descendants.map((d) => ({ code_id: d.code_id, color: d.color }));
+      try {
+        for (const d of descendants) {
+          if (d.color !== color) {
+            await api.patchCode(slug, d.code_id, { color });
+          }
+        }
+        pushUndo({
+          label: `子编码颜色同步 (${descendants.length} 个)`,
+          undo: async () => {
+            for (const item of prevColors) {
+              await api.patchCode(slug, item.code_id, { color: item.color });
+            }
+            await refreshLight(slug, activeSourceId);
+          },
+        });
+        await refreshLight(slug, activeSourceId);
+        showToast(`已将 ${descendants.length} 个子编码同步为同色（按 u 可撤销）`);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "同步子编码颜色失败", true);
+      }
+    },
+    [activeSlug, activeSourceId, codes, pushUndo, refreshLight, showToast],
+  );
+
   const handleMergeCodes = useCallback(
     async (fromCodeId: string, toCodeId: string) => {
       if (!activeSlug) return;
@@ -928,7 +1042,7 @@ export const App: React.FC = () => {
           rationale,
         });
         await refreshLight(activeSlug, activeSourceId);
-        const roleTxt = role === "typical" ? "典型正例" : role === "atypical" ? "非典型正例" : "擦边反例";
+        const roleTxt = role === "typical" ? "典型正例" : role === "atypical" ? "非典型正例" : "边界反例";
         showToast(`已加入代表案例（${roleTxt}）`);
       } catch (err) {
         showToast(err instanceof Error ? err.message : "标记代表案例失败", true);
@@ -995,7 +1109,10 @@ export const App: React.FC = () => {
   );
 
   const handleJumpFromSheet = useCallback(
-    async (sourceId: string, opts?: { turnIdx?: number; quotationId?: string; blockId?: string }) => {
+    async (
+      sourceId: string,
+      opts?: { turnIdx?: number; quotationId?: string; blockId?: string; keepRightTab?: boolean },
+    ) => {
       if (!activeSlug) return;
       setCenterMode("reader");
       if (sourceId !== activeSourceId) {
@@ -1027,8 +1144,10 @@ export const App: React.FC = () => {
       }
       if (opts?.quotationId) {
         setActiveQuotationId(opts.quotationId);
-        setRightTab("focus");
-        setRightFolded(false);
+        if (!opts.keepRightTab) {
+          setRightTab("focus");
+          setRightFolded(false);
+        }
       }
     },
     [activeSlug, activeSourceId, blockToTurn, quotationMap, turnOutline, loadFullSource, jumpToTurn],
@@ -1493,16 +1612,59 @@ export const App: React.FC = () => {
     });
   }, [codePicker]);
 
+  const handleDropCodeOnQuotation = useCallback(
+    async (quotationId: string, codeId: string, mode: "append" | "replace") => {
+      const existing = codingByQuotation.get(quotationId);
+      if (!existing) return;
+      const codeName = codeMap.get(codeId)?.name ?? codeId;
+      const nextIds =
+        mode === "replace"
+          ? [codeId]
+          : existing.code_ids.includes(codeId)
+            ? existing.code_ids
+            : [...existing.code_ids, codeId];
+      if (
+        nextIds.length === existing.code_ids.length &&
+        nextIds.every((id, i) => id === existing.code_ids[i])
+      ) {
+        showToast(`该片段已包含「${codeName}」`);
+        return;
+      }
+      await handleUpdateCodingInline(existing, { code_ids: nextIds });
+      showToast(mode === "replace" ? `已将片段编码替换为「${codeName}」` : `已为片段追加编码「${codeName}」`);
+    },
+    [codingByQuotation, codeMap, handleUpdateCodingInline, showToast],
+  );
+
+  const handleInsertIntoMemo = useCallback((quotationId: string) => {
+    setRightFolded(false);
+    setRightTab("memo");
+    railMemoInsertSeqRef.current += 1;
+    setRailMemoInsertQuote({ quotationId, seq: railMemoInsertSeqRef.current });
+  }, []);
+
+  const handleFocusMarginQuotation = useCallback((qid: string) => {
+    setOverlapPop(null);
+    setHighlightAction(null);
+    setActiveQuotationId(qid);
+  }, []);
+
   const handleClickQuotation = useCallback(
     (qid: string, allQids?: string[], anchorRect?: DOMRect) => {
       if (allQids && allQids.length > 1 && anchorRect) {
+        setHighlightAction(null);
         setOverlapPop({ rect: anchorRect, quotationIds: allQids });
         return;
       }
       setOverlapPop(null);
       setActiveQuotationId(qid);
-      setRightTab("focus");
-      setRightFolded(false);
+      if (anchorRect) {
+        setHighlightAction({ rect: anchorRect, quotationId: qid });
+      } else {
+        setHighlightAction(null);
+        setRightTab("focus");
+        setRightFolded(false);
+      }
     },
     [],
   );
@@ -1662,7 +1824,7 @@ export const App: React.FC = () => {
     await handleUpsertCoding(target, null, [], "");
     setRightTab("focus");
     setRightFolded(false);
-    showToast("已创建未编码短注，可在右栏记录想法或随时升格为编码");
+    showToast("已保存为仅短评片段，可在右栏补充短评或随时添加编码");
   }, [pendingSelection, handleUpsertCoding, showToast]);
 
   const handleCheckSourceUpdate = useCallback(async () => {
@@ -1823,6 +1985,7 @@ export const App: React.FC = () => {
         setPendingSelection(null);
         setTrimmingQuotationId(null);
         setOverlapPop(null);
+        setHighlightAction(null);
         setImportConflict(null);
         setSearchOpen(false);
         setHelpOpen(false);
@@ -1941,6 +2104,7 @@ export const App: React.FC = () => {
     setStageCodePop(null);
     setSnapshotPopRect(null);
     setOverlapPop(null);
+    setHighlightAction(null);
     const sel = window.getSelection();
     const hasLiveSelection = Boolean(sel && !sel.isCollapsed && sel.toString().trim());
     if (!hasLiveSelection && Date.now() - justSelectedAtRef.current > 180) {
@@ -2027,6 +2191,7 @@ export const App: React.FC = () => {
         onMoveCode={handleMoveCode}
         onMergeCodes={handleMergeCodes}
         onSplitCode={handleSplitCode}
+        onSyncChildrenColor={handleSyncChildrenColor}
       />
 
       {/* Center Reading Canvas (ZERO permanent top bar) */}
@@ -2066,6 +2231,11 @@ export const App: React.FC = () => {
           onClick={(e) => {
             e.stopPropagation();
             setWhisperActivityTick((n) => n + 1);
+          }}
+          onDoubleClick={(e) => {
+            if ((e.target as HTMLElement).closest("button, input, select, a, .whisper-handle")) return;
+            e.stopPropagation();
+            setWhisperAway(true);
           }}
           onMouseEnter={() => setWhisperHover(true)}
           onMouseLeave={() => {
@@ -2130,9 +2300,12 @@ export const App: React.FC = () => {
               <button
                 type="button"
                 className={`w-pill${centerMode === "dual" ? " on" : ""}`}
-                onClick={() => setCenterMode("dual")}
+                onClick={() => {
+                  setDualInitialRightMode("trace");
+                  setCenterMode("dual");
+                }}
                 data-testid="mode-dual-btn"
-                title="打开双轨并排对比阅读器（左右独立滚动、独立选区与独立撤销栈）"
+                title="打开双轨模式（支持对比另一条轨迹，或切换为「并排写 Memo」）"
               >
                 双轨
               </button>
@@ -2168,29 +2341,59 @@ export const App: React.FC = () => {
             <span>⌘K</span>
           </button>
           {centerMode === "reader" && sourceMeta && (
-            <button
-              type="button"
-              className={`w-pill${scanAllMargin ? " on" : ""}`}
-              onClick={() => setScanAllMargin((v) => !v)}
-              title="在正文每一轮下方直接摊开完整批注卡片（快捷键 m）"
-              data-testid="toggle-scan-margin"
-            >
-              正文展开批注
-            </button>
+            <>
+              <button
+                type="button"
+                className={`w-pill${scanAllMargin ? " on" : ""}`}
+                onClick={() => setScanAllMargin((v) => !v)}
+                title="在正文右侧按高亮位置对齐展开完整批注卡片（快捷键 m）"
+                data-testid="toggle-scan-margin"
+              >
+                正文展开批注
+              </button>
+              <button
+                type="button"
+                className={`w-pill${codeLabelMode !== "none" ? " on" : ""}`}
+                data-testid="code-label-mode-btn"
+                onClick={() =>
+                  setCodeLabelMode((m) =>
+                    m === "none" ? "short" : m === "short" ? "full" : "none",
+                  )
+                }
+                title="切换高亮文本旁的编码名称显示：仅高亮 → 简标 → 全名"
+              >
+                {codeLabelMode === "none"
+                  ? "高亮:纯色"
+                  : codeLabelMode === "short"
+                    ? "高亮:简标"
+                    : "高亮:全名"}
+              </button>
+            </>
           )}
           {sourceMeta && (
-            <button
-              type="button"
-              className={`w-pill${aiEnabled ? " ai-active" : ""}`}
-              onClick={() => setAiEnabled((v) => !v)}
-              title="开启/关闭 AI 辅助建议层（默认关闭零干扰，快捷键 a）"
-              data-testid="toggle-ai-btn"
-            >
-              {aiEnabled && <SparkleIcon size={11} />}
-              <span>
-                AI 建议{aiEnabled && pendingStagingCountOnSource > 0 ? ` ${pendingStagingCountOnSource}` : ""}
-              </span>
-            </button>
+            <>
+              <button
+                type="button"
+                className={`w-pill${evalMode ? " on" : ""}`}
+                onClick={() => setEvalMode((v) => !v)}
+                title="开启/关闭评测判卷层（整条 Pass/Fail 与右栏逐标准打分，默认关闭）"
+                data-testid="toggle-eval-mode-btn"
+              >
+                评测打分
+              </button>
+              <button
+                type="button"
+                className={`w-pill${aiEnabled ? " ai-active" : ""}`}
+                onClick={() => setAiEnabled((v) => !v)}
+                title="开启/关闭 AI 辅助建议层（默认关闭零干扰，快捷键 a）"
+                data-testid="toggle-ai-btn"
+              >
+                {aiEnabled && <SparkleIcon size={11} />}
+                <span>
+                  AI 建议{aiEnabled && pendingStagingCountOnSource > 0 ? ` ${pendingStagingCountOnSource}` : ""}
+                </span>
+              </button>
+            </>
           )}
           {activeSlug && (summary?.sources.length ?? 0) > 0 && (
             <button
@@ -2256,6 +2459,11 @@ export const App: React.FC = () => {
           >
             ?
           </button>
+          <span
+            className="whisper-tail-blank"
+            data-testid="whisper-tail-blank"
+            title="双击此处可收起顶部工具托盘"
+          />
         </div>
         )}
 
@@ -2266,8 +2474,12 @@ export const App: React.FC = () => {
             projectSlug={activeSlug}
             sources={summary?.sources ?? []}
             initialLeftSourceId={activeSourceId}
+            initialRightMode={dualInitialRightMode}
+            activeMemoId={activeMemoId}
+            onActiveMemoChange={setActiveMemoId}
             codes={codes}
             codeMap={codeMap}
+            codeLabelMode={codeLabelMode}
             dataVersion={dataVersion}
             onDataMutated={() => refreshLight(activeSlug, activeSourceId)}
             onCreateCode={handleQuickAddCode}
@@ -2276,6 +2488,9 @@ export const App: React.FC = () => {
               setCenterMode("reader");
               void handleJumpFromSheet(srcId, { turnIdx });
             }}
+            onJumpToQuotation={(srcId, qid, blockId) =>
+              void handleJumpFromSheet(srcId, { quotationId: qid, blockId })
+            }
           />
         ) : centerMode === "sheet" && activeSlug ? (
           <AnalysisSheet
@@ -2377,7 +2592,7 @@ export const App: React.FC = () => {
                 data-testid="multi-turn-code-btn"
                 onClick={(e) => handleCodeSelectedTurns(e.currentTarget.getBoundingClientRect())}
               >
-                给区间贴码
+                给区间编码
               </button>
               <button
                 type="button"
@@ -2434,6 +2649,7 @@ export const App: React.FC = () => {
               <div className={`stage-inner${scanAllMargin ? " scan-margin" : ""}`}>
                 <DocHeader
                   meta={sourceMeta}
+                  evalMode={evalMode}
                   outlierFlags={outlierFlags}
                   needsDriftRereview={Boolean(currentSourceSummaryItem?.needs_drift_rereview)}
                   wholeSourceAnnotations={wholeSourceAnnotations}
@@ -2464,11 +2680,16 @@ export const App: React.FC = () => {
                       key={turn.turn_idx}
                       turn={turn}
                       prevModel={prevModel}
+                      isDocument={isCurrentDocument}
                       focused={focusedTurn === turn.turn_idx}
                       multiSelected={multiSelectedTurns.has(turn.turn_idx)}
                       dimmed={outsideRange || dimmedByCode}
                       scanAllMargin={scanAllMargin}
+                      alignedMargin={scanAllMargin}
                       aiEnabled={aiEnabled}
+                      codeLabelMode={codeLabelMode}
+                      quotationMetaMap={quotationMetaMap}
+                      exemplarQuotationIds={exemplarQuotationIds}
                       annotations={turnAnns}
                       pendingStaging={turnStaging}
                       codeMap={codeMap}
@@ -2483,6 +2704,10 @@ export const App: React.FC = () => {
                       onFocusTurn={handleFocusTurn}
                       onToggleMultiSelect={handleToggleMultiSelect}
                       onClickQuotation={handleClickQuotation}
+                      onFocusMarginQuotation={handleFocusMarginQuotation}
+                      onDropCodeOnQuotation={(qid, cid, mode) => void handleDropCodeOnQuotation(qid, cid, mode)}
+                      onHoverTurn={setHoveredTurn}
+                      onInsertIntoMemo={handleInsertIntoMemo}
                       onStartTrim={handleStartTrim}
                       onSplitQuotation={handleSplitQuotation}
                       onAddExemplar={handleAddExemplar}
@@ -2527,6 +2752,8 @@ export const App: React.FC = () => {
           <CoupledNavPair
             turnOutline={liveTurnOutline}
             focusedTurn={focusedTurn}
+            hoveredTurn={hoveredTurn}
+            isDocument={isCurrentDocument}
             aiEnabled={aiEnabled}
             snapSide={navSnapSide}
             onToggleSnapSide={() => setNavSnapSide((s) => (s === "right" ? "left" : "right"))}
@@ -2548,6 +2775,19 @@ export const App: React.FC = () => {
         projectSlug={activeSlug}
         activeSourceId={activeSourceId}
         activeSourceTitle={sourceMeta?.title ?? null}
+        isDocument={isCurrentDocument}
+        evalMode={evalMode}
+        codes={codes}
+        sources={summary?.sources ?? []}
+        dataVersion={dataVersion}
+        activeMemoId={activeMemoId}
+        onActiveMemoChange={setActiveMemoId}
+        pendingInsertQuote={railMemoInsertQuote}
+        onConsumedInsertQuote={() => setRailMemoInsertQuote(null)}
+        onJumpToQuotation={(srcId, qid, blockId) =>
+          void handleJumpFromSheet(srcId, { quotationId: qid, blockId, keepRightTab: true })
+        }
+        onDataMutated={() => (activeSlug ? refreshLight(activeSlug, activeSourceId) : Promise.resolve())}
         onAgentTurnCompleted={async () => {
           if (!activeSlug) return 0;
           await refreshLight(activeSlug, activeSourceId);
@@ -2571,8 +2811,12 @@ export const App: React.FC = () => {
         onTabChange={setRightTab}
         focusedTurn={focusedTurn}
         activeQuotationId={activeQuotationId}
-        onFocusQuotation={handleClickQuotation}
+        exemplarQuotationIds={exemplarQuotationIds}
+        onFocusQuotation={(qid) => handleClickQuotation(qid)}
         onJumpTurn={jumpToTurn}
+        onHoverTurn={setHoveredTurn}
+        onDropCodeOnQuotation={(qid, cid, mode) => void handleDropCodeOnQuotation(qid, cid, mode)}
+        onInsertIntoMemo={handleInsertIntoMemo}
         annotations={allAnnotations}
         quotationMap={quotationMap}
         codeMap={codeMap}
@@ -2643,14 +2887,14 @@ export const App: React.FC = () => {
                   openCodePicker(pendingSelection.target, null, pendingSelection.rect);
                 }}
               >
-                + 给划词贴码
+                + 添加编码
               </button>
               <button
                 type="button"
                 data-testid="selection-uncoded-note-btn"
                 onClick={() => void handleQuickUncodedNote()}
               >
-                + 仅记短注
+                + 仅写短评
               </button>
             </>
           )}
@@ -2837,6 +3081,46 @@ export const App: React.FC = () => {
           onSaveConfig={handleSaveProjectConfig}
         />
       )}
+
+      {/* Click-on-Highlight Floating Action Bar */}
+      {highlightAction &&
+        !codePicker &&
+        !overlapPop &&
+        (() => {
+          const q = quotationMap.get(highlightAction.quotationId);
+          const c = codingByQuotation.get(highlightAction.quotationId);
+          if (!q || !c) return null;
+          return (
+            <HighlightActionPopover
+              rect={highlightAction.rect}
+              quotation={q}
+              coding={c}
+              codeMap={codeMap}
+              onEditCodes={() => {
+                const r = highlightAction.rect;
+                setHighlightAction(null);
+                openCodePicker(q.target, q.quotation_id, r);
+              }}
+              onStartTrim={
+                q.target.kind === "text_span"
+                  ? () => {
+                      setHighlightAction(null);
+                      handleStartTrim(q.quotation_id);
+                    }
+                  : undefined
+              }
+              onInsertIntoMemo={() => {
+                setHighlightAction(null);
+                handleInsertIntoMemo(q.quotation_id);
+              }}
+              onDelete={async () => {
+                setHighlightAction(null);
+                await handleDeleteCoding(c.coding_id);
+              }}
+              onClose={() => setHighlightAction(null)}
+            />
+          );
+        })()}
 
       {/* Overlap Span Disambiguation Popover */}
       {overlapPop && (
