@@ -6,6 +6,7 @@
  * no separate terminal window and never a stale backend version mismatch.
  */
 const { app, BrowserWindow, dialog, ipcMain, Menu, shell } = require("electron");
+const { spawn } = require("node:child_process");
 const { createHash } = require("node:crypto");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -179,13 +180,90 @@ function registerIpcHandlers() {
 
   ipcMain.handle("tc:revealPath", async (event, targetPath) => {
     if (!isTrustedOrigin(event) || typeof targetPath !== "string" || !targetPath.trim()) return false;
-    shell.showItemInFolder(targetPath);
+    const cleaned = targetPath.trim();
+    if (/^[\\/]{2}/.test(cleaned)) return false;
+    shell.showItemInFolder(path.normalize(cleaned));
     return true;
+  });
+
+  // Match Alt Theory's safety guard: never execute agent-mentioned scripts/binaries on open.
+  const RUNS_ON_OPEN = new Set([
+    ".app", ".command", ".sh", ".tool", ".terminal", ".workflow", ".scpt", ".pkg", ".jar",
+    ".exe", ".bat", ".cmd", ".com", ".ps1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh",
+    ".msi", ".msp", ".scr", ".pif", ".cpl", ".hta", ".reg", ".lnk",
+  ]);
+  function runsOnOpen(target) {
+    const ext = path.extname(target).toLowerCase();
+    if (ext && RUNS_ON_OPEN.has(ext)) return true;
+    if (ext || process.platform === "win32") return false;
+    try {
+      const st = fs.statSync(target);
+      return st.isFile() && (st.mode & 0o111) !== 0;
+    } catch {
+      return false;
+    }
+  }
+
+  ipcMain.handle("tc:openPath", async (event, targetPath) => {
+    if (!isTrustedOrigin(event) || typeof targetPath !== "string" || !targetPath.trim()) {
+      return { ok: false, error: "无效路径" };
+    }
+    const cleaned = targetPath.trim();
+    if (/^[\\/]{2}/.test(cleaned)) {
+      return { ok: false, error: "出于安全原因禁止直接打开网络共享路径" };
+    }
+    const normalized = path.normalize(cleaned);
+    if (!fs.existsSync(normalized)) {
+      return { ok: false, error: `本地文件不存在：${normalized}` };
+    }
+    if (runsOnOpen(normalized)) {
+      shell.showItemInFolder(normalized);
+      return { ok: true, revealedOnly: true, error: "该文件为可执行类型，已在文件浏览器中定位而非直接运行" };
+    }
+    const err = await shell.openPath(normalized);
+    if (err) return { ok: false, error: err };
+    return { ok: true };
+  });
+
+  ipcMain.handle("tc:openInEditor", async (event, targetPath) => {
+    if (!isTrustedOrigin(event) || typeof targetPath !== "string" || !targetPath.trim()) {
+      return { ok: false, error: "无效路径" };
+    }
+    const cleaned = targetPath.trim();
+    if (/^[\\/]{2}/.test(cleaned)) {
+      return { ok: false, error: "出于安全原因禁止打开网络共享路径" };
+    }
+    const normalized = path.normalize(cleaned);
+    if (!fs.existsSync(normalized)) {
+      return { ok: false, error: `本地文件不存在：${normalized}` };
+    }
+    try {
+      if (process.platform === "win32") {
+        const candidates = [
+          process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, "Programs", "Microsoft VS Code", "Code.exe"),
+          "C:\\Program Files\\Microsoft VS Code\\Code.exe",
+          process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, "Programs", "cursor", "Cursor.exe"),
+          "C:\\Program Files\\Notepad++\\notepad++.exe",
+        ].filter(Boolean);
+        const editorExe = candidates.find((p) => fs.existsSync(p)) || "notepad.exe";
+        const child = spawn(editorExe, [normalized], { detached: true, stdio: "ignore", windowsHide: true });
+        child.unref();
+      } else if (process.platform === "darwin") {
+        const child = spawn("open", ["-t", normalized], { detached: true, stdio: "ignore" });
+        child.unref();
+      } else {
+        const err = await shell.openPath(normalized);
+        if (err) return { ok: false, error: err };
+      }
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
   });
 
   ipcMain.handle("tc:openExternal", async (event, url) => {
     if (!isTrustedOrigin(event) || typeof url !== "string") return false;
-    if (!/^https?:\/\//i.test(url)) return false;
+    if (!/^(?:https?:\/\/|mailto:)/i.test(url)) return false;
     await shell.openExternal(url);
     return true;
   });

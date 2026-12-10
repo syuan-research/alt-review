@@ -18,5 +18,7 @@ contextBridge.exposeInMainWorld("tracecraftDesktop", {
   pickDirectory: () => ipcRenderer.invoke("tc:pickDirectory"),
   pickFiles: () => ipcRenderer.invoke("tc:pickFiles"),
   revealPath: (target) => ipcRenderer.invoke("tc:revealPath", target),
+  openPath: (target) => ipcRenderer.invoke("tc:openPath", target),
+  openInEditor: (target) => ipcRenderer.invoke("tc:openInEditor", target),
   openExternal: (url) => ipcRenderer.invoke("tc:openExternal", url),
 });

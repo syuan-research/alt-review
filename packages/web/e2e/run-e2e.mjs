@@ -734,11 +734,12 @@ try {
   await page.getByTestId("code-picker-popover").waitFor({ state: "detached" });
   await page.getByTestId("left-col-2").getByText("即时新建直存码").waitFor();
 
-  await page.getByTestId("code-label-mode-btn").click(); // none -> short
-  await page.locator(".code-inline-badge").first().waitFor();
+  await page.locator(".code-inline-badge").first().waitFor(); // default short
   await page.getByTestId("code-label-mode-btn").click(); // short -> full
   await page.locator(".code-inline-badge").first().waitFor();
   await page.getByTestId("code-label-mode-btn").click(); // full -> none
+  await page.getByTestId("code-label-mode-btn").click(); // none -> short
+  await page.locator(".code-inline-badge").first().waitFor();
 
   await page.locator(`mark.span-hl[data-qid="${outerQid}"]`).first().click();
   await page.getByTestId("highlight-action-popover").waitFor();

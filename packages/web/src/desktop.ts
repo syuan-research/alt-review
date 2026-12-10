@@ -5,6 +5,8 @@ export interface TracecraftDesktopBridge {
   pickDirectory: () => Promise<{ cancelled: boolean; path: string | null }>;
   pickFiles: () => Promise<{ cancelled: boolean; paths: string[] }>;
   revealPath: (targetPath: string) => Promise<boolean>;
+  openPath?: (targetPath: string) => Promise<{ ok: boolean; revealedOnly?: boolean; error?: string }>;
+  openInEditor?: (targetPath: string) => Promise<{ ok: boolean; error?: string }>;
   openExternal: (url: string) => Promise<boolean>;
 }
 

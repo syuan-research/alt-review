@@ -694,7 +694,15 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
                 ) : (
                   <div className="marks-tags-expanded">
                     <div className="marks-tags-grid-wrap">
-                      <div className="marks-tags-grid">
+                      <div
+                        className="marks-tags-grid"
+                        title="双击空白处收起编码筛选"
+                        onDoubleClick={(e) => {
+                          if ((e.target as HTMLElement).closest("button")) return;
+                          setTagsExpanded(false);
+                          setTagFilterQuery("");
+                        }}
+                      >
                         <button
                           type="button"
                           className={`filter-chip code-filter-chip${allCodeFilter === "" ? " active" : ""}`}

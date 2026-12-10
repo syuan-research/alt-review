@@ -135,7 +135,7 @@ export const App: React.FC = () => {
     } catch {
       // ignore storage failure
     }
-    return "none";
+    return "short";
   });
   const [exemplarQuotationIds, setExemplarQuotationIds] = useState<Set<string>>(new Set());
   const [hoveredTurn, setHoveredTurn] = useState<number | null>(null);
@@ -2893,7 +2893,7 @@ export const App: React.FC = () => {
         <div className="stage-wrap">
           <div
             ref={stageScrollRef}
-            className={`stage-scroll${selectingProse ? " selecting-prose" : ""}${
+            className={`stage-scroll ${navSnapSide === "left" ? "nav-left" : "nav-right"}${selectingProse ? " selecting-prose" : ""}${
               dshDock === "attached"
                 ? navSnapSide === "left"
                   ? " pad-dsh-left"

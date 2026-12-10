@@ -82,6 +82,7 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
     width,
     onWidthChange,
     codes,
+    codings,
     activeFilterCodeId,
     onToggleFilterCode,
     onInspectCode,
@@ -95,6 +96,7 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
     onSplitCode,
   }) => {
     const [q, setQ] = useState("");
+    const [onlyCurrentDoc, setOnlyCurrentDoc] = useState(false);
     const [showNew, setShowNew] = useState(false);
     const [newAdvancedOpen, setNewAdvancedOpen] = useState(false);
     const [newName, setNewName] = useState("");
@@ -160,8 +162,35 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
 
     const activeCodes = useMemo(() => codes.filter((c) => !c.merged_into), [codes]);
     const codeMap = useMemo(() => new Map(codes.map((c) => [c.code_id, c])), [codes]);
+
+    const currentDocCounts = useMemo(() => {
+      const counts = new Map<string, number>();
+      for (const c of codings) {
+        for (const cid of c.code_ids) {
+          counts.set(cid, (counts.get(cid) ?? 0) + 1);
+        }
+      }
+      return counts;
+    }, [codings]);
+
+    const currentDocVisibleIds = useMemo(() => {
+      if (!onlyCurrentDoc) return null;
+      const keep = new Set<string>();
+      for (const cid of currentDocCounts.keys()) {
+        let cur: string | null | undefined = cid;
+        while (cur && !keep.has(cur)) {
+          keep.add(cur);
+          cur = codeMap.get(cur)?.parent_id;
+        }
+      }
+      return keep;
+    }, [onlyCurrentDoc, currentDocCounts, codeMap]);
+
     const rows = useMemo(() => {
-      const flat = flattenCodeTree(codes);
+      let flat = flattenCodeTree(codes);
+      if (currentDocVisibleIds) {
+        flat = flat.filter(({ node }) => currentDocVisibleIds.has(node.code_id));
+      }
       if (!q.trim()) return flat;
       const needle = q.trim().toLowerCase();
       return flat.filter(
@@ -169,7 +198,7 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
           node.name.toLowerCase().includes(needle) ||
           node.definition.toLowerCase().includes(needle),
       );
-    }, [codes, q]);
+    }, [codes, q, currentDocVisibleIds]);
 
     useEffect(() => {
       if (!projectSlug) {
@@ -363,13 +392,24 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
           </div>
 
           <div className="mod-body">
-            <div className="flat-bar">
+            <div className="flat-bar" style={{ display: "flex", gap: 4, alignItems: "center" }}>
               <input
                 className="flat-input"
+                style={{ flex: 1, minWidth: 0 }}
                 placeholder="搜编码或定义…"
                 value={q}
                 onChange={(e) => setQ(e.target.value)}
               />
+              <button
+                type="button"
+                className={`filter-chip${onlyCurrentDoc ? " active" : ""}`}
+                data-testid="code-tree-current-doc-filter"
+                style={{ flexShrink: 0, whiteSpace: "nowrap" }}
+                onClick={() => setOnlyCurrentDoc((v) => !v)}
+                title="仅显示当前打开文档/轨迹中出现的编码（保留父级路径）"
+              >
+                仅本篇
+              </button>
             </div>
 
             {healthOpen && stats && (
@@ -563,8 +603,10 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
             ) : (
               rows.map(({ node, depth }) => {
                 const st = statsByCode.get(node.code_id);
-                const ownCount = st?.own ?? 0;
-                const totalCount = st?.total ?? ownCount;
+                const ownCount = onlyCurrentDoc
+                  ? (currentDocCounts.get(node.code_id) ?? 0)
+                  : (st?.own ?? 0);
+                const totalCount = onlyCurrentDoc ? ownCount : (st?.total ?? ownCount);
                 const countLabel =
                   totalCount > ownCount
                     ? `${ownCount} (${totalCount})`

@@ -1116,7 +1116,11 @@ export const TurnRow: React.FC<TurnRowProps> = React.memo(
         ),
       [annotations, blockToTurn, turn.turn_idx],
     );
-    const inlineAnnotations = cardAnnotations;
+    // Only show footer chips for whole-turn/block_range codings (text_span & multi_span already render inline highlights + badges & right-rail cards!)
+    const inlineAnnotations = useMemo(
+      () => cardAnnotations.filter((a) => a.quotation.target.kind === "block_range"),
+      [cardAnnotations],
+    );
 
     // Word-Comment-style vertical alignment for scanAllMargin mode
     const turnMainRef = useRef<HTMLDivElement | null>(null);

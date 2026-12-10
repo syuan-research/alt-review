@@ -84,6 +84,9 @@ importers:
       '@tracecraft/core':
         specifier: workspace:*
         version: link:../core
+      marked:
+        specifier: ^18.4.1
+        version: 18.4.1
       react:
         specifier: ^19.1.0
         version: 19.3.1
@@ -1069,6 +1072,11 @@ packages:
 
   marked@17.0.6:
     resolution: {integrity: sha512-gB0gkNafnonOw0obSTEGZTT86IuhILt2Wfx0mWH/1Au83kybTayroZ/V6nS25mN7u8ASy+5fMhgB3XPNrOZdmA==}
+    engines: {node: '>= 20'}
+    hasBin: true
+
+  marked@18.4.1:
+    resolution: {integrity: sha512-t0LCLuEv9HH38OZDnLhwUQZ/bwCeg0tK8eY3ssZHKEtiYW0nS5CKWqwETSt/pP6OC46Zwa26S1m5bwbjKTJgPA==}
     engines: {node: '>= 20'}
     hasBin: true
 
@@ -2224,6 +2232,8 @@ snapshots:
       '@jridgewell/sourcemap-codec': 1.6.0
 
   marked@17.0.6: {}
+
+  marked@18.4.1: {}
 
   ms@2.1.3: {}
 

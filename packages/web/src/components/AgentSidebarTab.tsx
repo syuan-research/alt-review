@@ -8,6 +8,7 @@ import {
   type AgentThreadDto,
 } from "../api.js";
 import { ArrowUpIcon, GearIcon, StopSquareIcon } from "./Icons.js";
+import { AgentMarkdown } from "./AgentMarkdown.js";
 
 /** Alt Theory-style anti-jump textarea autosize: holds parent minHeight while measuring scrollHeight. */
 function autosizeTextarea(el: HTMLTextAreaElement | null) {
@@ -131,10 +132,37 @@ async function consumeSseResponse(
 function extractHistoryMessages(provider: AgentProviderId, state: Record<string, unknown>): ChatMessage[] {
   const out: ChatMessage[] = [];
   if (provider === "alt-theory") {
-    const transcript = Array.isArray(state.transcript) ? state.transcript : [];
+    // Alt Theory GET /sessions/:id returns `transcript: TranscriptWindow { messages, hasMore, userRows }`
+    const rawTranscript = state.transcript;
+    const transcript = Array.isArray(rawTranscript)
+      ? rawTranscript
+      : Array.isArray(asObj(rawTranscript).messages)
+        ? (asObj(rawTranscript).messages as unknown[])
+        : [];
     for (let i = 0; i < transcript.length; i++) {
       const item = asObj(transcript[i]);
       const role = asStr(item.role);
+      const id = asStr(item.rowId) ?? asStr(item.id) ?? asStr(item.entryId) ?? `alt-${i}`;
+
+      if (role === "tool") {
+        // Attach tool call pills to the surrounding assistant turn; skip raw tool result blobs
+        if (asStr(item.toolType) === "call" || (!asStr(item.toolType) && asStr(item.toolName))) {
+          const toolName = asStr(item.toolName) ?? "tool";
+          const last = out[out.length - 1];
+          if (last && last.role === "assistant") {
+            last.tools = [...(last.tools ?? []), { name: toolName, status: "done" }];
+          } else {
+            out.push({
+              id,
+              role: "assistant",
+              text: "",
+              tools: [{ name: toolName, status: "done" }],
+            });
+          }
+        }
+        continue;
+      }
+
       const text =
         asStr(item.text) ??
         asStr(item.content) ??
@@ -144,13 +172,23 @@ function extractHistoryMessages(provider: AgentProviderId, state: Record<string,
               .filter(Boolean)
               .join("\n")
           : "");
-      if (!text && !asStr(item.thinking)) continue;
-      out.push({
-        id: asStr(item.id) ?? `alt-${i}`,
-        role: role === "user" ? "user" : role === "assistant" ? "assistant" : "system",
-        text: text ?? "",
-        thinking: asStr(item.thinking),
-      });
+      const thinking = asStr(item.thinking);
+      if (!text && !thinking) continue;
+
+      if (role === "assistant") {
+        // Merge into an assistant bubble that only holds thinking/tools so far
+        const last = out[out.length - 1];
+        if (last && last.role === "assistant" && !last.text && (last.tools?.length || last.thinking)) {
+          last.text = text ?? "";
+          if (thinking) last.thinking = last.thinking ? `${last.thinking}\n${thinking}` : thinking;
+          continue;
+        }
+        out.push({ id, role: "assistant", text: text ?? "", thinking });
+      } else if (role === "user") {
+        out.push({ id, role: "user", text: text ?? "" });
+      } else if (role === "system" && text) {
+        out.push({ id, role: "system", text });
+      }
     }
     return out;
   }
@@ -248,6 +286,7 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
   const [discoveryWarning, setDiscoveryWarning] = useState<string | null>(null);
   const [selectedProvider, setSelectedProvider] = useState<AgentProviderId>("alt-theory");
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
+  const [threadRefreshNonce, setThreadRefreshNonce] = useState(0);
   const [loadingInit, setLoadingInit] = useState(false);
 
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -300,6 +339,13 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
   const skipNextThreadLoadRef = useRef<string | null>(null);
   const activeRunIdRef = useRef<string | undefined>(undefined);
   const activeTurnIdRef = useRef<string | undefined>(undefined);
+  const runningRef = useRef(false);
+  const lastFocusSyncAtRef = useRef(0);
+  const lastLoadedThreadIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    runningRef.current = running;
+  }, [running]);
 
   const setActiveRun = useCallback((runId: string | undefined) => {
     activeRunIdRef.current = runId;
@@ -367,6 +413,8 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
             ? prev
             : threadRes.threads[0].thread_id,
         );
+        // Always re-fetch the active thread transcript on manual refresh (↻), even if activeThreadId didn't change
+        setThreadRefreshNonce((n) => n + 1);
       } else {
         setActiveThreadId(null);
         setMessages([]);
@@ -630,10 +678,30 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
     [abortStream, handleSseEvent],
   );
 
+  // Re-sync active thread when user returns from Alt Theory / Codex desktop window
+  useEffect(() => {
+    if (!projectSlug || !activeThreadId) return;
+    const triggerSync = () => {
+      if (document.visibilityState === "hidden") return;
+      if (runningRef.current) return;
+      const now = Date.now();
+      if (now - lastFocusSyncAtRef.current < 2000) return;
+      lastFocusSyncAtRef.current = now;
+      setThreadRefreshNonce((n) => n + 1);
+    };
+    window.addEventListener("focus", triggerSync);
+    document.addEventListener("visibilitychange", triggerSync);
+    return () => {
+      window.removeEventListener("focus", triggerSync);
+      document.removeEventListener("visibilitychange", triggerSync);
+    };
+  }, [projectSlug, activeThreadId]);
+
   // Load selected thread history & state
   useEffect(() => {
     if (!projectSlug) return;
     if (!activeThreadId) {
+      lastLoadedThreadIdRef.current = null;
       abortStream();
       setRunning(false);
       setActiveRun(undefined);
@@ -645,37 +713,48 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
     }
     if (skipNextThreadLoadRef.current === activeThreadId) {
       skipNextThreadLoadRef.current = null;
+      lastLoadedThreadIdRef.current = activeThreadId;
       return;
     }
     const thread = threads.find((t) => t.thread_id === activeThreadId);
     if (!thread) return;
+    const isSameThreadRefresh = lastLoadedThreadIdRef.current === activeThreadId;
+    lastLoadedThreadIdRef.current = activeThreadId;
+    if (isSameThreadRefresh && runningRef.current) return;
+
     let cancelled = false;
-    abortStream();
-    setStreamError(null);
-    setPendingApprovals([]);
-    setNeedsInput(null);
-    setRunning(false);
-    setActiveRun(undefined);
-    setActiveTurn(undefined);
-    setSelectedProvider(thread.provider);
-    setVisibility(thread.visibility);
-    setApprovalMode(thread.config.approval_mode ?? "");
-    setEffortValue(thread.config.reasoning_effort ?? "");
-    if (typeof thread.config.model === "string") setModelValue(thread.config.model);
-    else if (thread.config.model) setModelValue(`${thread.config.model.provider}/${thread.config.model.id}`);
-    else setModelValue("");
+    if (!isSameThreadRefresh) {
+      abortStream();
+      setStreamError(null);
+      setPendingApprovals([]);
+      setNeedsInput(null);
+      setRunning(false);
+      setActiveRun(undefined);
+      setActiveTurn(undefined);
+      setSelectedProvider(thread.provider);
+      setVisibility(thread.visibility);
+      setApprovalMode(thread.config.approval_mode ?? "");
+      setEffortValue(thread.config.reasoning_effort ?? "");
+      if (typeof thread.config.model === "string") setModelValue(thread.config.model);
+      else if (thread.config.model) setModelValue(`${thread.config.model.provider}/${thread.config.model.id}`);
+      else setModelValue("");
+    }
 
     api
       .getAgentThread(projectSlug, activeThreadId)
       .then(({ state }) => {
         if (cancelled) return;
+        setStreamError(null);
         setMessages(extractHistoryMessages(thread.provider, state));
         setPendingApprovals(extractPendingApprovals(thread.provider, state));
         const liveRun = asObj(state.run);
-        const turnId = asStr(state.turn_id);
+        const liveRunStatus = asStr(liveRun.status);
+        const turnId = asStr(state.turn_id) ?? asStr(liveRun.turnId);
         const isLive =
           thread.provider === "alt-theory"
-            ? state.live === true || (asStr(liveRun.status) === "running" && !liveRun.completedAt)
+            ? Boolean(state.live && typeof state.live === "object") ||
+              state.live === true ||
+              ((liveRunStatus === "running" || liveRunStatus === "accepted") && !liveRun.completedAt)
             : Boolean(turnId);
         setRunning(isLive);
         setActiveTurn(turnId);
@@ -686,6 +765,8 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
             prompt: "该对话正在等待你的补充输入：",
             settled: true,
           });
+        } else {
+          setNeedsInput(null);
         }
         if (isLive) {
           void openEventsFollow(projectSlug, thread);
@@ -700,7 +781,7 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [projectSlug, activeThreadId]);
+  }, [projectSlug, activeThreadId, threadRefreshNonce]);
 
   const handleNewThread = async (providerOverride?: AgentProviderId) => {
     if (!projectSlug) return;
@@ -1145,8 +1226,25 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
           messages.map((m) => (
             <div key={m.id} className={`agent-msg agent-msg-${m.role}`}>
               <div className="agent-msg-role">
-                {m.role === "user" ? "你" : m.role === "assistant" ? (activeThread?.provider === "codex" ? "Codex" : "Alt Theory") : "系统"}
-                {m.streaming && <span style={{ marginLeft: 6, color: "var(--steel)" }}>生成中…</span>}
+                <span>
+                  {m.role === "user" ? "你" : m.role === "assistant" ? (activeThread?.provider === "codex" ? "Codex" : "Alt Theory") : "系统"}
+                  {m.streaming && <span style={{ marginLeft: 6, color: "var(--steel)" }}>生成中…</span>}
+                </span>
+                {!m.streaming && m.text && (
+                  <button
+                    type="button"
+                    className="micro-btn agent-msg-copy-btn"
+                    onClick={() => {
+                      void navigator.clipboard
+                        .writeText(m.text)
+                        .then(() => onToast("已复制消息"))
+                        .catch(() => onToast("复制失败"));
+                    }}
+                    title="复制整条消息 (Markdown)"
+                  >
+                    复制
+                  </button>
+                )}
               </div>
               {m.thinking && (
                 <details className="agent-think-fold">
@@ -1163,7 +1261,9 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
                   ))}
                 </div>
               )}
-              <div className="agent-msg-body">{m.text}</div>
+              <div className="agent-msg-body">
+                <AgentMarkdown text={m.text} streaming={m.streaming} onToast={onToast} />
+              </div>
             </div>
           ))
         )}
