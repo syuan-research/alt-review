@@ -4,6 +4,22 @@
 
 ---
 
+## v0.2.4 — 2026-12-12
+
+完成 **本地 Agent 连接器二期**：右栏 Agent 线程支持绑定真实的命名多文件夹工作区（Alt Theory 命名项目 & Codex Desktop 项目 / 自定义目录）、聚合 Provider 的 `provider/model` 消歧显示，以及 **选段拖拽引用与盲审证据读取**全链路。
+
+### 真实多文件夹工作区与模型消歧
+
+- **命名项目工作区绑定（`PATCH /api/projects/:slug/agent/workspace`）**：不再默认把 Agent 对话塞进空的 `projects/<slug>` 目录；右栏 Agent 配置条新增「新对话工作区」选择，可直接绑定 Alt Theory 命名项目（含主文件夹与多辅助文件夹）或 Codex Desktop 命名项目，也支持自定义绝对路径目录回退，按项目与 Provider 持久化。
+- **`provider/model` 模型消歧**：模型列表与提交参数统一以 `provider/id` 标识和展示，避免接入聚合 Provider 后同名模型冲突。
+
+### 选段拖拽引用与盲审证据读取
+
+- **CLI `quotation show --blind`**：新增 `tracecraft quotation show <quotation-id> [--project <slug>] [--blind] [--context <N>]`，默认可读取选段与既有编码/Memo，开启 `--blind` 后仅返回原文选段（与可选前后 N 轮上下文），不泄露人工编码与 Memo。
+- **拖拽引用与盲审开关**：右栏片段卡底部摘录条支持直接拖入 Agent 侧栏生成引用标签（默认开启 **`盲审`**），也可点 Composer 内的 **`+ 当前选段`** 一键附带；每个选段引用标签上可直接点击切换 **`盲审` / `含注`**，对应传递 `evidence_refs[].blind` 与轻量 CLI 提示契约。
+
+---
+
 ## v0.2.3 — 2026-12-11
 
 基于真实文档重分段标注走查与 Alt Theory UX 交互模式研究报告，完成**片段卡组件大一统**、**拖拽编码全链路（选区 / 高亮 / 徽章 / 卡片）**、**素材分组与可折叠固定筛选区**、**多色/彩虹导航滑轨**与 **Agent 侧栏顺滑度**升级。

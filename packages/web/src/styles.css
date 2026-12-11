@@ -2873,11 +2873,34 @@ mark.pending-highlight {
   color: var(--steel);
 }
 
+.agent-ref-blind {
+  font-family: var(--font-ui);
+  font-size: 10px;
+  line-height: 1.1;
+  padding: 1px 4px;
+  border: 1px solid var(--hairline);
+  border-radius: 0;
+  background: var(--surface);
+  color: var(--text-3);
+  cursor: pointer;
+}
+
+.agent-ref-blind.active {
+  border-color: var(--steel);
+  background: var(--steel);
+  color: #fff;
+}
+
 .agent-ref-rm {
   font-size: 11px;
   line-height: 1;
   color: var(--steel);
   cursor: pointer;
+}
+
+.agent-tab-shell.is-drop-ref .agent-composer-box {
+  border-color: var(--steel);
+  box-shadow: 0 0 0 2px rgba(70, 106, 148, 0.22);
 }
 
 .agent-composer-box {

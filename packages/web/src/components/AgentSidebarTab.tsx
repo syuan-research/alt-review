@@ -312,6 +312,7 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
   const cfgGrabStartRef = useRef<{ y: number; dragged: boolean } | null>(null);
   const thinkDownPosRef = useRef<{ x: number; y: number } | null>(null);
   const [attachedRefs, setAttachedRefs] = useState<AgentEvidenceRefDto[]>([]);
+  const [dropRefHover, setDropRefHover] = useState(false);
   const [configOpen, setConfigOpen] = useState(false);
   const [modelValue, setModelValue] = useState("");
   const [customWorkspace, setCustomWorkspace] = useState<string | null>(null);
@@ -887,13 +888,7 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
     }
   };
 
-  const handleAttachCurrentContext = () => {
-    if (!activeSourceId) return;
-    const ref: AgentEvidenceRefDto = {
-      source_id: activeSourceId,
-      turn_idx: focusedTurn,
-      ...(activeQuotationId ? { quotation_id: activeQuotationId } : {}),
-    };
+  const appendEvidenceRef = (ref: AgentEvidenceRefDto) => {
     setAttachedRefs((prev) => {
       const exists = prev.some(
         (r) =>
@@ -902,6 +897,15 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
           r.quotation_id === ref.quotation_id,
       );
       return exists ? prev : [...prev, ref];
+    });
+  };
+
+  const handleAttachCurrentContext = () => {
+    if (!activeSourceId) return;
+    appendEvidenceRef({
+      source_id: activeSourceId,
+      turn_idx: focusedTurn,
+      ...(activeQuotationId ? { quotation_id: activeQuotationId, blind: true } : {}),
     });
   };
 
@@ -1121,7 +1125,41 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
   }
 
   return (
-    <div className="agent-tab-shell" data-testid="agent-sidebar-tab">
+    <div
+      className={`agent-tab-shell${dropRefHover ? " is-drop-ref" : ""}`}
+      data-testid="agent-sidebar-tab"
+      onDragOver={(e) => {
+        if (!e.dataTransfer.types.includes("application/x-tracecraft-quotation")) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "copy";
+        setDropRefHover(true);
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropRefHover(false);
+      }}
+      onDrop={(e) => {
+        if (!e.dataTransfer.types.includes("application/x-tracecraft-quotation")) return;
+        e.preventDefault();
+        setDropRefHover(false);
+        try {
+          const parsed = JSON.parse(e.dataTransfer.getData("application/x-tracecraft-quotation")) as {
+            source_id?: string;
+            quotation_id?: string;
+            turn_idx?: number;
+          };
+          if (parsed.source_id && parsed.quotation_id) {
+            appendEvidenceRef({
+              source_id: parsed.source_id,
+              quotation_id: parsed.quotation_id,
+              ...(typeof parsed.turn_idx === "number" ? { turn_idx: parsed.turn_idx } : {}),
+              blind: true,
+            });
+          }
+        } catch {
+          // ignore malformed drag payload
+        }
+      }}
+    >
       {/* Compact single-row header: provider pills + thread picker + new */}
       <div className="agent-top-bar">
         <div className="agent-provider-pills">
@@ -1565,9 +1603,34 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
         {attachedRefs.length > 0 && (
           <div className="agent-refs-bar">
             {attachedRefs.map((ref, idx) => (
-              <span key={`${ref.source_id}-${ref.turn_idx ?? ""}-${idx}`} className="agent-ref-chip">
-                {ref.source_id.slice(0, 10)}
-                {ref.turn_idx !== undefined ? `#T${ref.turn_idx}` : ""}
+              <span
+                key={`${ref.source_id}-${ref.turn_idx ?? ""}-${ref.quotation_id ?? ""}-${idx}`}
+                className="agent-ref-chip"
+                title={
+                  ref.quotation_id
+                    ? `引用选段 ${ref.quotation_id}（${ref.blind ? "盲审：仅传递原文选段，不暴露你的编码与 Memo" : "含注：Agent 可读取你的编码与 Memo"}）`
+                    : `引用来源 ${ref.source_id}${ref.turn_idx !== undefined ? ` 第 ${ref.turn_idx} 轮/段` : ""}`
+                }
+              >
+                {ref.quotation_id
+                  ? `选段 ${ref.quotation_id.slice(0, 6)}`
+                  : ref.source_id.slice(0, 10)}
+                {ref.turn_idx !== undefined ? ` #${ref.turn_idx}` : ""}
+                {ref.quotation_id && (
+                  <button
+                    type="button"
+                    className={`agent-ref-blind${ref.blind ? " active" : ""}`}
+                    data-testid={`agent-ref-blind-${idx}`}
+                    onClick={() =>
+                      setAttachedRefs((prev) =>
+                        prev.map((item, i) => (i === idx ? { ...item, blind: !item.blind } : item)),
+                      )
+                    }
+                    title={ref.blind ? "当前为盲审（不暴露你的编码和 Memo），点击切换为含注" : "当前含批注，点击切换为盲审"}
+                  >
+                    {ref.blind ? "盲审" : "含注"}
+                  </button>
+                )}
                 <button
                   type="button"
                   className="agent-ref-rm"
@@ -1620,9 +1683,13 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
                   className="composer-chip-btn"
                   data-testid="agent-attach-context-btn"
                   onClick={handleAttachCurrentContext}
-                  title={`附带当前轨迹「${activeSourceTitle ?? activeSourceId}」#T${focusedTurn}`}
+                  title={
+                    activeQuotationId
+                      ? `附带当前选段（默认盲审，可在标签上切换）·「${activeSourceTitle ?? activeSourceId}」#${focusedTurn}`
+                      : `附带当前来源「${activeSourceTitle ?? activeSourceId}」#${focusedTurn}`
+                  }
                 >
-                  + #T{focusedTurn}
+                  {activeQuotationId ? "+ 当前选段" : `+ #${focusedTurn}`}
                 </button>
               )}
             </div>

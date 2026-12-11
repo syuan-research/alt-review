@@ -634,7 +634,35 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
         )}
 
         <div className="wc-foot">
-          <span className="wc-excerpt-label" title={fullExcerptTooltip}>
+          <span
+            className="wc-excerpt-label"
+            draggable
+            onDragStart={(e) => {
+              const firstBlockId =
+                quotation.target.kind === "text_span"
+                  ? quotation.target.block_id
+                  : quotation.target.kind === "multi_span"
+                    ? quotation.target.segments[0]?.block_id
+                    : quotation.target.kind === "block_range"
+                      ? quotation.target.start_block_id
+                      : undefined;
+              const turnIdx = firstBlockId ? blockToTurn.get(firstBlockId) : undefined;
+              e.dataTransfer.setData(
+                "application/x-tracecraft-quotation",
+                JSON.stringify({
+                  source_id: quotation.source_id,
+                  quotation_id: quotation.quotation_id,
+                  ...(typeof turnIdx === "number" ? { turn_idx: turnIdx } : {}),
+                }),
+              );
+              e.dataTransfer.effectAllowed = "copy";
+            }}
+            title={
+              fullExcerptTooltip
+                ? `${fullExcerptTooltip}\n（可拖入右栏 Agent 对话框引用该选段）`
+                : "可拖入右栏 Agent 对话框引用该选段"
+            }
+          >
             {describeQuotationTarget(quotation.target, blockToTurn)}
           </span>
           <div ref={moreMenuRef} style={{ position: "relative", display: "inline-flex", alignItems: "center", gap: 4 }}>
