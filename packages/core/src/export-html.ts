@@ -1,4 +1,4 @@
-import { reanchorTextSpan } from "./anchoring.js";
+import { resolveQuotationEvidence } from "./quotation-evidence.js";
 import { quotedIds } from "./memos.js";
 import type { WorkspaceStore } from "./store.js";
 import type { CodeNode } from "./types.js";
@@ -62,27 +62,25 @@ export function exportProjectHtml(store: WorkspaceStore, projectSlug: string, op
       code_id, parent_id: parent_id && codeIds.has(parent_id) ? parent_id : null, name, definition,
       descendants: [...descendants(codes, [code_id])],
     })),
-    sources: sources.map(({ source_id, title, harness }) => {
+    sources: sources.map(({ source_id, title, harness, content_kind }) => {
       const blocks = store.getSourceBlocks(projectSlug, source_id);
       const byId = new Map(blocks.map((block) => [block.block_id, block]));
       return {
         source_id, title, harness,
-        blocks: blocks.map(({ block_id, kind, role, turn_idx, content, tool_name, meta_kind }) =>
-          ({ block_id, kind, role, turn_idx, content, tool_name, meta_kind })),
-        quotations: quotations.filter((quote) => quote.source_id === source_id).map(({ quotation_id, target }) => {
-          const coding = codingByQuote.get(quotation_id);
-          const block = target.kind === "text_span" ? byId.get(target.block_id) : undefined;
-          const segment_anchors =
-            target.kind === "multi_span"
-              ? target.segments.map((seg) => {
-                  const blk = byId.get(seg.block_id);
-                  return blk ? reanchorTextSpan(blk.content, seg) : null;
-                })
-              : undefined;
+        blocks: blocks.map((block, index) => {
+          const { block_id, kind, turn_idx, content, tool_name, meta_kind, role } = block;
+          const page = block.fields?.page_number;
+          const label = content_kind === "document"
+            ? (typeof page === "number" ? "p." + page : "§" + (index + 1))
+            : "Turn " + turn_idx + " · " + (kind === "message" ? role : kind) +
+              (tool_name ? " · " + tool_name : "") + (kind === "meta" && meta_kind ? " · " + meta_kind : "");
+          return { block_id, kind, content, label };
+        }),
+        quotations: quotations.filter((quote) => quote.source_id === source_id).map((quote) => {
+          const coding = codingByQuote.get(quote.quotation_id);
           return {
-            quotation_id, target,
-            anchor: block && target.kind === "text_span" ? reanchorTextSpan(block.content, target) : null,
-            ...(segment_anchors ? { segment_anchors } : {}),
+            quotation_id: quote.quotation_id, target: quote.target,
+            ...resolveQuotationEvidence(quote, byId),
             coding: coding ? { code_ids: coding.code_ids.filter((id) => codeIds.has(id)), memo: coding.memo } : null,
           };
         }),
@@ -289,8 +287,13 @@ const script = String.raw`
       const tags = ids.map(id => codes.get(id)?.name).filter(Boolean).join(" · ");
       const memo = quote.coding?.memo;
       const show = !!(tags || memo || quote.quotation_id === focus);
-      if (!show) continue;
+      if (!show && quote.evidence.matched) continue;
       const note = element("div", [tags, memo].filter(Boolean).join("\n") || "Quotation", "note");
+      if (!quote.evidence.matched) {
+        const warning = quote.evidence.located_segments.length ? "Partially located — needs review" : "Location needs review";
+        const missing = quote.evidence.missing_excerpts.join(" · ");
+        note.append(element("p", missing ? warning + ": " + missing : warning, "unavailable"));
+      }
       saveAnchor(quote.quotation_id, note, focus);
       node.append(note);
     }
@@ -326,7 +329,7 @@ const script = String.raw`
           const anc = quote.segment_anchors?.[sIdx];
           if (pos !== undefined) {
             ranges.push([pos, pos]);
-            if (anc?.matched) {
+            if (quote.evidence.matched && anc?.matched) {
               const list = spansByBlock.get(pos) || [];
               list.push({ ...quote, anchor: anc });
               spansByBlock.set(pos, list);
@@ -345,10 +348,7 @@ const script = String.raw`
       const collapsed = ["thinking", "tool_call", "tool_result", "meta"].includes(block.kind);
       const row = element(collapsed ? "details" : "article", undefined, "block");
       if (quotes.length || spans.length || ranges.some(([start, end]) => i >= start && i <= end)) row.classList.add("cited");
-      const label = "Turn " + block.turn_idx + " · " + (block.kind === "message" ? block.role : block.kind) +
-        (block.tool_name ? " · " + block.tool_name : "") +
-        (block.kind === "meta" && block.meta_kind ? " · " + block.meta_kind : "");
-      row.append(element(collapsed ? "summary" : "div", label, "label"));
+      row.append(element(collapsed ? "summary" : "div", block.label, "label"));
       const text = element("div", undefined, "text");
       renderBlockText(text, block, spans, focus);
       row.append(text);

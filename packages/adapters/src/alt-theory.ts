@@ -326,7 +326,7 @@ export const altTheory: HarnessAdapter = {
       fs.statSync(path.join(root, "history"), { throwIfNoEntry: false })?.isDirectory() === true &&
       fs.statSync(path.join(root, "records"), { throwIfNoEntry: false })?.isDirectory() === true;
   },
-  decode(inputPath) {
+  async decode(inputPath) {
     const root = sessionRoot(inputPath);
     const records = path.join(root, "records");
     const manifest = readJson(path.join(records, "assembly-manifest.json"));

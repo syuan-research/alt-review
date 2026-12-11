@@ -39,7 +39,7 @@ export const codex: HarnessAdapter = {
     return readRows(inputPath, head).some(({ value }) => value.type === "session_meta" && value.payload) ||
       /^\s*\{[^{}\r\n]*"type"\s*:\s*"session_meta"/m.test(head);
   },
-  decode(inputPath) {
+  async decode(inputPath) {
     const selected = readRows(inputPath, rolloutBytes(inputPath).toString("utf8"));
     const header = selected.find((row) => row.value.type === "session_meta");
     const info = record(header?.value.payload);

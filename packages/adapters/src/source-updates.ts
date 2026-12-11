@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import type { NormalizedBlock, SourceMeta } from "@tracecraft/core";
+import { hashSourceBlocks, type SourceMeta } from "@tracecraft/core";
 import { altTheory } from "./alt-theory.js";
 import { decodeSource, type AdapterDecodeResult } from "./index.js";
 import { zcodeInput } from "./zcode.js";
@@ -50,16 +50,11 @@ function importTarget(source: SourceMeta, dataRoot: string): { target: string; f
   return { file: resolved, target: resolved };
 }
 
-function contentHash(blocks: readonly NormalizedBlock[]): string {
-  const hash = createHash("sha256");
-  // Same normalized content representation used by WorkspaceStore.
-  for (const block of blocks) hash.update(`${block.kind}|${block.role}|${block.content}\n`);
-  return hash.digest("hex");
-}
-
-export function checkSourceUpdates(sources: readonly SourceMeta[], dataRoot: string): SourceUpdateCheck[] {
-  const decodedByTarget = new Map<string, AdapterDecodeResult | null>();
-  return sources.filter((source) => !source.trashed_at).map((source): SourceUpdateCheck => {
+export async function checkSourceUpdates(sources: readonly SourceMeta[], dataRoot: string): Promise<SourceUpdateCheck[]> {
+  const decodedByTarget = new Map<string, Pick<AdapterDecodeResult, "native_session_id" | "blocks"> | null>();
+  const checks: SourceUpdateCheck[] = [];
+  // Avoid decoding several large revisions at once.
+  const inspect = async (source: SourceMeta): Promise<SourceUpdateCheck> => {
     const raw = importTarget(source, dataRoot);
     const base = {
       source_id: source.source_id, title: source.title, harness: source.harness,
@@ -76,9 +71,21 @@ export function checkSourceUpdates(sources: readonly SourceMeta[], dataRoot: str
     }
     const withStat = { ...base, raw_mtime_ms: st.mtimeMs, raw_size_bytes: st.size };
     const key = source.harness + "\0" + raw.target;
+    if (source.raw_document_version) {
+      try {
+        const bytes = await fs.promises.readFile(raw.file);
+        const digest = createHash("sha256").update(bytes).digest("hex");
+        if (digest === source.raw_document_version) {
+          return { ...withStat, status: "unchanged", current_turn_count: source.turn_count, new_turns: 0 };
+        }
+      } catch {
+        return { ...withStat, status: "inaccessible", reason: "unreadable" };
+      }
+    }
     if (!decodedByTarget.has(key)) {
       try {
-        decodedByTarget.set(key, decodeSource(raw.target, source.harness));
+        const { blocks, native_session_id } = await decodeSource(raw.target, source.harness);
+        decodedByTarget.set(key, { blocks, native_session_id });
       } catch {
         decodedByTarget.set(key, null);
       }
@@ -92,10 +99,14 @@ export function checkSourceUpdates(sources: readonly SourceMeta[], dataRoot: str
     const current_turn_count = new Set(blocks.map((block) => block.turn_idx)).size;
     const new_turns = Math.max(0, current_turn_count - source.turn_count);
     const result = { ...withStat, current_turn_count, new_turns };
-    if (blocks.length === source.block_count && contentHash(blocks) === source.content_hash &&
+    if (!source.raw_document_version && blocks.length === source.block_count && hashSourceBlocks(blocks) === source.content_hash &&
         current_turn_count === source.turn_count) return { ...result, status: "unchanged" };
-    const appended = blocks.length > source.block_count &&
-      contentHash(blocks.slice(0, source.block_count)) === source.content_hash;
+    const appended = !source.raw_document_version && blocks.length > source.block_count &&
+      hashSourceBlocks(blocks.slice(0, source.block_count)) === source.content_hash;
     return { ...result, status: "updated", change: appended ? "append" : "content_changed" };
-  });
+  };
+  for (const source of sources) {
+    if (!source.trashed_at) checks.push(await inspect(source));
+  }
+  return checks;
 }

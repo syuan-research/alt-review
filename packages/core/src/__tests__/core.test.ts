@@ -1087,6 +1087,17 @@ describe("@tracecraft/core WP1 acceptance suite", () => {
       expect(partialDetail.quotations[0].target.exact).toBe("证据B内容");
     }
     expect(partialDetail.quotations[0].anchor.matched).toBe(false);
+    const evidence = partialDetail.quotations[0].evidence;
+    expect(evidence).toMatchObject({
+      matched: false, missing_excerpts: ["证据A内容"], located_segments: [{ block_id: "b1" }],
+    });
+    const html = exportProjectHtml(store, "codex-reg", { source_ids: [partialMig.meta.source_id] });
+    const exported = JSON.parse(/<script type="application\/json" id="tracecraft-data">([^<]+)<\/script>/.exec(html)![1]).sources[0];
+    expect(exported.quotations[0].evidence).toEqual(evidence);
+    expect(exported.quotations[0].anchor.matched).toBe(false);
+    expect(exported.blocks[0].label).toBe("§1");
+    expect(html).toContain("Partially located — needs review");
+
 
     const insertedMig = await store.forkMigrateSourceBlocks("codex-reg", msSrc.meta.source_id, {
       blocks: [

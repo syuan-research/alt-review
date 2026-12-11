@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { checkSourceUpdates } from "@tracecraft/adapters";
+import { checkSourceUpdates, importPathIntoStore } from "@tracecraft/adapters";
 import {
   atomicWriteTextSync, exportProjectHtml, resolveDefaultIndexPath, WorkspaceStore, type OpenFields, type StagingTarget,
 } from "@tracecraft/core";
@@ -13,7 +13,6 @@ import {
   memoScopes, projectSlug, range, required, reviewStates, sourceBlocks, sourceUpdatePolicies, stagingStates,
   splitQuotationInput, trashedSourcePolicies, verdicts,
 } from "./inputs.js";
-import { importSource } from "./import-source.js";
 import { createTracecraftServer } from "./server.js";
 import { showQuotation, windowAnnotations } from "./views.js";
 
@@ -27,6 +26,7 @@ const options = {
   description: { type: "string" },
   adapter: { type: "string" },
   "as-new": { type: "boolean" },
+  "on-duplicate": { type: "string" },
   "target-source": { type: "string" },
   "update-policy": { type: "string" },
   "trashed-policy": { type: "string" },
@@ -94,9 +94,11 @@ const usage = {
   workspace: ["--project <slug>", "--data-dir <path>", "--index-path <file>", "--pretty"],
   commands: [
     "init <project> [--slug <slug>] [--description <text>]",
-    "import <path> [--adapter auto|alt-theory|codex|agy|markdown|jsonl|zcode] [--as-new | --target-source <id>] [--import-marks] [--archive-raw] [--raw-library <dir>] [--update-policy auto|append_in_progress|fork_new|skip] [--trashed-policy restore|import_new]",
+    "import <path> [--adapter auto|alt-theory|codex|agy|markdown|text|docx|pdf|jsonl|zcode] [--as-new | --target-source <id>] [--import-marks] [--on-duplicate reuse|skip|as_new] [--archive-raw] [--raw-library <dir>] [--update-policy auto|append_in_progress|fork_new|fork_migrate|skip] [--trashed-policy restore|import_new]",
     "list [--status unreviewed|in_progress|reviewed|deferred] [--include-trashed] [--code <id>] [--q <text>]",
     "source check-updates",
+    "source pdf-layout <source-id>",
+    "source original <source-id> [--out <file>]",
     "source state <source-id> --status unreviewed|in_progress|reviewed|deferred",
     "trash list | add <source-id> | restore <source-id> | preview <source-id> | purge <source-id> --confirm",
     "search <query> [--project <slug>] [--role all|user|assistant|tool|system] [--limit <n>]",
@@ -172,10 +174,11 @@ async function command(store: WorkspaceStore, args: Args): Promise<unknown> {
     case "init":
       return store.initProject(required(action, "Project name"), { slug: v.slug ?? v.project, description: v.description });
     case "import":
-      return importSource(store, required(action, "Source path"), {
+      return importPathIntoStore(store, required(action, "Source path"), {
         project_slug: project(v["target-source"]),
         adapter: v.adapter,
         as_new: v["as-new"],
+        on_duplicate: v["on-duplicate"] === undefined ? undefined : choice(v["on-duplicate"], ["reuse", "skip", "as_new"], "Duplicate policy"),
         target_source_id: v["target-source"],
         import_marks: v["import-marks"],
         archive_raw: v["archive-raw"],
@@ -200,8 +203,20 @@ async function command(store: WorkspaceStore, args: Args): Promise<unknown> {
       };
     }
     case "source": {
+      if (action === "pdf-layout") {
+        const source = required(first, "Source ID");
+        return store.getSourcePdfLayout(project(source), source);
+      }
+      if (action === "original") {
+        const source = required(first, "Source ID");
+        const original = store.getArchivedSourceFile(project(source), source);
+        if (!v.out) return { path: original };
+        const out = path.resolve(v.out);
+        fs.copyFileSync(original, out, fs.constants.COPYFILE_EXCL);
+        return { path: out };
+      }
       if (action === "check-updates") {
-        return { sources: checkSourceUpdates(store.listSourceMetas(project()), store.dataRoot) };
+        return { sources: await checkSourceUpdates(store.listSourceMetas(project()), store.dataRoot) };
       }
       if (action === "state") {
         const source = required(first, "Source ID");

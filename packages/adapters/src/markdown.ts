@@ -239,7 +239,7 @@ export const markdown: HarnessAdapter = {
   detect(inputPath) {
     return /\.(md|markdown)$/i.test(inputPath) && fs.statSync(inputPath).isFile();
   },
-  decode(inputPath) {
+  async decode(inputPath) {
     return decodeMarkdownText(fs.readFileSync(inputPath, "utf8"), path.parse(inputPath).name, inputPath);
   },
 };

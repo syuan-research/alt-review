@@ -76,6 +76,7 @@ export interface NormalizedBlock {
   meta_kind?: string | null;
   meta_data?: Record<string, unknown>;
   raw_ref?: RawFileRef;
+  fields?: OpenFields;
 }
 
 export type SourceContentKind = "conversation" | "document";
@@ -91,6 +92,8 @@ export interface SourceMeta {
   dedupe_key: string;
   native_session_id?: string | null;
   content_hash: string;
+  /** Raw byte version for a document whose rendered representation depends on the original. */
+  raw_document_version?: string;
   raw_ref?: RawFileRef;
   primary_model?: string | null;
   lineage?: {

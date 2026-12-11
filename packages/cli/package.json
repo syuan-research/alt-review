@@ -13,5 +13,8 @@
   "dependencies": {
     "@tracecraft/adapters": "workspace:*",
     "@tracecraft/core": "workspace:*"
+  },
+  "devDependencies": {
+    "jszip": "^3.10.2"
   }
 }

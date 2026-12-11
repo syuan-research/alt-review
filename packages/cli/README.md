@@ -20,6 +20,16 @@ For `show`, `--turns` accepts `3` or `3..6` and returns `shown_turns`, `total_tu
 
 For QDA version checkpoints, use `tracecraft snapshot list | save <name> | restore <id> | diff <from-id> [to-id|current] | import <id> [--sources ...] [--codes ...] [--on-conflict stage|skip|overwrite]`. Snapshots hold the annotation layer, including Quotation targets, Memos and Exemplars. Restores and imports save a safety backup first. Snapshot import stages conflicting Codings by default. Restore reports references to Sources still in the trash and Sources that have been permanently deleted. Pass `--also-restore-trashed-sources id1,id2` to bring selected Sources back in the same operation. Restoring a snapshot preserves its annotations for deleted Sources and leaves Source blocks alone.
 
+## Document sources
+
+Import Markdown, UTF-8 or BOM-marked UTF-16 text, DOCX and PDF through the same `tracecraft import <path>` command or project import routes. Save legacy DOC files as DOCX first. DOCX uses semantic document structure (headings, paragraphs, nested lists, Markdown tables). Block `fields` mark the structure and its ordinal within the imported representation.
+
+DOCX and PDF always keep the original in the raw library. `raw_ref.sha256` and `raw_document_version` identify its exact bytes. An edited binary file is a new version even when its extracted text is unchanged. Use `tracecraft import <path> --target-source <id> --update-policy fork_migrate` to carry annotations forward. For a browser upload there is no live original path to poll. Upload the new revision with the same target Source ID and policy. `--on-duplicate skip` skips an identical representation and any mark import, while `--on-duplicate as_new` creates a new Source like `--as-new`. The default `reuse` preserves the existing import behavior.
+
+- `tracecraft source original <id>` reports the archived path. Pass `--out <file>` to copy it to a new file. `GET /api/projects/:slug/sources/:id/original` streams the archived bytes.
+- `tracecraft source pdf-layout <id>` and `GET /api/projects/:slug/sources/:id/pdf-layout` return the same versioned layout. The layout records page count, original SHA-256, each page's dimensions and rotation, and text runs with end-exclusive UTF-16 offsets into that page's block. Coordinates are unrotated, CropBox-relative PDF points with the origin at bottom left. Apply the page rotation for display. A page without extractable text has a placeholder block, an empty run list and `has_text_layer: false`. The Source lists those pages in `fields.scanned_pages`.
+- Source detail and annotations include additive Quotation `evidence` with completeness, located portions and missing excerpts. Existing `anchor` and `segment_anchors` remain available. Offline HTML uses the same completeness state. The browser-safe `@tracecraft/core/outline` entry point exports `buildOutlineMarks` for light refresh and `buildTurnOutline` for full projection.
+
 ## Source lifecycle and analysis commands
 
 | Command | Behavior |

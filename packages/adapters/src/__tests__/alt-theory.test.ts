@@ -74,9 +74,9 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
 
-it("reads the manifest history and preserves the active retry, full tail, display order and model lineage", () => {
+it("reads the manifest history and preserves the active retry, full tail, display order and model lineage", async () => {
   const session = createSession();
-  const decoded = decodeSource(session.root);
+  const decoded = await decodeSource(session.root);
   expect(decoded).toMatchObject({
     harness: "alt-theory", source_identity_kind: "native", native_session_id: "example-alt-theory",
     lineage: { parent_session_id: "example-parent", origin: "side" }, primary_model: "entry-model",
@@ -109,14 +109,14 @@ it("reads the manifest history and preserves the active retry, full tail, displa
   ]);
 });
 
-it("retains detached imported history and falls back to the newest file when the manifest path is missing", () => {
+it("retains detached imported history and falls back to the newest file when the manifest path is missing", async () => {
   const session = createSession();
   session.json(path.join(session.records, "session-import-source.json"), { harness: "codex", sourceSessionId: "external-example" });
-  const imported = decodeSource(session.root).blocks.map((block) => block.block_id);
+  const imported = (await decodeSource(session.root)).blocks.map((block) => block.block_id);
   expect(imported).toContain("detached:0");
   expect(imported).not.toContain("old:0");
   session.json(session.manifest, { piSessionFile: "history/missing.jsonl" });
-  const fallback = decodeSource(session.root);
+  const fallback = await decodeSource(session.root);
   expect(fallback.blocks[0].raw_ref?.path).toBe(session.other);
   expect(fallback.blocks.find((block) => block.kind === "message")?.content).toBe("Newest fallback file");
 });
@@ -131,6 +131,8 @@ it("imports opted-in marks once and preserves the user's deletion after reimport
     const sourceId = saved.meta.source_id;
     expect(saved.imported_marks_count).toBe(0);
     expect(store.listCodings("example", sourceId)).toEqual([]);
+    const skipped = await importPathIntoStore(store, session.root, { ...opts, import_marks: true, on_duplicate: "skip" });
+    expect(skipped).toMatchObject({ action: "skipped", imported_marks_count: 0 });
     const importMarks = () => importPathIntoStore(store, session.root, { ...opts, import_marks: true });
     expect((await importMarks()).imported_marks_count).toBe(2);
     const detail = store.getSourceDetail("example", sourceId);
