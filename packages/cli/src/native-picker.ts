@@ -58,7 +58,7 @@ export async function pickLocalFolder(title = "选择轨迹或笔记文件夹"):
 /**
  * Invoke the OS native multi-file picker dialog on the local machine.
  */
-export async function pickLocalFiles(title = "选择轨迹或 Markdown 文件"): Promise<string[]> {
+export async function pickLocalFiles(title = "选择轨迹或文档文件"): Promise<string[]> {
   if (process.platform === "win32") {
     const safeTitle = title.replace(/'/g, "''");
     const ps = [
@@ -73,7 +73,7 @@ export async function pickLocalFiles(title = "选择轨迹或 Markdown 文件"):
       "$dlg = New-Object System.Windows.Forms.OpenFileDialog;",
       `$dlg.Title = '${safeTitle}';`,
       "$dlg.Multiselect = $true;",
-      "$dlg.Filter = 'Supported (*.md;*.markdown;*.jsonl;*.zst;*.sqlite;*.db)|*.md;*.markdown;*.jsonl;*.zst;*.sqlite;*.db|All files (*.*)|*.*';",
+      "$dlg.Filter = 'Supported (*.md;*.markdown;*.txt;*.docx;*.pdf;*.jsonl;*.zst;*.sqlite;*.db)|*.md;*.markdown;*.txt;*.docx;*.pdf;*.jsonl;*.zst;*.sqlite;*.db|All files (*.*)|*.*';",
       "$res = $dlg.ShowDialog($owner);",
       "$owner.Close();",
       "$owner.Dispose();",

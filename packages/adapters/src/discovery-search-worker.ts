@@ -7,7 +7,7 @@ import {
 } from "./discovery-search.js";
 import { decodeSource } from "./index.js";
 
-function search(options: LocalSessionSearchOptions): LocalSessionSearchHit[] {
+async function search(options: LocalSessionSearchOptions): Promise<LocalSessionSearchHit[]> {
   const query = options.query.trim().toLowerCase();
   const limit = Math.min(200, options.limit ?? 25);
   const excluded = discoveryExclusionPredicate(options.excluded ?? { native: [], paths: [] });
@@ -24,7 +24,7 @@ function search(options: LocalSessionSearchOptions): LocalSessionSearchHit[] {
       }
       let decoded;
       try {
-        decoded = decodeSource(session.import_target, session.harness);
+        decoded = await decodeSource(session.import_target, session.harness);
       } catch {
         continue;
       }
@@ -46,4 +46,4 @@ function search(options: LocalSessionSearchOptions): LocalSessionSearchHit[] {
   }
 }
 
-parentPort!.postMessage(search(workerData as LocalSessionSearchOptions));
+parentPort!.postMessage(await search(workerData as LocalSessionSearchOptions));

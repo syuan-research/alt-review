@@ -39,7 +39,7 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
 
-it("auto detects the native store and accepts a session ID through each local input path", () => {
+it("auto detects the native store and accepts a session ID through each local input path", async () => {
   const { root, file, index, db } = fixture();
   try {
     db.exec("INSERT INTO session VALUES ('session-other', 'Another toy session', NULL, 200, NULL)");
@@ -49,10 +49,10 @@ it("auto detects the native store and accepts a session ID through each local in
     part(db, "msg-other", "prt-other", 1, { type: "text", text: "A different session." }, "session-other");
     for (const input of [root, path.dirname(index), index, file]) {
       expect(detectAdapter(input).harness).toBe("zcode");
-      expect(decodeSource(`${input}::session-demo`).native_session_id).toBe("session-demo");
+      expect((await decodeSource(`${input}::session-demo`)).native_session_id).toBe("session-demo");
     }
-    expect(() => decodeSource(root)).toThrow(/multiple sessions.*Recent sessions/s);
-    expect(() => decodeSource(`${file}::absent`, "zcode")).toThrow("ZCode session not found");
+    await expect(decodeSource(root)).rejects.toThrow(/multiple sessions.*Recent sessions/s);
+    await expect(decodeSource(`${file}::absent`, "zcode")).rejects.toThrow("ZCode session not found");
     const other = path.join(root, "unrelated.sqlite");
     fs.copyFileSync(file, other);
     const otherDb = new DatabaseSync(other);
@@ -67,7 +67,7 @@ it("auto detects the native store and accepts a session ID through each local in
   }
 });
 
-it("preserves the native order, body anchor, metrics, and tool relationships without discarding image results", () => {
+it("preserves the native order, body anchor, metrics, and tool relationships without discarding image results", async () => {
   const { file, db } = fixture();
   try {
     message(db, "msg-user", 1, { role: "user", modelSelection: { modelId: "toy-model" }, tools: { read_image: true } });
@@ -98,7 +98,7 @@ it("preserves the native order, body anchor, metrics, and tool relationships wit
     message(db, "msg-child", 3, { role: "assistant", parentID: "msg-reply" });
     part(db, "msg-child", "prt-child", 1, { type: "text", text: "Finished." });
 
-    const decoded = decodeSource(file, "zcode");
+    const decoded = await decodeSource(file, "zcode");
     expect(decoded).toMatchObject({
       source_identity_kind: "native", native_session_id: "session-demo", primary_model: "toy-model",
       lineage: { parent_session_id: "session-parent" },
@@ -130,7 +130,7 @@ it("preserves the native order, body anchor, metrics, and tool relationships wit
   }
 });
 
-it("moves reasoning ahead of text within each segment while preserving tool boundaries", () => {
+it("moves reasoning ahead of text within each segment while preserving tool boundaries", async () => {
   const { file, db } = fixture();
   try {
     message(db, "msg-agent", 1, { role: "assistant" });
@@ -145,7 +145,7 @@ it("moves reasoning ahead of text within each segment while preserving tool boun
     part(db, "msg-agent", "prt-after-text", 6, { type: "text", text: "The value is 42." });
     part(db, "msg-agent", "prt-finish", 7, { type: "step-finish", reason: "stop", cost: 0 });
 
-    const { blocks } = decodeSource(file);
+    const { blocks } = await decodeSource(file);
     expect(blocks.map(({ block_id }) => block_id)).toEqual([
       "prt-before-thinking", "prt-before-text", "prt-tool:call", "prt-tool:result",
       "prt-after-thinking", "prt-after-text",
@@ -155,7 +155,7 @@ it("moves reasoning ahead of text within each segment while preserving tool boun
   }
 });
 
-it("follows the active rewind branch, and keeps runtime context separate from repeated user text", () => {
+it("follows the active rewind branch, and keeps runtime context separate from repeated user text", async () => {
   const { root, db } = fixture();
   try {
     message(db, "msg-original", 1, { role: "user" });
@@ -173,7 +173,7 @@ it("follows the active rewind branch, and keeps runtime context separate from re
     db.prepare("UPDATE session SET revert = ?").run(JSON.stringify({
       targetMessageID: "msg-rewound", keptMessageIDs: ["msg-original"], branchCutAfterMessageID: "msg-rewound",
     }));
-    const before = decodeSource(root);
+    const before = await decodeSource(root);
     expect(before.blocks).toMatchObject([
       { kind: "message", role: "user", content: "Continue." },
       { kind: "meta", role: "system", meta_kind: "system_reminder" },
@@ -185,7 +185,7 @@ it("follows the active rewind branch, and keeps runtime context separate from re
     expect(JSON.stringify(before.blocks[2].meta_data)).not.toContain("The toy lookup finished.");
     message(db, "msg-new", 5, { role: "user" });
     part(db, "msg-new", "prt-new", 1, { type: "text", text: "Continue." });
-    const after = decodeSource(root);
+    const after = await decodeSource(root);
     expect(after.blocks.slice(0, before.blocks.length)).toEqual(before.blocks);
     expect(after.blocks.filter((block) => block.kind === "message").map((block) => block.block_id)).toEqual(["msg-original", "msg-new"]);
   } finally {

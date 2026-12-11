@@ -8,6 +8,7 @@ import {
   checkSourceUpdates,
   decodeMarkdownText,
   discoverLocalSessions,
+  importPathIntoStore,
   discoveryExclusionPredicate,
   importedDiscoveryKeys,
   searchLocalSessions,
@@ -21,7 +22,6 @@ import {
   object, projectSlug, quotation, required, reviewStates, sourceBlocks, sourceUpdatePolicies, splitQuotationInput, stagingStates,
   trashedSourcePolicies, verdicts,
 } from "./inputs.js";
-import { importSource } from "./import-source.js";
 import { pickLocalFiles, pickLocalFolder } from "./native-picker.js";
 import { workbenchSource } from "./views.js";
 import { createAgentBridge, type AgentBridgeOptions } from "./agent-bridge/router.js";
@@ -64,6 +64,7 @@ function hasBody(req: IncomingMessage): boolean {
 
 function importPolicies(input: OpenFields) {
   return {
+    on_duplicate: input.on_duplicate === undefined ? undefined : choice(input.on_duplicate, ["reuse", "skip", "as_new"], "Duplicate policy"),
     target_source_id: input.target_source_id === undefined ? undefined : sourceId(required(input.target_source_id, "Target Source ID")),
     update_policy: input.update_policy === undefined ? undefined : choice(input.update_policy, sourceUpdatePolicies, "Update policy"),
     trashed_policy: input.trashed_policy === undefined ? undefined : choice(input.trashed_policy, trashedSourcePolicies, "Trash policy"),
@@ -327,7 +328,7 @@ async function api(
     if (!id && method === "POST") {
       const input = await body(req);
       const cleanPath = stripWrappingQuotes(required(input.path, "Source path"));
-      json(res, 200, await importSource(store, cleanPath, {
+      json(res, 200, await importPathIntoStore(store, cleanPath, {
         project_slug: project, adapter: text(input.adapter),
         as_new: input.as_new === true, import_marks: input.import_marks === true,
         archive_raw: input.archive_raw === undefined ? undefined : input.archive_raw === true,
@@ -372,7 +373,7 @@ async function api(
     }
     if (id === "preview" && !operation && method === "GET") {
       const target = stripWrappingQuotes(required(query.get("target"), "Import target"));
-      json(res, 200, previewImportTarget(target));
+      json(res, 200, await previewImportTarget(target));
       return;
     }
     if (id === "scan-folder" && !operation && method === "POST") {
@@ -386,6 +387,7 @@ async function api(
       return;
     }
     if (id === "upload" && !operation && method === "POST") {
+      // Read the complete JSON stream. The existing upload format carries full binary files as base64.
       const input = await body(req);
       if (!Array.isArray(input.files) || input.files.length === 0) {
         throw new InputError("Upload at least one file.");
@@ -426,15 +428,16 @@ async function api(
         if (hasNestedPaths) {
           const candidates = scanFolderForImportables(stageRoot);
           if (candidates.length === 0) {
-            throw new InputError("未在拖入的文件夹中识别到可导入的对话或 Markdown 文件。");
+            throw new InputError("未在拖入的文件夹中识别到可导入的对话或文件。");
           }
           for (const cand of candidates) {
             try {
               imported.push(
-                await importSource(store, cand.import_target, {
+                await importPathIntoStore(store, cand.import_target, {
                   project_slug: project,
                   import_marks: importMarks,
                   archive_raw: false,
+                  uploaded: true,
                   ...policies,
                 }),
               );
@@ -449,10 +452,11 @@ async function api(
           for (const filePath of writtenFiles) {
             try {
               imported.push(
-                await importSource(store, filePath, {
+                await importPathIntoStore(store, filePath, {
                   project_slug: project,
                   import_marks: importMarks,
                   archive_raw: archiveRaw,
+                  uploaded: true,
                   ...policies,
                 }),
               );
@@ -479,11 +483,37 @@ async function api(
     }
   }
   if (resource === "sources" && id === "check-updates" && !operation && method === "GET") {
-    json(res, 200, { sources: checkSourceUpdates(store.listSourceMetas(project), store.dataRoot) });
+    json(res, 200, { sources: await checkSourceUpdates(store.listSourceMetas(project), store.dataRoot) });
     return;
   }
   if (resource === "sources" && id) {
     const source = sourceId(id);
+    if (method === "GET" && operation === "pdf-layout") {
+      json(res, 200, store.getSourcePdfLayout(project, source));
+      return;
+    }
+    if ((method === "GET" || method === "HEAD") && operation === "original") {
+      const file = store.getArchivedSourceFile(project, source);
+      const stat = fs.statSync(file);
+      const ext = path.extname(file).toLowerCase();
+      res.writeHead(200, {
+        "Content-Type": ext === ".pdf" ? "application/pdf"
+          : ext === ".docx" ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+          : "application/octet-stream",
+        "Content-Disposition": "attachment",
+        "Content-Length": stat.size,
+        "Cache-Control": "no-store",
+      });
+      if (method === "HEAD") {
+        res.end();
+      } else {
+        const stream = fs.createReadStream(file);
+        stream.on("error", (error) => res.destroy(error));
+        res.once("close", () => stream.destroy());
+        stream.pipe(res);
+      }
+      return;
+    }
     if (method === "GET" && operation === "annotations") {
       json(res, 200, store.getSourceAnnotations(project, source));
       return;

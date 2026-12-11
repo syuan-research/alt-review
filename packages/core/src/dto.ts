@@ -1,3 +1,4 @@
+import type { QuotationEvidenceResolution } from "./quotation-evidence.js";
 /**
  * Shared REST & CLI DTO contract locked in `@tracecraft/core` so WP3 (CLI/HTTP)
  * and WP4 (Workbench UI) compile against one single truth.
@@ -65,6 +66,7 @@ export interface SourceListItemDto {
 
 export interface AnchoredQuotationDto extends Quotation {
   anchor: ReanchorResult;
+  evidence?: QuotationEvidenceResolution;
   /** Per-segment re-anchor results aligned 1:1 with `target.segments` when `target.kind === "multi_span"`. */
   segment_anchors?: ReanchorResult[];
 }

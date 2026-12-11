@@ -19,7 +19,7 @@ function transcriptPath(inputPath: string): string | undefined {
 export const agy: HarnessAdapter = {
   harness: "agy",
   detect(inputPath) { return transcriptPath(inputPath) !== undefined; },
-  decode(inputPath) {
+  async decode(inputPath) {
     const file = transcriptPath(inputPath);
     if (!file) throw new Error(`Antigravity transcript not found: ${inputPath}`);
     const blocks = new Blocks();
@@ -100,7 +100,7 @@ export const genericJsonl: HarnessAdapter = {
   detect(inputPath) {
     return /\.(jsonl|ndjson)$/i.test(inputPath) && fs.statSync(inputPath).isFile();
   },
-  decode(inputPath) {
+  async decode(inputPath) {
     const blocks = new Blocks();
     for (const row of readRows(inputPath)) {
       const value = row.value;

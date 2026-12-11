@@ -1,3 +1,6 @@
+import { resolveQuotationEvidence } from "./quotation-evidence.js";
+import type { PdfLayout } from "./pdf-layout.js";
+import { hashSourceBlocks } from "./source-content.js";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -125,6 +128,9 @@ export interface SaveImportedSourceInput {
   fields?: OpenFields;
   /** Create a separate Source even when dedupe_key matches an existing source. */
   as_new?: boolean;
+  on_duplicate?: "reuse" | "skip" | "as_new";
+  raw_document_version?: string;
+  pdf_layout?: PdfLayout;
   target_source_id?: string;
   update_policy?: SourceUpdatePolicy;
   trashed_policy?: TrashedSourcePolicy;
@@ -238,14 +244,6 @@ function sameImportedBlock(a: NormalizedBlock, b: NormalizedBlock | undefined): 
     a.role === b.role && a.turn_idx === b.turn_idx && a.parent_id === b.parent_id &&
     a.tool_name === b.tool_name && a.tool_call_id === b.tool_call_id &&
     a.meta_kind === b.meta_kind && isDeepStrictEqual(a.tool_args, b.tool_args);
-}
-
-function hashBlocks(blocks: readonly NormalizedBlock[]): string {
-  const h = crypto.createHash("sha256");
-  for (const b of blocks) {
-    h.update(`${b.kind}|${b.role}|${b.content}\n`);
-  }
-  return h.digest("hex");
 }
 
 function targetsEqual(a: QuotationTarget, b: QuotationTarget): boolean {
@@ -768,6 +766,30 @@ export class WorkspaceStore {
     assertSafeSourceId(sourceId);
     return path.join(this.sourcesDir(slug), sourceId, "blocks.jsonl");
   }
+  private pdfLayoutPath(slug: string, sourceId: string): string {
+    return path.join(this.sourcesDir(slug), sourceId, "pdf-layout.json");
+  }
+
+  getSourcePdfLayout(projectSlug: string, sourceId: string): PdfLayout {
+    const meta = this.getSourceMeta(projectSlug, sourceId);
+    const file = this.pdfLayoutPath(projectSlug, sourceId);
+    if (!fs.existsSync(file)) throw new StoreError("NOT_FOUND", "PDF layout is unavailable.");
+    const layout = JSON.parse(fs.readFileSync(file, "utf8")) as PdfLayout;
+    if (layout.raw_sha256 !== meta.raw_ref?.sha256) {
+      throw new StoreError("CONFLICT", "PDF layout and original file versions differ.");
+    }
+    return layout;
+  }
+
+  getArchivedSourceFile(projectSlug: string, sourceId: string): string {
+    const archived = this.getSourceMeta(projectSlug, sourceId).raw_ref?.archived_path;
+    const file = archived && path.resolve(this.dataRoot, archived);
+    if (!file || !fs.statSync(file, { throwIfNoEntry: false })?.isFile()) {
+      throw new StoreError("NOT_FOUND", "Archived original is unavailable.");
+    }
+    return file;
+  }
+
   private annotationsDir(slug: string): string {
     return path.join(this.projectDir(slug), "annotations");
   }
@@ -948,7 +970,8 @@ export class WorkspaceStore {
     const slug = input.project_slug;
     this.assertProjectExists(slug);
     return this.writeQueue.enqueue(this.projectLock(slug), () => {
-      const contentHash = hashBlocks(input.blocks);
+      const contentHash = hashSourceBlocks(input.blocks, input.raw_document_version);
+      const asNew = input.as_new || input.on_duplicate === "as_new";
       const dedupeKey = input.native_session_id
         ? `${input.harness}:${input.native_session_id}`
         : `${input.harness}:sha256:${contentHash}`;
@@ -956,14 +979,17 @@ export class WorkspaceStore {
       const turnIndices = new Set(input.blocks.map((b) => b.turn_idx));
       const target = input.target_source_id === undefined ? undefined : this.getSourceMeta(slug, input.target_source_id);
       if (target) {
-        if (input.as_new) throw new StoreError("INVALID_INPUT", "Choose an import target or as_new to create a separate Source.");
+        if (asNew) throw new StoreError("INVALID_INPUT", "Choose an import target or as_new to create a separate Source.");
         const isFork = Boolean(input.native_session_id) && target.native_session_id === input.native_session_id &&
           target.dedupe_key.startsWith(`${dedupeKey}:fork:`);
         const targetPath = target.raw_ref?.original_path ?? target.raw_ref?.path;
         const incomingPath = input.raw_ref?.original_path ?? input.raw_ref?.path;
         const sameFileUpdate = !target.native_session_id && !input.native_session_id &&
           target.harness === input.harness && Boolean(targetPath && incomingPath && path.resolve(targetPath) === path.resolve(incomingPath));
-        if (target.dedupe_key !== dedupeKey && !isFork && !sameFileUpdate) {
+        // An explicitly selected binary document can be replaced by a new upload or a renamed revision.
+        const documentRevision = Boolean(input.raw_document_version && target.raw_document_version &&
+          input.harness === target.harness && input.update_policy === "fork_migrate");
+        if (target.dedupe_key !== dedupeKey && !isFork && !sameFileUpdate && !documentRevision) {
           throw new StoreError("INVALID_INPUT", "The import does not belong to the selected Source.", {
             target_source_id: target.source_id,
           });
@@ -1002,7 +1028,7 @@ export class WorkspaceStore {
       }
       const candidates = trashed.length > 0 && input.trashed_policy === "restore"
         ? trashed
-        : input.as_new || (trashed.length > 0 && input.trashed_policy === "import_new") ? [] : active;
+        : asNew || (trashed.length > 0 && input.trashed_policy === "import_new") ? [] : active;
       if (candidates.length > 1) {
         throw new StoreError("AMBIGUOUS_IMPORT_TARGET", "Several Sources match this import. Choose a Source to update.", {
           candidates: candidates.map(({ source_id, title, imported_at, review_state, block_count }) =>
@@ -1013,9 +1039,12 @@ export class WorkspaceStore {
       const now = nowIso();
       let forkParent: SourceMeta | undefined;
       if (existing) {
-        if (input.update_policy === "skip") return { meta: existing, action: "skipped", added_blocks: 0 };
+        if (input.update_policy === "skip" || (input.on_duplicate === "skip" && existing.content_hash === contentHash)) {
+          return { meta: existing, action: "skipped", added_blocks: 0 };
+        }
         const oldBlocks = this.getSourceBlocks(slug, existing.source_id);
-        const differentAt = oldBlocks.findIndex((block, i) => !sameImportedBlock(block, input.blocks[i]));
+        const documentChanged = input.raw_document_version !== existing.raw_document_version;
+        const differentAt = documentChanged ? 0 : oldBlocks.findIndex((block, i) => !sameImportedBlock(block, input.blocks[i]));
         if (oldBlocks.length !== existing.block_count && input.update_policy !== "fork_new") {
           throw new StoreError("CONFLICT", "Stored blocks are incomplete. Let the Source finish syncing before updating it.", {
             existing_source_id: existing.source_id,
@@ -1088,6 +1117,7 @@ export class WorkspaceStore {
         native_session_id: input.native_session_id ?? null,
         content_hash: contentHash,
         raw_ref: input.raw_ref,
+        ...(input.raw_document_version ? { raw_document_version: input.raw_document_version } : {}),
         primary_model: input.primary_model ?? null,
         lineage: forkParent ? {
           ...input.lineage, parent_session_id: forkParent.native_session_id ?? forkParent.source_id,
@@ -1108,6 +1138,7 @@ export class WorkspaceStore {
         [this.sourceMetaPath(slug, sourceId), JSON.stringify(meta, null, 2) + "\n"],
       ]);
       const restored = forkParent?.trashed_at ? { ...forkParent, trashed_at: null, updated_at: now } : undefined;
+      if (input.pdf_layout) files.set(this.pdfLayoutPath(slug, sourceId), JSON.stringify(input.pdf_layout) + "\n");
       if (restored) {
         files.set(this.sourceMetaPath(slug, restored.source_id), JSON.stringify(restored, null, 2) + "\n");
       }
@@ -1129,6 +1160,8 @@ export class WorkspaceStore {
       source_identity_kind?: SourceIdentityKind;
       native_session_id?: string | null;
       raw_ref?: SourceMeta["raw_ref"];
+      raw_document_version?: string;
+      pdf_layout?: PdfLayout;
       primary_model?: string | null;
       lineage?: SourceMeta["lineage"];
       source_truncated?: boolean;
@@ -1158,7 +1191,7 @@ export class WorkspaceStore {
     const now = nowIso();
     const harness = incoming.harness ?? existing.harness;
     const nativeSessionId = incoming.native_session_id !== undefined ? incoming.native_session_id : existing.native_session_id ?? null;
-    const contentHash = hashBlocks(incoming.blocks);
+    const contentHash = hashSourceBlocks(incoming.blocks, incoming.raw_document_version);
     const baseKey = nativeSessionId ? `${harness}:${nativeSessionId}` : `${harness}:sha256:${contentHash}`;
     const shouldTrashOld = incoming.trash_old_source !== false;
     const otherActiveWithKey = this.listSourceMetas(slug).some(
@@ -1180,6 +1213,7 @@ export class WorkspaceStore {
       native_session_id: nativeSessionId,
       content_hash: contentHash,
       raw_ref: incoming.raw_ref ?? existing.raw_ref,
+      ...(incoming.raw_document_version ? { raw_document_version: incoming.raw_document_version } : {}),
       primary_model: incoming.primary_model !== undefined ? incoming.primary_model : existing.primary_model ?? null,
       lineage: {
         ...incoming.lineage,
@@ -1270,6 +1304,7 @@ export class WorkspaceStore {
       [this.sourceBlocksPath(slug, newSourceId), jsonlText(incoming.blocks)],
       [this.sourceMetaPath(slug, newSourceId), JSON.stringify(newMeta, null, 2) + "\n"],
     ]);
+    if (incoming.pdf_layout) files.set(this.pdfLayoutPath(slug, newSourceId), JSON.stringify(incoming.pdf_layout) + "\n");
     if (migratedQuotations.length > 0) {
       files.set(this.quotationsPath(slug), jsonlText([...allQuotations, ...migratedQuotations]));
     }
@@ -3005,72 +3040,13 @@ export class WorkspaceStore {
     const gradeEvents = readJsonlSync<CriterionGradeEvent>(this.criteriaGradesPath(projectSlug)).items;
     const gradesBySource = resolveCriteriaGrades(gradeEvents);
 
-    let blockMap: Map<string, NormalizedBlock> | undefined;
-    const anchoredQuotations: AnchoredQuotationDto[] = quotations.map((q) => {
-      const needsReanchor = q.fields?.migration_needs_reanchor === true;
-      if (q.target.kind === "text_span") {
-        blockMap ??= blocks
-          ? new Map(blocks.map((b) => [b.block_id, b]))
-          : this.loadBlocksCached(projectSlug, sourceId).byId;
-        const blk = blockMap.get(q.target.block_id);
-        const rawAnchor = blk
-          ? reanchorTextSpan(blk.content, q.target)
-          : { matched: false, start_offset: 0, end_offset: 0, strategy: "fallback_block" as const };
-        const anchor = needsReanchor
-          ? { ...rawAnchor, matched: false, strategy: "fallback_block" as const }
-          : rawAnchor;
-        return { ...q, anchor };
-      }
-      if (q.target.kind === "multi_span") {
-        blockMap ??= blocks
-          ? new Map(blocks.map((b) => [b.block_id, b]))
-          : this.loadBlocksCached(projectSlug, sourceId).byId;
-        const segment_anchors = q.target.segments.map((seg) => {
-          const blk = blockMap!.get(seg.block_id);
-          return blk
-            ? reanchorTextSpan(blk.content, seg)
-            : { matched: false, start_offset: 0, end_offset: 0, strategy: "fallback_block" as const };
-        });
-        const allMatched = !needsReanchor && segment_anchors.length > 0 && segment_anchors.every((a) => a.matched);
-        return {
-          ...q,
-          anchor: {
-            matched: allMatched,
-            start_offset: segment_anchors[0]?.start_offset ?? 0,
-            end_offset: segment_anchors[0]?.end_offset ?? 0,
-            strategy: allMatched ? (segment_anchors[0]?.strategy ?? "exact") : "fallback_block",
-          },
-          segment_anchors,
-        };
-      }
-      if (q.target.kind === "block_range") {
-        blockMap ??= blocks
-          ? new Map(blocks.map((b) => [b.block_id, b]))
-          : this.loadBlocksCached(projectSlug, sourceId).byId;
-        const matched =
-          !needsReanchor &&
-          blockMap.has(q.target.start_block_id) &&
-          blockMap.has(q.target.end_block_id);
-        return {
-          ...q,
-          anchor: {
-            matched,
-            start_offset: 0,
-            end_offset: 0,
-            strategy: matched ? ("exact" as const) : ("fallback_block" as const),
-          },
-        };
-      }
-      return {
-        ...q,
-        anchor: {
-          matched: !needsReanchor,
-          start_offset: 0,
-          end_offset: 0,
-          strategy: needsReanchor ? ("fallback_block" as const) : ("exact" as const),
-        },
-      };
-    });
+    const needsBlocks = quotations.some((quote) => quote.target.kind !== "whole_source");
+    const blockMap = !needsBlocks ? new Map<string, NormalizedBlock>()
+      : blocks ? new Map(blocks.map((block) => [block.block_id, block]))
+        : this.loadBlocksCached(projectSlug, sourceId).byId;
+    const anchoredQuotations: AnchoredQuotationDto[] = quotations.map((quote) => ({
+      ...quote, ...resolveQuotationEvidence(quote, blockMap),
+    }));
 
     return {
       meta,

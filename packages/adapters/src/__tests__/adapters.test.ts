@@ -21,14 +21,14 @@ afterEach(() => {
 });
 
 describe("trajectory and note adapters", () => {
-  it("projects Codex rollouts with their raw records and native zstd support", () => {
+  it("projects Codex rollouts with their raw records and native zstd support", async () => {
     const original = path.join(fixtures, "codex.jsonl");
     const compressed = path.join(tempDir(), "codex.jsonl.zst");
     fs.writeFileSync(compressed, zstdCompressSync(fs.readFileSync(original)));
     expect(detectAdapter(original).harness).toBe("codex");
     expect(detectAdapter(compressed).harness).toBe("codex");
-    const plain = decodeSource(original);
-    const zstd = decodeSource(compressed);
+    const plain = await decodeSource(original);
+    const zstd = await decodeSource(compressed);
     expect(plain).toMatchObject({
       harness: "codex", source_identity_kind: "native", native_session_id: "example-codex-id",
       primary_model: "example-model",
@@ -55,12 +55,12 @@ describe("trajectory and note adapters", () => {
     ]);
   });
 
-  it("prefers the full Antigravity transcript and pairs same-turn results in order", () => {
+  it("prefers the full Antigravity transcript and pairs same-turn results in order", async () => {
     const uuid = "a061f99f-730e-485b-b252-1c5251f69a20";
     const directory = path.join(fixtures, "agy", uuid);
     const partial = path.join(directory, ".system_generated", "logs", "transcript.jsonl");
     for (const input of [directory, partial]) {
-      const result = decodeSource(input);
+      const result = await decodeSource(input);
       expect(result).toMatchObject({
         harness: "agy", source_truncated: false, source_identity_kind: "native", native_session_id: uuid,
         title: "Read both toy files.",
@@ -82,16 +82,16 @@ describe("trajectory and note adapters", () => {
     }
     const isolated = path.join(tempDir(), "transcript.jsonl");
     fs.copyFileSync(partial, isolated);
-    expect(decodeSource(isolated).source_truncated).toBe(true);
+    expect((await decodeSource(isolated)).source_truncated).toBe(true);
     fs.writeFileSync(isolated, '{"type":"MODEL","content":"<truncated 2 bytes>"}\n');
-    expect(decodeSource(isolated).source_truncated).toBe(true);
+    expect((await decodeSource(isolated)).source_truncated).toBe(true);
     fs.writeFileSync(isolated, '{"type":"MODEL","content":"partial","truncated_fields":["content"]}\n');
-    expect(decodeSource(isolated).source_truncated).toBe(true);
+    expect((await decodeSource(isolated)).source_truncated).toBe(true);
   });
 
-  it("keeps complete Markdown, with YAML fields and heading boundaries outside code fences", () => {
+  it("keeps complete Markdown, with YAML fields and heading boundaries outside code fences", async () => {
     const file = path.join(fixtures, "note.md");
-    const result = decodeSource(file);
+    const result = await decodeSource(file);
     expect(result).toMatchObject({
       harness: "markdown", content_kind: "document", title: "Standalone note", source_identity_kind: "content",
       fields: { topic: "evaluation", labels: ["toy", "notes"] },
@@ -101,10 +101,10 @@ describe("trajectory and note adapters", () => {
     expect(buildTurnOutline(result.blocks)[0].preview_60).toBe("# Standalone note");
     expect(result.blocks[2].content).toContain("# This is inside a code fence");
     expect(result.blocks.every((block) => block.duration_ms === null && block.think_tokens === null)).toBe(true);
-    expect(decodeSource(file).blocks.map((block) => block.block_id)).toEqual(result.blocks.map((block) => block.block_id));
+    expect((await decodeSource(file)).blocks.map((block) => block.block_id)).toEqual(result.blocks.map((block) => block.block_id));
   });
 
-  it("chunks long headingless Markdown notes and long lists naturally while preserving byte-exact content", () => {
+  it("chunks long headingless Markdown notes and long lists naturally while preserving byte-exact content", async () => {
     const file = path.join(tempDir(), "long-note.md");
     const shortParas = ["短句一。", "", "短句二。", ""];
     const longList = Array.from({ length: 14 }, (_, idx) =>
@@ -112,7 +112,7 @@ describe("trajectory and note adapters", () => {
     );
     const content = [...shortParas, ...longList].join("\n") + "\n";
     fs.writeFileSync(file, content, "utf8");
-    const result = decodeSource(file);
+    const result = await decodeSource(file);
     expect(result.content_kind).toBe("document");
     expect(result.blocks.map((b) => b.content).join("")).toBe(content);
     // Should split into 2-4 comfortable chunks rather than 1 giant block or 16 tiny fragments
@@ -123,7 +123,7 @@ describe("trajectory and note adapters", () => {
     expect(result.blocks[0].content).toContain("短句二。");
   });
 
-  it("falls back to JSONL and keeps ChatML rows, open fields, and unfamiliar records", () => {
+  it("falls back to JSONL and keeps ChatML rows, open fields, and unfamiliar records", async () => {
     const file = path.join(tempDir(), "conversation.jsonl");
     fs.writeFileSync(file, [
       JSON.stringify({ role: "user", content: "Question", extra: 42 }),
@@ -133,7 +133,7 @@ describe("trajectory and note adapters", () => {
       JSON.stringify({ type: "foreign", data: "opaque" }),
     ].join("\n"));
     expect(detectAdapter(file, "jsonl").harness).toBe("generic-jsonl");
-    const decoded = decodeSource(file);
+    const decoded = await decodeSource(file);
     expect(decoded.source_identity_kind).toBe("content");
     expect(decoded.blocks).toMatchObject([
       { role: "user", content: "Question", meta_data: { extra: 42 }, timestamp: null },
@@ -208,7 +208,7 @@ describe("trajectory and note adapters", () => {
       header(currentId, { thread_id: segmentId, end_byte_offset: Buffer.byteLength(parent), end_ordinal_exclusive: 2 }),
       message("user", "Current question."),
     ]));
-    const complete = decodeSource(current);
+    const complete = await decodeSource(current);
     expect(complete).toMatchObject({ native_session_id: currentId, source_truncated: false });
     const messages = complete.blocks.filter((block) => block.kind === "message");
     expect(messages.map((block) => block.content)).toEqual(["Earlier question.", "前史回答。", "Current question."]);
@@ -217,14 +217,14 @@ describe("trajectory and note adapters", () => {
     try {
       await store.initProject("Study");
       const saved = await importPathIntoStore(store, current, { project_slug: "study" });
-      expect(checkSourceUpdates([saved.meta], store.dataRoot)).toMatchObject([
+      expect(await checkSourceUpdates([saved.meta], store.dataRoot)).toMatchObject([
         { import_target: current, status: "unchanged" },
       ]);
     } finally {
       store.close();
     }
     fs.unlinkSync(oldestFile);
-    const incomplete = decodeSource(current);
+    const incomplete = await decodeSource(current);
     expect(incomplete).toMatchObject({
       native_session_id: currentId, source_truncated: true, fields: { codex_history_gap: expect.any(String) },
     });
@@ -234,7 +234,7 @@ describe("trajectory and note adapters", () => {
     ));
   });
 
-  it("keeps a bounded Codex rollback out of the transcript and retains its raw rows", () => {
+  it("keeps a bounded Codex rollback out of the transcript and retains its raw rows", async () => {
     const pathToRollout = path.join(tempDir(), "codex.jsonl");
     const task = (turn_id: string) => ({ type: "event_msg", payload: { type: "task_started", turn_id } });
     const user = (content: string) => ({ type: "response_item", payload: { type: "message", role: "user", content } });
@@ -245,7 +245,7 @@ describe("trajectory and note adapters", () => {
       { type: "event_msg", payload: { type: "thread_rolled_back", num_turns: 1 } },
       task("next"), user("Continue reading."),
     ].map((row) => JSON.stringify(row)).join("\n"));
-    const { blocks } = decodeSource(pathToRollout);
+    const { blocks } = await decodeSource(pathToRollout);
     expect(blocks.filter((block) => block.kind === "message").map((block) => block.content))
       .toEqual(["Read this.", "Continue reading."]);
     expect(blocks).toContainEqual(expect.objectContaining({
@@ -253,7 +253,7 @@ describe("trajectory and note adapters", () => {
     }));
   });
 
-  it("preserves unprojected image_generation_call.result in Codex tool_call meta_data while stripping tool_result duplicates", () => {
+  it("preserves unprojected image_generation_call.result in Codex tool_call meta_data while stripping tool_result duplicates", async () => {
     const pathToRollout = path.join(tempDir(), "codex-img.jsonl");
     const fakePng = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
     fs.writeFileSync(pathToRollout, [
@@ -278,7 +278,7 @@ describe("trajectory and note adapters", () => {
       },
     ].map((row) => JSON.stringify(row)).join("\n"));
 
-    const { blocks } = decodeSource(pathToRollout);
+    const { blocks } = await decodeSource(pathToRollout);
     const imgBlock = blocks.find((b) => b.kind === "tool_call" && b.tool_name === "image_generation_call");
     expect(imgBlock).toBeDefined();
     expect((imgBlock?.meta_data as { payload?: { result?: string } })?.payload?.result).toBe(fakePng);

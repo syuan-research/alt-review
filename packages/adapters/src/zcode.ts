@@ -342,7 +342,7 @@ export const zcode: HarnessAdapter = {
       db.close();
     }
   },
-  decode(inputPath) {
+  async decode(inputPath) {
     const { storePath, sessionId } = zcodeInput(inputPath);
     const file = findDatabase(storePath);
     if (!file || !hasSqliteHeader(file)) throw new Error(`ZCode session database not found: ${storePath}`);

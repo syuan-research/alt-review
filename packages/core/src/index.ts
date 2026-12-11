@@ -9,3 +9,6 @@ export * from "./snapshots.js";
 export * from "./sqlite-index.js";
 export * from "./store.js";
 export * from "./export-html.js";
+export * from "./quotation-evidence.js";
+export * from "./pdf-layout.js";
+export * from "./source-content.js";

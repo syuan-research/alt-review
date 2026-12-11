@@ -3,7 +3,10 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   buildTurnOutline as coreBuildTurnOutline,
-  WorkspaceStore,
+  StoreError,
+  type PdfLayout,
+  type SaveImportedSourceInput,
+  type WorkspaceStore,
   type NormalizedBlock,
   type OpenFields,
   type QuotationTarget,
@@ -16,6 +19,8 @@ import { altTheory } from "./alt-theory.js";
 import { codex } from "./codex.js";
 import { agy, genericJsonl } from "./jsonl.js";
 import { markdown } from "./markdown.js";
+import { docx, plainText } from "./documents.js";
+import { pdf } from "./pdf.js";
 import { zcode, zcodeInput } from "./zcode.js";
 
 export interface AdapterDecodeResult {
@@ -36,15 +41,17 @@ export interface AdapterDecodeResult {
     fields?: OpenFields;
   }>;
   fields?: OpenFields;
+  pdf_layout?: PdfLayout;
 }
 
 export interface HarnessAdapter {
   readonly harness: string;
   detect(inputPath: string): boolean;
-  decode(inputPath: string): AdapterDecodeResult;
+  readonly archive_original?: true;
+  decode(inputPath: string, bytes?: Buffer): Promise<AdapterDecodeResult>;
 }
 
-const adapters = [zcode, altTheory, agy, markdown, codex, genericJsonl];
+const adapters = [markdown, plainText, docx, pdf, zcode, altTheory, agy, codex, genericJsonl];
 
 export function detectAdapter(inputPath: string, hint = "auto"): HarnessAdapter {
   const name = hint === "jsonl" ? "generic-jsonl" : hint;
@@ -56,6 +63,9 @@ export function detectAdapter(inputPath: string, hint = "auto"): HarnessAdapter 
     }
     throw new Error(`Source path not found: ${inputPath}`);
   }
+  if (path.extname(inputPath).toLowerCase() === ".doc" && fs.statSync(inputPath).isFile()) {
+    throw new StoreError("INVALID_INPUT", "Legacy binary .doc files are not directly supported. Save the document as .docx and import it again.");
+  }
   const adapter = name === "auto"
     ? adapters.find((candidate) => candidate.detect(inputPath))
     : adapters.find((candidate) => candidate.harness === name);
@@ -63,7 +73,7 @@ export function detectAdapter(inputPath: string, hint = "auto"): HarnessAdapter 
   throw new Error(name === "auto" ? `No adapter recognizes: ${inputPath}` : `Unknown adapter: ${hint}`);
 }
 
-export function decodeSource(inputPath: string, hint?: string): AdapterDecodeResult {
+export async function decodeSource(inputPath: string, hint?: string): Promise<AdapterDecodeResult> {
   const absolute = path.resolve(inputPath);
   return detectAdapter(absolute, hint).decode(absolute);
 }
@@ -86,12 +96,15 @@ function archiveRawCopy(
   sourceFile: string,
   harness: string,
   configuredDir?: string,
+  original?: Buffer,
 ): { archived_path?: string; sha256?: string; skipped_reason?: string } {
-  const stat = fs.statSync(sourceFile, { throwIfNoEntry: false });
-  if (!stat || !stat.isFile()) return { skipped_reason: "not_a_file" };
-  if (isSqliteFile(sourceFile)) return { skipped_reason: "multi_session_sqlite_skipped" };
+  if (!original) {
+    const stat = fs.statSync(sourceFile, { throwIfNoEntry: false });
+    if (!stat || !stat.isFile()) return { skipped_reason: "not_a_file" };
+    if (isSqliteFile(sourceFile)) return { skipped_reason: "multi_session_sqlite_skipped" };
+  }
 
-  const bytes = fs.readFileSync(sourceFile);
+  const bytes = original ?? fs.readFileSync(sourceFile);
   const sha256 = createHash("sha256").update(bytes).digest("hex");
   const libRoot = path.resolve(
     configuredDir || process.env.TRACECRAFT_RAW_LIBRARY_DIR || path.join(store.dataRoot, "raw-library"),
@@ -124,20 +137,25 @@ export async function importPathIntoStore(
     import_marks?: boolean;
     archive_raw?: boolean;
     raw_library_dir?: string;
-  },
+    /** The import input was staged by HTTP upload and does not have a live upstream path. */
+    uploaded?: boolean;
+  } & Pick<SaveImportedSourceInput, "on_duplicate" | "target_source_id" | "update_policy" |
+    "trashed_policy" | "rewrite_memo_links" | "trash_old_source">,
 ): Promise<
   SaveImportedSourceResult & {
     imported_marks_count: number;
     raw_archive?: { archived_path?: string; sha256?: string; skipped_reason?: string };
   }
 > {
-  const { imported_marks, ...decoded } = decodeSource(inputPath, opts.adapter);
+  const absolute = path.resolve(inputPath);
+  const adapter = detectAdapter(absolute, opts.adapter);
+  const original = adapter.archive_original ? await fs.promises.readFile(absolute) : undefined;
+  const { imported_marks, ...decoded } = await adapter.decode(absolute, original);
   // A Codex fork can start with blocks inherited from another rollout.
   const reference = decoded.harness === "codex" ? path.resolve(inputPath)
     : decoded.blocks[0]?.raw_ref?.path ?? path.resolve(inputPath);
   const projectFields = store.getProject(opts.project_slug).fields ?? {};
-  const shouldArchive =
-    opts.archive_raw !== undefined ? opts.archive_raw : projectFields.archive_raw === true;
+  const shouldArchive = adapter.archive_original || (opts.archive_raw ?? projectFields.archive_raw === true);
   const rawLibraryDir =
     opts.raw_library_dir ??
     (typeof projectFields.raw_library_dir === "string" && projectFields.raw_library_dir.trim()
@@ -147,11 +165,11 @@ export async function importPathIntoStore(
   let raw_archive: { archived_path?: string; sha256?: string; skipped_reason?: string } | undefined;
   let raw_ref: SourceMeta["raw_ref"] = { path: reference };
   if (shouldArchive) {
-    raw_archive = archiveRawCopy(store, reference, decoded.harness, rawLibraryDir);
+    raw_archive = archiveRawCopy(store, reference, decoded.harness, rawLibraryDir, original);
     if (raw_archive.archived_path) {
       raw_ref = {
         path: raw_archive.archived_path,
-        original_path: reference,
+        ...(opts.uploaded && original ? {} : { original_path: reference }),
         archived_path: raw_archive.archived_path,
         sha256: raw_archive.sha256,
       };
@@ -163,8 +181,15 @@ export async function importPathIntoStore(
     project_slug: opts.project_slug,
     as_new: opts.as_new,
     raw_ref,
+    raw_document_version: original ? raw_ref.sha256 : undefined,
+    on_duplicate: opts.on_duplicate,
+    target_source_id: opts.target_source_id,
+    update_policy: opts.update_policy,
+    trashed_policy: opts.trashed_policy,
+    rewrite_memo_links: opts.rewrite_memo_links,
+    trash_old_source: opts.trash_old_source,
   });
-  if (!opts.import_marks || !imported_marks?.length) {
+  if (saved.action === "skipped" || !opts.import_marks || !imported_marks?.length) {
     return { ...saved, imported_marks_count: 0, ...(raw_archive ? { raw_archive } : {}) };
   }
 

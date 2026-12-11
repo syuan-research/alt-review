@@ -5,15 +5,15 @@ import { DatabaseSync } from "node:sqlite";
 import { zstdDecompressSync } from "node:zlib";
 import { altTheory } from "./alt-theory.js";
 import { codex } from "./codex.js";
-import { decodeSource } from "./index.js";
+import { decodeSource, type AdapterDecodeResult } from "./index.js";
 import { agy, genericJsonl } from "./jsonl.js";
-import { markdown } from "./markdown.js";
+import { documentAdapterName } from "./documents.js";
 import { zcode } from "./zcode.js";
 
 export interface DiscoveredSession {
   /** Opaque target passed straight to `importPathIntoStore` (e.g. file/folder path or ZCode `db::id`). */
   import_target: string;
-  harness: "alt-theory" | "codex" | "agy" | "zcode" | "markdown" | "generic-jsonl";
+  harness: "alt-theory" | "codex" | "agy" | "zcode" | "markdown" | "text" | "docx" | "pdf" | "generic-jsonl";
   native_session_id: string | null;
   title: string;
   preview: string;
@@ -50,6 +50,7 @@ export interface ImportPreviewDto {
   import_target: string;
   title: string;
   harness: string;
+  content_kind?: AdapterDecodeResult["content_kind"];
   primary_model: string | null;
   total_turns: number;
   total_blocks: number;
@@ -786,28 +787,25 @@ export function scanFolderForImportables(folderPath: string, limit = 120): Disco
       const fst = safeStat(full);
       if (!fst) continue;
 
-      if (lower.endsWith(".md") || lower.endsWith(".markdown")) {
-        if (markdown.detect(full)) {
-          let preview = "";
-          try {
-            preview = cleanSnippet(readHeadUtf8(full, 4096), 140);
-          } catch {
-            // ignore
-          }
-          found.push({
-            import_target: full,
-            harness: "markdown",
-            native_session_id: null,
-            title: path.basename(full, path.extname(full)),
-            preview: preview || path.basename(full),
-            updated_at: new Date(fst.mtimeMs).toISOString(),
-            cwd: path.dirname(full),
-            model: null,
-            message_count: null,
-            has_marks: false,
-            size_bytes: fst.size,
-          });
+      const documentAdapter = documentAdapterName(full);
+      if (documentAdapter) {
+        let preview = "";
+        if (documentAdapter === "markdown" || documentAdapter === "text") {
+          try { preview = cleanSnippet(readHeadUtf8(full, 4096), 140); } catch { /* unreadable preview */ }
         }
+        found.push({
+          import_target: full,
+          harness: documentAdapter,
+          native_session_id: null,
+          title: path.basename(full, path.extname(full)),
+          preview: preview || path.basename(full),
+          updated_at: new Date(fst.mtimeMs).toISOString(),
+          cwd: path.dirname(full),
+          model: null,
+          message_count: null,
+          has_marks: false,
+          size_bytes: fst.size,
+        });
       } else if (lower.endsWith(".jsonl") || lower.endsWith(".jsonl.zst")) {
         if (agy.detect(full)) {
           const item = inspectAgyFile(full, path.basename(path.dirname(full)), fst.mtimeMs, fst.size);
@@ -846,8 +844,8 @@ export function scanFolderForImportables(folderPath: string, limit = 120): Disco
 /**
  * Decode a discovered or browsed target on demand to show a rich multi-turn conversation preview.
  */
-export function previewImportTarget(targetPath: string, maxTurns = 16): ImportPreviewDto {
-  const decoded = decodeSource(targetPath);
+export async function previewImportTarget(targetPath: string, maxTurns = 16): Promise<ImportPreviewDto> {
+  const decoded = await decodeSource(targetPath);
   const byTurn = new Map<number, PreviewTurnDto>();
 
   for (const b of decoded.blocks) {
@@ -884,6 +882,7 @@ export function previewImportTarget(targetPath: string, maxTurns = 16): ImportPr
     import_target: targetPath,
     title: decoded.title,
     harness: decoded.harness,
+    ...(decoded.content_kind ? { content_kind: decoded.content_kind } : {}),
     primary_model: decoded.primary_model ?? null,
     total_turns: allTurns.length,
     total_blocks: decoded.blocks.length,
