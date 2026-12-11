@@ -16,6 +16,7 @@ let root: string;
 
 beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "tracecraft-f5-"));
+  vi.stubEnv("CODEX_HOME", path.join(root, "codex-home"));
   for (const key of Object.keys(process.env)) {
     if (/^(onedrive|tracecraft_)/i.test(key)) vi.stubEnv(key, undefined);
   }
@@ -78,7 +79,13 @@ async function mockAltTheory() {
     for await (const chunk of req) raw += String(chunk);
     const body = raw ? JSON.parse(raw) : {};
     received.push({ route, body, authorization });
-    if (route === "/describe") return send(200, { models: [{ provider: "fixture", id: "synthetic", thinkingLevels: ["high"] }], skills: [{ name: "reading" }] });
+    if (route === "/describe") return send(200, {
+      capabilities: { namedProjects: true },
+      models: [{ provider: "fixture", id: "synthetic", thinkingLevels: ["high"] }],
+      skills: [{ name: "reading" }],
+      projects: [{ projectId: "named-research", name: "Research", primaryDir: path.join(root, "research"),
+        secondaryDirs: [path.join(root, "vault")] }],
+    });
     if (route === "/sessions" && req.method === "POST") {
       origin = body.externalOrigin;
       return send(201, { sessionId: "alt:1" });
@@ -175,9 +182,26 @@ it("bridges Alt Theory discovery, approval, stopped-run reply, visibility and re
     writeDiscovery(mock.port, "wrong-token");
     expect((await info())[0]).toMatchObject({ status: "auth_error" });
     writeDiscovery(mock.port, "fixture-token");
-    expect((await info())[0]).toMatchObject({ status: "ready", capabilities: { models: [{ id: "synthetic" }] } });
+    expect((await info())[0]).toMatchObject({ status: "ready", capabilities: {
+      models: [{ id: "synthetic", label: "fixture/synthetic" }],
+      projects: [{ id: "named-research", name: "Research", primary_dir: path.join(root, "research"),
+        additional_dirs: [path.join(root, "vault")] }],
+    } });
+    const original = await app.call(projectRoute, { provider: "alt-theory" });
+    expect(original.status).toBe(201);
+    expect(mock.received.at(-1)?.body.settings).toEqual({});
+    const binding = { project_id: "named-research" };
+    const saved = await app.call("/api/projects/study/agent/workspace", { provider: "alt-theory", workspace: binding }, "PATCH");
+    expect(saved.status).toBe(200);
+    expect(store.getProject("study").fields["agent_workspace_alt-theory"]).toEqual(binding);
+    const { quotation } = await store.upsertCoding("study", {
+      source_id: meta.source_id, target: { kind: "whole_source" }, code_ids: [], memo: "Hidden assessment",
+    });
 
-    const create = await app.call(projectRoute, { provider: "alt-theory", evidence_refs: [{ source_id: meta.source_id }] });
+    const create = await app.call(projectRoute, { provider: "alt-theory", evidence_refs: [{
+      source_id: meta.source_id, quotation_id: quotation.quotation_id, blind: true,
+    }] });
+    expect(mock.received.at(-1)?.body.settings).toEqual({ projectId: "named-research" });
     expect(create.status).toBe(201);
     const { thread } = await create.json();
     const route = projectRoute + "/" + thread.thread_id;
@@ -185,6 +209,7 @@ it("bridges Alt Theory discovery, approval, stopped-run reply, visibility and re
     expect((await app.call(route.replace("/study/", "/other/"))).status).toBe(404);
     const stream = await events(await app.call(route + "/messages", {
       text: "Check this", model: "fixture/synthetic", reasoning_effort: "high",
+      evidence_refs: [{ source_id: meta.source_id, quotation_id: quotation.quotation_id, blind: true }],
     }, "POST", true));
     expect((await stream.until("accepted")).data.run_id).toBe("alt-run-1");
     const { data } = await stream.until("approval_required");
@@ -192,7 +217,12 @@ it("bridges Alt Theory discovery, approval, stopped-run reply, visibility and re
     expect((await stream.until("assistant_delta")).data.text).toBe("Checked.");
     await stream.until("run_completed");
     expect(mock.received).toContainEqual(expect.objectContaining({ route: expect.stringMatching(/prompts$/),
-      body: expect.objectContaining({ text: expect.stringContaining("source=" + meta.source_id) }) }));
+      body: expect.objectContaining({ text: expect.stringContaining(
+        "quotation=" + quotation.quotation_id + " (blind: use tracecraft quotation show " + quotation.quotation_id + " --project study --blind)",
+      ) }) }));
+    const prompt = mock.received.find((entry) => entry.route.endsWith("/prompts"))?.body.text;
+    expect(prompt).not.toContain("Hidden assessment");
+    expect(prompt).not.toContain("A synthetic observation.");
     expect(mock.received).toContainEqual(expect.objectContaining({ route: expect.stringMatching(/config$/),
       body: { kind: "model", modelOverride: { provider: "fixture", modelId: "synthetic", thinkingLevel: "high" } } }));
 
@@ -240,11 +270,27 @@ it("drives Codex over stdio, returns native approval replies, resumes and stops 
     await store.initProject("Study");
     const { providers } = await (await app.call("/api/agent/providers?project_slug=study")).json();
     expect(providers[1]).toMatchObject({ status: "ready", capabilities: {
-      models: [{ id: "mock-model" }, { id: "mock-second" }], skills: [{ name: "synthetic" }],
+      models: [{ id: "mock-model", label: "fixture-model-provider/mock-model" }, { id: "mock-second" }],
+      skills: [{ name: "synthetic" }],
+      projects: [{ id: "codex-study", name: "Codex Study", primary_dir: path.join(root, "research"), additional_dirs: [path.join(root, "vault")] }],
       permissions: ["untrusted", "on-request", "never"],
     } });
     expect((await app.call(projectRoute, { provider: "codex", approval_mode: "on-failure" })).status).toBe(400);
-    const { thread } = await (await app.call(projectRoute, { provider: "codex", title: "Codex example", approval_mode: "on-request" })).json();
+    const saved = await app.call("/api/projects/study/agent/workspace", {
+      provider: "codex", workspace: { project_id: "codex-study" },
+    }, "PATCH");
+    expect(saved.status).toBe(200);
+    const created = await app.call(projectRoute, {
+      provider: "codex", title: "Codex example", approval_mode: "on-request",
+      model: { provider: "fixture-model-provider", id: "mock-model" },
+    });
+    expect(created.status).toBe(201);
+    const { thread } = await created.json();
+    expect(logged().find((entry) => entry.method === "thread/start").params).toMatchObject({
+      projectId: "codex-study", cwd: path.join(root, "research"),
+      runtimeWorkspaceRoots: [path.join(root, "research"), path.join(root, "vault")],
+      modelProvider: "fixture-model-provider", model: "mock-model",
+    });
     const route = projectRoute + "/" + thread.thread_id;
     // Reading an unmaterialized Codex thread before first message must succeed with empty history.
     const initialRead = await app.call(route);
@@ -293,3 +339,34 @@ it("drives Codex over stdio, returns native approval replies, resumes and stops 
     store.close();
   }
 }, 25_000);
+
+it("reads legacy Desktop projects and supports explicit and unbound Codex cwd fallbacks", async () => {
+  const audit = path.join(root, "legacy.jsonl");
+  const home = path.join(root, "codex-home");
+  const main = path.join(root, "research");
+  const extra = path.join(root, "vault");
+  fs.mkdirSync(home);
+  fs.writeFileSync(path.join(home, ".codex-global-state.json"), JSON.stringify({
+    "local-projects": { saved: { id: "saved", name: "Desktop project", rootPaths: [main, extra] } },
+  }));
+  const store = new WorkspaceStore({ dataRoot: path.join(root, "workspace"), indexPath: path.join(root, "index.sqlite") });
+  const app = await open(store, {
+    altTheoryInstancePath: path.join(root, "absent.json"),
+    codexCommand: { command: process.execPath, args: [mockCodex, audit, "legacy"] },
+  });
+  try {
+    await store.initProject("Study");
+    const { providers } = await (await app.call("/api/agent/providers?project_slug=study")).json();
+    expect(providers[1].capabilities.projects).toEqual([{ id: "saved", name: "Desktop project",
+      primary_dir: main, additional_dirs: [extra] }]);
+    for (const params of [{ project_id: "saved" }, { cwd: extra }, {}]) {
+      expect((await app.call(projectRoute, { provider: "codex", ...params })).status).toBe(201);
+    }
+    const starts = fs.readFileSync(audit, "utf8").trim().split("\n").map((line) => JSON.parse(line))
+      .filter((entry) => entry.method === "thread/start").map((entry) => entry.params);
+    expect(starts).toEqual([{ cwd: main, runtimeWorkspaceRoots: [main, extra] }, { cwd: extra }, {}]);
+  } finally {
+    await app.close();
+    store.close();
+  }
+});

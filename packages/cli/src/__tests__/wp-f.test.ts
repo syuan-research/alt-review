@@ -97,3 +97,47 @@ it("splits Quotations via REST and CLI and exports the scoped project through bo
     fs.rmSync(root, { recursive: true, force: true });
   }
 }, 15000);
+
+it("reads the exact Quotation and returns only source evidence in blind mode", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "tracecraft-blind-"));
+  const dataRoot = path.join(root, "data");
+  const indexPath = path.join(root, "index.sqlite");
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(onedrive|tracecraft_)/i.test(key)));
+  const store = new WorkspaceStore({ dataRoot, indexPath });
+  try {
+    await store.initProject("Study", { slug: "study" });
+    await store.initProject("Other", { slug: "other" });
+    const { meta } = await store.saveImportedSource({
+      project_slug: "study", title: "Synthetic", harness: "synthetic", source_identity_kind: "content",
+      blocks: ["Prior turn", "The observation is here", "Following turn"].map((content, i) =>
+        ({ block_id: "b" + i, turn_idx: i + 1, kind: "message" as const, role: "user" as const, content })),
+    });
+    const code = await store.addCode("study", { name: "Human label" });
+    const { quotation } = await store.upsertCoding("study", {
+      source_id: meta.source_id, code_ids: [code.code_id], memo: "Human assessment",
+      target: { kind: "text_span", block_id: "b1", exact: "observation", prefix: "The ", suffix: " is here" },
+    });
+    await store.upsertExemplar("study", {
+      code_id: code.code_id, quotation_id: quotation.quotation_id, role: "typical", rationale: "Human exemplar",
+    });
+    const show = async (...args: string[]) => JSON.parse((await promisify(execFile)(process.execPath, [
+      executable, "--data-dir", dataRoot, "--index-path", indexPath, "quotation", "show", quotation.quotation_id, ...args,
+    ], { env })).stdout);
+    expect(await show("--project", "study")).toMatchObject({ source_id: meta.source_id, turn_idx: 2,
+      coding: { code_ids: [code.code_id], memo: "Human assessment" },
+    });
+    const blind = await show("--blind", "--context", "1");
+    expect(blind).toMatchObject({
+      project_slug: "study", source_id: meta.source_id, turn_idx: 2, matched: true,
+      segments: [{ block_id: "b1", start_offset: 4, end_offset: 15, content: "observation" }],
+      context: { before: [{ content: "Prior turn" }], after: [{ content: "Following turn" }] },
+    });
+    expect(Object.keys(blind).sort()).toEqual([
+      "context", "matched", "project_slug", "quotation_id", "segments", "source_id", "target", "turn_idx",
+    ]);
+    expect(JSON.stringify(blind)).not.toMatch(/Human assessment|Human exemplar|typical|code_ids|staging/);
+  } finally {
+    store.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

@@ -123,6 +123,10 @@ For a Staging suggestion with a Code ID, `approve` can use that Code. For a sugg
 
 ## Local Agent API
 
+The provider response includes named projects with a main folder and any extra folders, plus the Tracecraft project's saved workspace for that provider. Alt Theory creates an independent conversation when no workspace is selected. Codex uses the app-server's ordinary working directory defaults. The bridge reads Codex projects through the app-server when available, with a read-only fallback for older Desktop workspace records. Model labels use supplier/model IDs.
+
+Use `tracecraft quotation show <qid> [--project <slug>] [--blind] [--context <N>]` to read the excerpt and its location. The default includes Coding and the segment Memo. Blind mode returns source evidence and optional preceding/following turns. Set `blind: true` on an evidence reference with a `quotation_id` to send the Agent a pointer with the blind CLI invocation.
+
 The Tracecraft server connects to Alt Theory and Codex on the same machine. Agent
 conversation history stays with the provider. Tracecraft persists thread pointers,
 titles, recent activity, visibility and evidence references in a per-workspace
@@ -134,7 +138,8 @@ proposals still go through the existing Tracecraft CLI and Staging workflow.
 |---|---|
 | `GET /api/agent/providers` | Returns `{ providers }`. Entries have `provider`, `status`, and `capabilities` when ready. Pass `?project_slug=<slug>` for workspace Skills. Status is `ready`, `not_running`, `auth_error`, or `unreachable`. |
 | `GET /api/projects/:slug/agent/threads` | Returns `{ threads, last_provider }`, most recent first. `?discover=1` also finds native Alt Theory sessions linked to this project. |
-| `POST /api/projects/:slug/agent/threads` | Takes `provider` (`alt-theory` or `codex`) and optional `title`, `cwd`, `evidence_refs`, and configuration. For Alt Theory, `settings` also accepts its native draft fields. Returns `{ thread }` (201). |
+| `PATCH /api/projects/:slug/agent/workspace` | Save the provider's default for future threads. Takes `{provider, workspace: {project_id} / {cwd} / null}`. |
+| `POST /api/projects/:slug/agent/threads` | Takes `provider` (`alt-theory` or `codex`) and optional `title`, `project_id` or `cwd` to override the saved binding, `evidence_refs`, and configuration. For Alt Theory, `settings` also accepts its native draft fields. Returns `{ thread }` (201). |
 | `GET /api/projects/:slug/agent/threads/:threadId` | Reopens the native conversation, returning `{ thread, state }`. Provider state contains its available history and pending approvals. |
 | `POST /api/projects/:slug/agent/threads/:threadId/messages` | Takes `text` and optional `skill`, `model`, `reasoning_effort`, `approval_mode`, `visibility`, `evidence_refs`, `interaction_mode`, and `expected_turn_id`. Returns `{ run }` (202) or streams with `Accept: text/event-stream`. |
 | `GET /api/projects/:slug/agent/threads/:threadId/events` | Follow live events independently of the message request. Reconnect after reading current state. |

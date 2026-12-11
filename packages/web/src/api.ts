@@ -174,10 +174,13 @@ export interface SourceUpdateStatusDto {
 
 export type AgentProviderId = "alt-theory" | "codex";
 
+export type AgentWorkspaceDto = { project_id: string } | { cwd: string };
+
 export interface AgentProviderInfoDto {
   provider: AgentProviderId;
   status: "ready" | "not_running" | "auth_error" | "unreachable";
   capabilities?: Record<string, unknown>;
+  workspace?: AgentWorkspaceDto;
   detail?: string;
 }
 
@@ -185,6 +188,7 @@ export interface AgentEvidenceRefDto {
   source_id: string;
   turn_idx?: number;
   quotation_id?: string;
+  blind?: boolean;
 }
 
 export interface AgentThreadConfigDto {
@@ -744,6 +748,11 @@ export const api = {
     const qs = projectSlug ? `?project_slug=${enc(projectSlug)}` : "";
     return request(`/api/agent/providers${qs}`);
   },
+  setAgentWorkspace(slug: string, provider: AgentProviderId, workspace: AgentWorkspaceDto | null) {
+    return request<{ workspace: AgentWorkspaceDto | null }>("/api/projects/" + enc(slug) + "/agent/workspace", {
+      method: "PATCH", body: JSON.stringify({ provider, workspace }),
+    });
+  },
   listAgentThreads(
     slug: string,
     opts?: { discover?: boolean },
@@ -759,6 +768,8 @@ export const api = {
     slug: string,
     body: {
       provider: AgentProviderId;
+      project_id?: string;
+      cwd?: string;
       title?: string;
       evidence_refs?: AgentEvidenceRefDto[];
       model?: string | { provider: string; id: string };

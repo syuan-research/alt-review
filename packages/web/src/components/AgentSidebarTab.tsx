@@ -4,6 +4,7 @@ import {
   type AgentEvidenceRefDto,
   type AgentProviderId,
   type AgentProviderInfoDto,
+  type AgentWorkspaceDto,
   type AgentThreadConfigDto,
   type AgentThreadDto,
 } from "../api.js";
@@ -313,6 +314,8 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
   const [attachedRefs, setAttachedRefs] = useState<AgentEvidenceRefDto[]>([]);
   const [configOpen, setConfigOpen] = useState(false);
   const [modelValue, setModelValue] = useState("");
+  const [customWorkspace, setCustomWorkspace] = useState<string | null>(null);
+  const [savingWorkspace, setSavingWorkspace] = useState(false);
   const [effortValue, setEffortValue] = useState("");
   const [approvalMode, setApprovalMode] = useState("");
   const [visibility, setVisibility] = useState<"visible" | "background">("visible");
@@ -483,26 +486,52 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
     if (projectSlug) void loadProvidersAndThreads();
   }, [projectSlug, abortStream, loadProvidersAndThreads, setActiveRun, setActiveTurn]);
 
-  // Extract available models & permission options from provider capabilities
   const availableModels = useMemo(() => {
     const caps = asObj(currentProviderInfo?.capabilities);
     const list = Array.isArray(caps.models) ? caps.models : [];
-    const prov = activeThread?.provider ?? selectedProvider;
-    return list
-      .map((raw) => {
-        const m = asObj(raw);
-        const id = asStr(m.id);
-        if (!id) return null;
-        if (prov === "alt-theory") {
-          const p = asStr(m.provider);
-          const key = p ? `${p}/${id}` : id;
-          const label = asStr(m.label) ?? key;
-          return { key, label };
-        }
-        return { key: id, label: asStr(m.displayName) ?? id };
-      })
-      .filter((x): x is { key: string; label: string } => Boolean(x));
-  }, [currentProviderInfo, activeThread, selectedProvider]);
+    return list.flatMap((raw) => {
+      const model = asObj(raw);
+      const id = asStr(model.id);
+      const provider = asStr(model.provider) ?? (currentProviderInfo?.provider === "codex" ? "openai" : undefined);
+      if (!id || !provider) return [];
+      const key = provider + "/" + id;
+      return [{ key, model: { provider, id } }];
+    });
+  }, [currentProviderInfo]);
+  const selectedModel = availableModels.find((entry) => entry.key === modelValue)
+    ?? availableModels.find((entry) => entry.model.id === modelValue);
+
+  const workspaceProvider = activeThread?.provider ?? selectedProvider;
+  const workspace = currentProviderInfo?.workspace;
+  const projectId = workspace && "project_id" in workspace ? workspace.project_id : "";
+  const customCwd = workspace && "cwd" in workspace ? workspace.cwd : "";
+  const projectOptions = currentProviderInfo?.capabilities?.projects;
+  const availableProjects = Array.isArray(projectOptions) ? projectOptions.flatMap((raw) => {
+    const item = asObj(raw);
+    const id = asStr(item.id);
+    const primary = asStr(item.primary_dir);
+    if (!id || !primary) return [];
+    const additional = Array.isArray(item.additional_dirs) ? item.additional_dirs.filter((dir) => typeof dir === "string") : [];
+    return [{ id, name: asStr(item.name) ?? primary, folders: [primary, ...additional] }];
+  }) : [];
+
+  useEffect(() => setCustomWorkspace(null), [projectSlug, workspaceProvider]);
+
+  const saveWorkspace = async (binding: AgentWorkspaceDto | null) => {
+    if (!projectSlug) return;
+    setSavingWorkspace(true);
+    try {
+      await api.setAgentWorkspace(projectSlug, workspaceProvider, binding);
+      const { providers: updates } = await api.listAgentProviders(projectSlug);
+      const updated = updates.find((item) => item.provider === workspaceProvider);
+      if (updated) setProviders((previous) => previous.map((item) => item.provider === workspaceProvider ? updated : item));
+      setCustomWorkspace(null);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSavingWorkspace(false);
+    }
+  };
 
   const availablePermissions = useMemo(() => {
     const caps = asObj(currentProviderInfo?.capabilities);
@@ -842,7 +871,7 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
       const { thread } = await api.createAgentThread(projectSlug, {
         provider: prov,
         visibility,
-        model: modelValue || undefined,
+        model: prov === workspaceProvider ? selectedModel?.model ?? (modelValue || undefined) : undefined,
         approval_mode: approvalMode || undefined,
         reasoning_effort: effortValue || undefined,
         evidence_refs: attachedRefs.length > 0 ? attachedRefs : undefined,
@@ -897,7 +926,7 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
         const created = await api.createAgentThread(projectSlug, {
           provider: selectedProvider,
           visibility,
-          model: modelValue || undefined,
+          model: selectedModel?.model ?? (modelValue || undefined),
           approval_mode: approvalMode || undefined,
           reasoning_effort: effortValue || undefined,
           evidence_refs: attachedRefs.length > 0 ? attachedRefs : undefined,
@@ -1169,24 +1198,61 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
       {/* Collapsible compact settings strip (off by default to keep right rail clean) */}
       {configOpen && (
         <div className="agent-config-strip" data-testid="agent-config-strip">
+          <label className="agent-cfg-row">
+            <span>新对话工作区</span>
+            <select
+              className="flat-input"
+              disabled={savingWorkspace}
+              value={customWorkspace !== null || customCwd ? "cwd" : projectId ? "project:" + projectId : ""}
+              onChange={(event) => {
+                const value = event.target.value;
+                if (value === "cwd") setCustomWorkspace(customCwd);
+                else void saveWorkspace(value ? { project_id: value.slice("project:".length) } : null);
+              }}
+            >
+              <option value="">{workspaceProvider === "alt-theory" ? "独立对话" : "Codex 默认目录"}</option>
+              {projectId && !availableProjects.some((item) => item.id === projectId) && (
+                <option value={"project:" + projectId}>已绑定项目（当前不可用）</option>
+              )}
+              {availableProjects.map((item) => (
+                <option key={item.id} value={"project:" + item.id} title={item.folders.join("\n")}>
+                  {item.name}
+                </option>
+              ))}
+              <option value="cwd">自定义目录</option>
+            </select>
+          </label>
+          {(customWorkspace !== null || customCwd) && (
+            <div className="agent-cfg-row">
+              <input
+                className="flat-input"
+                aria-label="工作区绝对路径"
+                placeholder="工作区绝对路径"
+                value={customWorkspace ?? customCwd}
+                onChange={(event) => setCustomWorkspace(event.target.value)}
+              />
+              <button type="button" disabled={savingWorkspace || !(customWorkspace ?? customCwd).trim()}
+                onClick={() => void saveWorkspace({ cwd: (customWorkspace ?? customCwd).trim() })}>保存</button>
+            </div>
+          )}
           {availableModels.length > 0 && (
             <label className="agent-cfg-row">
               <span>模型</span>
               <select
                 className="flat-input"
-                value={modelValue}
+                value={selectedModel?.key ?? modelValue}
                 onChange={(e) => {
                   const val = e.target.value;
                   setModelValue(val);
                   if (activeThread && val) {
-                    void handlePatchConfig({ model: val });
+                    void handlePatchConfig({ model: availableModels.find((entry) => entry.key === val)?.model ?? val });
                   }
                 }}
               >
                 <option value="">默认</option>
                 {availableModels.map((m) => (
                   <option key={m.key} value={m.key}>
-                    {m.label}
+                    {m.key}
                   </option>
                 ))}
               </select>

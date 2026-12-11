@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import type { OpenFields } from "@tracecraft/core";
 import {
-  AgentError, fields, string, type AgentConfig, type AgentEvent, type AgentMessage,
+  AgentError, fields, string, type AgentConfig, type AgentWorkspace, type AgentEvent, type AgentMessage,
   type AgentThread, type Connector, type EventSource, type ProviderInfo, type ThreadCreate,
 } from "./types.js";
 
@@ -117,10 +117,27 @@ export class AltTheoryClient implements Connector {
     return fields(await (await this.request(route, method, body)).json());
   }
 
-  async describe(cwd?: string): Promise<ProviderInfo> {
+  async describe(workspace?: AgentWorkspace): Promise<ProviderInfo> {
     try {
-      const capabilities = await this.json("/describe" + (cwd ? "?workspaceDir=" + encodeURIComponent(cwd) : ""));
-      return { provider: "alt-theory", status: "ready", capabilities };
+      const catalog = await this.json("/describe");
+      const projects = Array.isArray(catalog.projects) ? catalog.projects.flatMap((value) => {
+        const project = fields(value);
+        const id = string(project.projectId) ?? string(project.id);
+        const primary_dir = string(project.primaryDir);
+        if (!id || !primary_dir) return [];
+        return [{ id, name: string(project.name) ?? path.basename(primary_dir), primary_dir,
+          additional_dirs: Array.isArray(project.secondaryDirs) ? project.secondaryDirs.filter((dir) => typeof dir === "string") : [] }];
+      }) : [];
+      const cwd = workspace && "cwd" in workspace ? workspace.cwd
+        : workspace && projects.find((project) => project.id === workspace.project_id)?.primary_dir;
+      const capabilities = cwd ? await this.json("/describe?workspaceDir=" + encodeURIComponent(cwd)) : catalog;
+      const models = Array.isArray(capabilities.models) ? capabilities.models.map((value) => {
+        const model = fields(value);
+        return { ...model, label: model.provider && model.id ? model.provider + "/" + model.id : model.label };
+      }) : [];
+      return { provider: "alt-theory", status: "ready", capabilities: {
+        ...capabilities, models, projects: fields(catalog.capabilities).namedProjects === true ? projects : [],
+      } };
     } catch (error) {
       const code = error instanceof AgentError ? error.code : "";
       return { provider: "alt-theory", status: code === "NOT_RUNNING" ? "not_running"
@@ -158,10 +175,16 @@ export class AltTheoryClient implements Connector {
 
   async create(input: ThreadCreate, externalRef: string): Promise<{ id: string }> {
     const defaults = input.reasoning_effort && !input.model ? fields((await this.json("/describe")).defaults) : {};
+    if (input.project_id && fields((await this.json("/describe")).capabilities).namedProjects !== true) {
+      throw new AgentError("Update Alt Theory to bind a named project.", 409, "NAMED_PROJECTS_UNSUPPORTED");
+    }
+    const { projectId: _project, workspacePrimaryDir: explicitDirectory, ...settings } = input.settings ?? {};
     const result = await this.json("/sessions", "POST", {
       settings: {
-        ...input.settings,
-        ...(input.cwd ? { workspacePrimaryDir: input.cwd } : {}),
+        ...settings,
+        ...(input.project_id ? { projectId: input.project_id } :
+          input.cwd ? { workspacePrimaryDir: input.cwd } :
+          explicitDirectory === null ? { workspacePrimaryDir: null } : {}),
         ...(input.model || input.reasoning_effort ? { modelOverride: this.model(input, fields(defaults.model)) } : {}),
         ...(input.approval_mode ? this.permission(input.approval_mode) : {}),
       },

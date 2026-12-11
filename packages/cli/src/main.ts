@@ -15,7 +15,7 @@ import {
 } from "./inputs.js";
 import { importSource } from "./import-source.js";
 import { createTracecraftServer } from "./server.js";
-import { windowAnnotations } from "./views.js";
+import { showQuotation, windowAnnotations } from "./views.js";
 
 const options = {
   help: { type: "boolean", short: "h" },
@@ -56,6 +56,8 @@ const options = {
   source: { type: "string" },
   target: { type: "string" },
   quotation: { type: "string" },
+  blind: { type: "boolean" },
+  context: { type: "string" },
   offset: { type: "string" },
   "before-block": { type: "string" },
   "coding-policy": { type: "string" },
@@ -105,6 +107,7 @@ const usage = {
     "criteria list | add <title> | edit <criterion-id> [--title <text>] [--description <text>] [--eval-method code|llm_judge] [--code <id|none>] | delete <criterion-id> | grade <criterion-id> <source-id> <pass|fail|clear> [--note <text>]",
     "annotate <source-id> [--target source|turns:3..6|blocks:4..6|span:<block-id>:<quote> | --quotation <id>] [--codes <id,...>] [--memo <text>] [--field k=v]",
     "quotation trim <quotation-id> --target <target>",
+    "quotation show <quotation-id> [--project <slug>] [--blind] [--context <N>]",
     "quotation split <project> <quotation-id> (--offset <n> | --before-block <block-id>) [--coding-policy duplicate|keep_left|keep_right]",
     "export-html <project> --out <file.html> [--sources id1,id2] [--codes c1,c2] [--no-memos] [--no-exemplars] [--title <text>]",
     "memo list [--scope code|free] [--code <id>] | show <memo-id> | links <memo-id> | search <query> [--limit <n>] | delete <memo-id>",
@@ -350,6 +353,11 @@ async function command(store: WorkspaceStore, args: Args): Promise<unknown> {
       });
     }
     case "quotation": {
+      if (action === "show") {
+        return showQuotation(store, required(first, "Quotation ID"), {
+          project: v.project, blind: v.blind, context: integer(v.context ?? 0, "--context"),
+        });
+      }
       if (action === "split") {
         const hasPositionalProject = Boolean(second) && !v.project;
         const slug = hasPositionalProject ? projectSlug(store, required(first, "Project slug")) : project();

@@ -31,6 +31,8 @@ When locating a session on behalf of the user, confirm the matched title/timesta
 
 ## Read the Source
 
+**Read a Quotation.** Run `tracecraft quotation show <qid> --project <slug>` to read its excerpt, location, Coding, and Segment Memo. Add `--context 1` for one preceding and one following turn when they matter. For independent blind review, run the same command with `--blind` and base the initial judgment on the returned source evidence. Keep human Coding, Segment Memos, Key Cases, and Staging decisions out of that initial reading.
+
 Use `tracecraft list --project <slug>` to locate a Source or `tracecraft search <query> --project <slug>` to find matching turns and block IDs. Check `tracecraft outline <source-id>` when you need to orient yourself in the Source. Read the relevant turns with `tracecraft show <source-id> --turns <range>`. Add preceding turns, thinking, or tool results when they could change the interpretation. Use `tracecraft code list --project <slug>` for Code IDs and definitions.
 
 For a Code change, use `tracecraft drift-context <code-id> --project <slug>`. Use the positive examples and current definition to guide reading of `candidate_rereview_sources`. Stage a `drift_rescan` proposal when missed evidence makes a material difference to how the revised Code applies.

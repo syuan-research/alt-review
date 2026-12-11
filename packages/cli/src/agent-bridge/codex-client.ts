@@ -1,9 +1,12 @@
 import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createInterface } from "node:readline";
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import path from "node:path";
 import type { OpenFields } from "@tracecraft/core";
 import {
   AgentError, fields, string, type AgentConfig, type AgentEvent, type AgentMessage, type AgentThread,
-  type Connector, type EventSource, type ProviderInfo, type ThreadCreate,
+  type AgentProject, type AgentWorkspace, type Connector, type EventSource, type ProviderInfo, type ThreadCreate,
 } from "./types.js";
 
 export interface CodexCommand { command: string; args: readonly string[] }
@@ -52,6 +55,30 @@ function options(input: AgentConfig) {
     throw new AgentError("Unknown Codex approval policy.", 400, "INVALID_APPROVAL_MODE");
   }
   return { model: typeof input.model === "string" ? input.model : input.model?.id, approvalPolicy: input.approval_mode };
+}
+
+type CodexProject = AgentProject & { native: boolean };
+
+function localProject(id: string | undefined, name: string | undefined, roots: unknown, native: boolean): CodexProject[] {
+  if (!id || !Array.isArray(roots)) return [];
+  const rootPath = (root: unknown) => native ? string(fields(root).path) : string(root);
+  const primary_dir = rootPath(roots[0]);
+  if (!primary_dir || !path.isAbsolute(primary_dir)) return [];
+  const additional_dirs = roots.slice(1).map(rootPath).filter((dir): dir is string => !!dir && path.isAbsolute(dir));
+  return [{ id, name: name ?? path.basename(primary_dir), primary_dir, additional_dirs, native }];
+}
+
+function legacyDesktopProjects(): CodexProject[] {
+  try {
+    const file = path.join(process.env.CODEX_HOME || path.join(homedir(), ".codex"), ".codex-global-state.json");
+    const state = fields(JSON.parse(readFileSync(file, "utf8")));
+    return Object.entries(fields(state["local-projects"])).flatMap(([key, value]) => {
+      const entry = fields(value);
+      return localProject(string(entry.id) ?? key, string(entry.name), entry.rootPaths, false);
+    });
+  } catch {
+    return [];
+  }
 }
 
 class Rpc {
@@ -296,18 +323,25 @@ export class CodexClient implements Connector {
     return this.connection;
   }
 
-  async describe(cwd?: string): Promise<ProviderInfo> {
+  async describe(workspace?: AgentWorkspace): Promise<ProviderInfo> {
     try {
       const rpc = await this.connect();
       const account = await rpc.call("account/read");
       if (account.requiresOpenaiAuth && !account.account) {
         return { provider: "codex", status: "auth_error", detail: "Sign in to the local Codex CLI." };
       }
+      const projects = await this.projects(rpc);
+      const selected = workspace && "project_id" in workspace
+        ? projects.find((project) => project.id === workspace.project_id) : undefined;
+      const cwd = selected?.primary_dir ?? (workspace && "cwd" in workspace ? workspace.cwd : undefined);
       const [models, skills] = await Promise.all([
         this.models(rpc),
-        this.skills(rpc, cwd),
+        this.skills(rpc, cwd ? [cwd, ...(selected?.additional_dirs ?? [])] : []),
       ]);
-      return { provider: "codex", status: "ready", capabilities: { models, skills, permissions: [...policies] } };
+      return { provider: "codex", status: "ready", capabilities: {
+        models, skills, permissions: [...policies],
+        projects: projects.map(({ native: _native, ...project }) => project),
+      } };
     } catch (error) {
       const code = error instanceof AgentError ? error.code : "";
       return { provider: "codex", status: code === "NOT_RUNNING" ? "not_running" : "unreachable",
@@ -315,19 +349,48 @@ export class CodexClient implements Connector {
     }
   }
 
-  private async models(rpc: Rpc): Promise<unknown[]> {
+  private async projects(rpc: Rpc): Promise<CodexProject[]> {
+    const native: CodexProject[] = [];
+    try {
+      let cursor: string | undefined;
+      do {
+        const page = await rpc.call("project/list", { cursor });
+        if (Array.isArray(page.data)) {
+          native.push(...page.data.flatMap((value) => {
+            const item = fields(value);
+            return localProject(string(item.id), string(item.name), item.roots, true);
+          }));
+        }
+        cursor = string(page.nextCursor);
+      } while (cursor);
+    } catch (error) {
+      if (!(error instanceof AgentError) || error.code !== "CODEX_RPC_-32601") throw error;
+    }
+    return native.length ? native : legacyDesktopProjects();
+  }
+
+  private async models(rpc: Rpc): Promise<OpenFields[]> {
+    const reply: OpenFields = await rpc.call("config/read").catch((error) => {
+      if (error instanceof AgentError && error.code === "CODEX_RPC_-32601") return {};
+      throw error;
+    });
+    const configured = string(fields(reply.config).model_provider) ?? "openai";
     let cursor: string | undefined;
-    const models: unknown[] = [];
+    const models: OpenFields[] = [];
     do {
       const page = await rpc.call("model/list", { cursor });
-      if (Array.isArray(page.data)) models.push(...page.data);
+      if (Array.isArray(page.data)) models.push(...page.data.map((value) => {
+        const model = fields(value);
+        const provider = string(model.modelProvider) ?? string(model.provider) ?? configured;
+        return { ...model, provider, label: provider + "/" + model.id };
+      }));
       cursor = string(page.nextCursor);
     } while (cursor);
     return models;
   }
 
-  private async skills(rpc: Rpc, cwd?: string): Promise<OpenFields[]> {
-    const { data } = await rpc.call("skills/list", { cwds: cwd ? [cwd] : [] });
+  private async skills(rpc: Rpc, cwds: string[]): Promise<OpenFields[]> {
+    const { data } = await rpc.call("skills/list", { cwds });
     return Array.isArray(data) ? data.flatMap((entry) => {
       const { skills } = fields(entry);
       return Array.isArray(skills) ? skills.map(fields) : [];
@@ -336,7 +399,15 @@ export class CodexClient implements Connector {
 
   async create(input: ThreadCreate) {
     const rpc = await this.connect();
-    const result = await rpc.call("thread/start", { ...options(input), cwd: input.cwd });
+    const selected = input.project_id ? (await this.projects(rpc)).find((project) => project.id === input.project_id) : undefined;
+    if (input.project_id && !selected) throw new AgentError("Codex project not found.", 404, "PROJECT_NOT_FOUND");
+    const result = await rpc.call("thread/start", {
+      ...options(input),
+      modelProvider: typeof input.model === "object" ? input.model.provider : undefined,
+      cwd: selected?.primary_dir ?? input.cwd,
+      ...(selected?.native ? { projectId: selected.id } : {}),
+      ...(selected ? { runtimeWorkspaceRoots: [selected.primary_dir, ...selected.additional_dirs] } : {}),
+    });
     const info = fields(result.thread);
     const id = string(info.id);
     if (!id) throw new AgentError("Codex did not return a thread ID.", 502, "INVALID_AGENT_REPLY");
@@ -371,7 +442,10 @@ export class CodexClient implements Connector {
     const resumed = await rpc.resume(thread.native_id);
     const nativeInput: OpenFields[] = input.text ? [{ type: "text", text: input.text, text_elements: [] }] : [];
     if (input.skill) {
-      const skills = await this.skills(rpc, string(resumed.cwd) ?? string(fields(resumed.thread).cwd));
+      const cwd = string(resumed.cwd) ?? string(fields(resumed.thread).cwd);
+      const roots = Array.isArray(resumed.runtimeWorkspaceRoots)
+        ? resumed.runtimeWorkspaceRoots.filter((value): value is string => typeof value === "string") : [];
+      const skills = await this.skills(rpc, [...new Set([...(cwd ? [cwd] : []), ...roots])]);
       const skill = skills.find((skill) => skill.name === input.skill || skill.path === input.skill);
       if (!skill || !string(skill.path)) throw new AgentError("Codex Skill not found in this workspace.", 404, "SKILL_NOT_FOUND");
       nativeInput.push({ type: "skill", name: skill.name, path: skill.path });

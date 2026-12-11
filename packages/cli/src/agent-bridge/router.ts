@@ -8,7 +8,7 @@ import { CodexClient, type CodexCommand } from "./codex-client.js";
 import { ThreadStore } from "./thread-store.js";
 import {
   AgentError, fields, string, type AgentConfig, type AgentEvent, type AgentThread,
-  type Connector, type EvidenceRef, type EventSource, type StartedRun,
+  type AgentWorkspace, type Connector, type EvidenceRef, type EventSource, type Provider, type StartedRun,
 } from "./types.js";
 
 export interface AgentBridgeOptions {
@@ -18,6 +18,20 @@ export interface AgentBridgeOptions {
 
 function optionalText(input: unknown, name: string): string | undefined {
   return input === undefined ? undefined : required(input, name);
+}
+
+const providers = ["alt-theory", "codex"] as const;
+
+function workspace(input: OpenFields): AgentWorkspace | undefined {
+  const project_id = optionalText(input.project_id, "project_id");
+  const cwd = optionalText(input.cwd, "cwd");
+  if (project_id && cwd) throw new InputError("Choose project_id or cwd.");
+  if (cwd && !path.isAbsolute(cwd)) throw new InputError("cwd must be an absolute working directory.");
+  return project_id ? { project_id } : cwd ? { cwd } : undefined;
+}
+
+function workspaceField(provider: Provider): string {
+  return "agent_workspace_" + provider;
 }
 
 function config(input: OpenFields): AgentConfig {
@@ -53,7 +67,11 @@ function evidence(store: WorkspaceStore, project: string, input: unknown): Evide
     if (turn_idx !== undefined && !store.getSourceBlocks(project, source_id).some((block) => block.turn_idx === turn_idx)) {
       throw new InputError("Turn not found in the referenced Source.", 404);
     }
-    return { source_id, turn_idx, quotation_id };
+    if (raw.blind !== undefined && typeof raw.blind !== "boolean") {
+      throw new InputError("blind must be a boolean.");
+    }
+    if (raw.blind && !quotation_id) throw new InputError("Blind review requires a quotation_id.");
+    return { source_id, turn_idx, quotation_id, ...(raw.blind === undefined ? {} : { blind: raw.blind }) };
   });
 }
 
@@ -62,7 +80,8 @@ function withEvidence(text: string, project: string, refs: EvidenceRef[]): strin
   const lines = refs.map((ref) => [
     "source=" + ref.source_id,
     ref.turn_idx === undefined ? undefined : "turn=" + ref.turn_idx,
-    ref.quotation_id === undefined ? undefined : "quotation=" + ref.quotation_id,
+    ref.quotation_id === undefined ? undefined : "quotation=" + ref.quotation_id +
+      (ref.blind ? " (blind: use tracecraft quotation show " + ref.quotation_id + " --project " + project + " --blind)" : ""),
   ].filter(Boolean).join(", "));
   return [text, "", "Tracecraft context: project=" + project, ...lines.map((line) => "- " + line)].join("\n").trim();
 }
@@ -150,15 +169,34 @@ export function createAgentBridge(
     return next;
   }
 
+  function defaultWorkspace(project: string, provider: Provider) {
+    return workspace(fields(store.getProject(project).fields[workspaceField(provider)]));
+  }
+
   async function handle(req: IncomingMessage, res: ServerResponse, url: URL, segments: string[]): Promise<boolean> {
     const method = req.method;
     if (segments.join("/") === "agent/providers" && method === "GET") {
       const slug = url.searchParams.get("project_slug");
-      const cwd = slug === null ? undefined : path.join(store.dataRoot, "projects", projectSlug(store, slug));
-      json(res, 200, { providers: await Promise.all([alt.describe(cwd), codex.describe(cwd)]) });
+      const project = slug === null ? undefined : projectSlug(store, slug);
+      const descriptions = await Promise.all(providers.map(async (provider) => {
+        const binding = project ? defaultWorkspace(project, provider) : undefined;
+        return { ...await connectors[provider].describe(binding), workspace: binding };
+      }));
+      json(res, 200, { providers: descriptions });
       return true;
     }
-    if (segments[0] !== "projects" || segments[2] !== "agent" || segments[3] !== "threads") return false;
+    if (segments[0] !== "projects" || segments[2] !== "agent") return false;
+    if (segments[3] === "workspace" && segments.length === 4 && method === "PATCH") {
+      const project = projectSlug(store, segments[1]);
+      const input = await inputBody(req);
+      const provider = choice(input.provider, providers, "provider");
+      const binding = input.workspace === null ? null : workspace(object(input.workspace, "workspace"));
+      if (binding === undefined) throw new InputError("Choose a project_id, cwd, or null workspace.");
+      await store.updateProject(project, { fields: { [workspaceField(provider)]: binding } });
+      json(res, 200, { workspace: binding });
+      return true;
+    }
+    if (segments[3] !== "threads") return false;
     const project = projectSlug(store, segments[1]);
     const id = segments[4];
     const action = segments[5];
@@ -201,16 +239,20 @@ export function createAgentBridge(
     }
     if (!id && method === "POST") {
       const input = await routeBody();
-      const provider = choice(input.provider, ["alt-theory", "codex"], "provider");
+      const provider = choice(input.provider, providers, "provider");
       const updates = config(input);
       const refs = evidence(store, project, input.evidence_refs);
       const title = optionalText(input.title, "title");
-      const cwd = optionalText(input.cwd, "cwd") ?? path.join(store.dataRoot, "projects", project);
-      if (!path.isAbsolute(cwd)) throw new InputError("cwd must be an absolute working directory.");
       const localSettings = input.settings === undefined ? undefined : object(input.settings, "settings");
+      const nativeWorkspace = provider === "alt-theory" ? workspace({
+        project_id: localSettings?.projectId,
+        cwd: localSettings?.workspacePrimaryDir ?? undefined,
+      }) : undefined;
+      const independent = provider === "alt-theory" && localSettings?.workspacePrimaryDir === null;
+      const binding = workspace(input) ?? nativeWorkspace ?? (independent ? undefined : defaultWorkspace(project, provider));
       // Open the local index before allocating a native thread.
       index.list(project);
-      const native = await connectors[provider].create({ ...updates, cwd, title, settings: localSettings }, externalRef);
+      const native = await connectors[provider].create({ ...updates, ...binding, title, settings: localSettings }, externalRef);
       const thread = index.add({
         project_slug: project, provider, native_id: native.id, title: title ?? native.title ?? (provider === "codex" ? "Codex" : "Alt Theory"),
         visibility: updates.visibility ?? "visible", updated_at: new Date().toISOString(), evidence_refs: refs, config: updates,

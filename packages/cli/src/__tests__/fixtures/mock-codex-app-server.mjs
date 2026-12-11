@@ -1,7 +1,8 @@
 import fs from "node:fs";
+import path from "node:path";
 import readline from "node:readline";
 
-const [audit] = process.argv.slice(2);
+const [audit, mode] = process.argv.slice(2);
 const log = (entry) => fs.appendFileSync(audit, JSON.stringify(entry) + "\n");
 const send = (entry) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...entry }) + "\n");
 const lines = readline.createInterface({ input: process.stdin });
@@ -28,6 +29,12 @@ lines.on("line", (line) => {
   }
   switch (message.method) {
     case "account/read": return reply({ requiresOpenaiAuth: false, account: null });
+    case "config/read": return reply({ config: { model_provider: "fixture-model-provider" } });
+    case "project/list": {
+      if (mode === "legacy") return send({ id: message.id, error: { code: -32601, message: "Unknown method" } });
+      return reply({ data: [{ id: "codex-study", name: "Codex Study",
+        roots: ["research", "vault"].map((dir) => ({ path: path.join(path.dirname(audit), dir) })) }], nextCursor: null });
+    }
     case "model/list": return reply(params.cursor
       ? { data: [{ id: "mock-second" }], nextCursor: null }
       : { data: [{ id: "mock-model", supportedReasoningEfforts: [{ reasoningEffort: "high" }] }], nextCursor: "page-2" });

@@ -4,10 +4,20 @@ export type Provider = "alt-theory" | "codex";
 export type Visibility = "visible" | "background";
 export type ProviderStatus = "ready" | "not_running" | "auth_error" | "unreachable";
 
+export type AgentWorkspace = { project_id: string } | { cwd: string };
+
+export interface AgentProject {
+  id: string;
+  name: string;
+  primary_dir: string;
+  additional_dirs: string[];
+}
+
 export interface ProviderInfo {
   provider: Provider;
   status: ProviderStatus;
   capabilities?: unknown;
+  workspace?: AgentWorkspace;
   detail?: string;
 }
 
@@ -15,6 +25,7 @@ export interface EvidenceRef {
   source_id: string;
   turn_idx?: number;
   quotation_id?: string;
+  blind?: boolean;
 }
 
 export interface AgentConfig {
@@ -26,6 +37,7 @@ export interface AgentConfig {
 
 export interface ThreadCreate extends AgentConfig {
   cwd?: string;
+  project_id?: string;
   title?: string;
   settings?: OpenFields;
 }
@@ -67,7 +79,7 @@ export interface EventSource {
 }
 
 export interface Connector {
-  describe(cwd?: string): Promise<ProviderInfo>;
+  describe(workspace?: AgentWorkspace): Promise<ProviderInfo>;
   create(input: ThreadCreate, externalRef: string): Promise<{ id: string; title?: string }>;
   read(thread: AgentThread): Promise<unknown>;
   send(thread: AgentThread, input: AgentMessage): Promise<StartedRun>;
