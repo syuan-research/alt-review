@@ -1,4 +1,4 @@
-import { reanchorTextSpan } from "./anchoring.js";
+import { reanchorBlockSpan } from "./anchoring.js";
 import type { NormalizedBlock, Quotation, ReanchorResult } from "./types.js";
 
 const fallback: ReanchorResult = {
@@ -27,7 +27,7 @@ export function resolveQuotationEvidence(
   const spans = target.kind === "multi_span" ? target.segments : target.kind === "text_span" ? [target] : [];
   const anchors = spans.map((span) => {
     const block = blocks.get(span.block_id);
-    const anchor = block ? reanchorTextSpan(block.content, span) : fallback;
+    const anchor = block ? reanchorBlockSpan(block, span) : fallback;
     if (anchor.matched) {
       located_segments.push({
         block_id: span.block_id, start_offset: anchor.start_offset, end_offset: anchor.end_offset,

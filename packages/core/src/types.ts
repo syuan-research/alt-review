@@ -175,6 +175,8 @@ export interface Quotation {
 export interface CodeNode {
   code_id: string;
   name: string;
+  refi_guid?: string;
+  is_codable?: boolean;
   parent_id: string | null;
   color: string;
   definition: string;

@@ -1,4 +1,4 @@
-import type { ReanchorResult, TextSpanTarget } from "./types.js";
+import type { NormalizedBlock, ReanchorResult, TextSpanTarget } from "./types.js";
 
 const CONTEXT_WINDOW = 32;
 
@@ -20,7 +20,7 @@ function findAllOccurrences(haystack: string, needle: string): number[] {
  * strips inline markdown wrappers (`**`, `__`, `` ` ``, `*`) and collapses whitespace while
  * retaining a character-to-original-offset map so matched spans map back to raw offsets.
  */
-function normalizeWithMap(raw: string): { norm: string; rawOffsets: number[] } {
+function normalizeWithMap(raw: string, markdown = true): { norm: string; rawOffsets: number[] } {
   let norm = "";
   const rawOffsets: number[] = [];
   let inSpace = false;
@@ -28,7 +28,7 @@ function normalizeWithMap(raw: string): { norm: string; rawOffsets: number[] } {
   for (let i = 0; i < raw.length; i++) {
     const ch = raw[i];
     // Skip lightweight inline markdown formatting markers
-    if (ch === "`" || ch === "*" || ch === "_") {
+    if (markdown && (ch === "`" || ch === "*" || ch === "_")) {
       continue;
     }
     if (/\s/.test(ch)) {
@@ -40,8 +40,9 @@ function normalizeWithMap(raw: string): { norm: string; rawOffsets: number[] } {
       continue;
     }
     inSpace = false;
-    norm += ch.toLowerCase();
-    rawOffsets.push(i);
+    const lower = ch.toLowerCase();
+    norm += lower;
+    for (let j = 0; j < lower.length; j++) rawOffsets.push(i);
   }
   if (norm.endsWith(" ")) {
     norm = norm.slice(0, -1);
@@ -188,7 +189,11 @@ export function textSpanSplitBoundary(blockText: string, target: TextSpanTarget,
  * Never throws or silently drops; returns `strategy: "fallback_block"` with `matched: false`
  * if the text cannot be located so the UI can show a graceful "needs re-anchor" badge on the block.
  */
-export function reanchorTextSpan(blockText: string, target: TextSpanTarget): ReanchorResult {
+export function reanchorBlockSpan(block: NormalizedBlock, target: TextSpanTarget): ReanchorResult {
+  return reanchorTextSpan(block.content, target, typeof block.fields?.page_number !== "number");
+}
+
+export function reanchorTextSpan(blockText: string, target: TextSpanTarget, markdown = true): ReanchorResult {
   const { exact, prefix, suffix, occurrence } = target;
   if (!exact || !blockText) {
     return { matched: false, start_offset: 0, end_offset: 0, strategy: "fallback_block" };
@@ -240,7 +245,8 @@ export function reanchorTextSpan(blockText: string, target: TextSpanTarget): Rea
   }
 
   // Normalized fuzzy match (bridges rendered DOM text vs raw Markdown source, including cross-block selections)
-  for (const normFn of [normalizeWithMap, normalizeCompactWithMap]) {
+  const normalizers = markdown ? [normalizeWithMap, normalizeCompactWithMap] : [(raw: string) => normalizeWithMap(raw, false)];
+  for (const normFn of normalizers) {
     const hay = normFn(blockText);
     const needle = normFn(exact).norm;
     if (!needle) continue;

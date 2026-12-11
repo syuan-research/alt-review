@@ -1,3 +1,4 @@
+import { mergeRefiCodes, readQdc } from "./refi-codebook.js";
 import { resolveQuotationEvidence } from "./quotation-evidence.js";
 import type { PdfLayout } from "./pdf-layout.js";
 import { hashSourceBlocks } from "./source-content.js";
@@ -7,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import YAML from "yaml";
-import { buildTextSpanAnchor, reanchorTextSpan, textSpanSplitBoundary } from "./anchoring.js";
+import { buildTextSpanAnchor, reanchorBlockSpan, reanchorTextSpan, textSpanSplitBoundary } from "./anchoring.js";
 import { quotationSplitCodingPolicies } from "./dto.js";
 import {
   computeCalibrationStats,
@@ -281,21 +282,24 @@ interface JoinedBlocks {
   text: string;
   entries: JoinedBlockEntry[];
   byId: Map<string, JoinedBlockEntry>;
+  pdf: boolean;
 }
 
 function buildJoinedBlocks(blocks: readonly NormalizedBlock[]): JoinedBlocks {
   let text = "";
+  const pdf = blocks.some((block) => typeof block.fields?.page_number === "number");
   const entries: JoinedBlockEntry[] = [];
   const byId = new Map<string, JoinedBlockEntry>();
   for (let i = 0; i < blocks.length; i++) {
     const block = blocks[i];
+    if (pdf && i > 0) text += "\n";
     const start = text.length;
     text += block.content;
     const entry: JoinedBlockEntry = { block, index: i, start, end: text.length };
     entries.push(entry);
     byId.set(block.block_id, entry);
   }
-  return { text, entries, byId };
+  return { text, entries, byId, pdf };
 }
 
 function scoreJoinedContext(
@@ -355,7 +359,7 @@ function migrateSingleTextSpan(
   if (joinedOld.text === joinedNew.text && joinedNew.entries.length > 0) {
     const oldEntry = joinedOld.byId.get(span.block_id);
     if (oldEntry) {
-      const oldAnchor = reanchorTextSpan(oldEntry.block.content, span);
+      const oldAnchor = reanchorBlockSpan(oldEntry.block, span);
       if (oldAnchor.matched) {
         const segs = sliceJoinedRangeToSegments(
           joinedNew,
@@ -412,7 +416,7 @@ function migrateSingleTextSpan(
       }
     }
     if (!foundExactInBlock) {
-      const anchor = reanchorTextSpan(content, span);
+      const anchor = reanchorBlockSpan(entry.block, span);
       if (anchor.matched) {
         const cand: Candidate = {
           segments: [buildTextSpanAnchor(content, anchor.start_offset, anchor.end_offset, entry.block.block_id)],
@@ -436,7 +440,7 @@ function migrateSingleTextSpan(
   // including when a paragraph gained/lost blank lines while a verbatim duplicate exists elsewhere).
   const evalJoinedWindow = (winStart: number, winEnd: number) => {
     const slice = joinedNew.text.slice(winStart, winEnd);
-    const hit = reanchorTextSpan(slice, span);
+    const hit = reanchorTextSpan(slice, span, !joinedNew.pdf);
     if (!hit.matched) return;
     const absS = winStart + hit.start_offset;
     const absE = winStart + hit.end_offset;
@@ -579,8 +583,8 @@ function migrateTargetToBlocks(
         continue;
       }
       const blkText = item.entry.block.content;
-      const a1 = reanchorTextSpan(blkText, prev);
-      const a2 = reanchorTextSpan(blkText, item.seg);
+      const a1 = reanchorBlockSpan(item.entry.block, prev);
+      const a2 = reanchorBlockSpan(item.entry.block, item.seg);
       if (a1.matched && a2.matched) {
         const gapStart = Math.min(a1.end_offset, a2.end_offset);
         const gapEnd = Math.max(a1.start_offset, a2.start_offset);
@@ -1541,6 +1545,17 @@ export class WorkspaceStore {
     atomicWriteTextSync(this.codebookYamlPath(projectSlug), YAML.stringify(cb));
   }
 
+  async importQdc(projectSlug: string, xml: string) {
+    this.assertProjectExists(projectSlug);
+    const imported = readQdc(xml);
+    return this.writeQueue.enqueue(this.projectLock(projectSlug), () => {
+      const codebook = this.getCodebook(projectSlug);
+      const result = mergeRefiCodes(codebook.codes, imported, () => makeId("code"), DEFAULT_CODE_PALETTE[0], nowIso());
+      if (result.added || result.updated) this.saveCodebookSync(projectSlug, codebook);
+      return result;
+    });
+  }
+
   async addCode(
     projectSlug: string,
     input: {
@@ -1912,7 +1927,7 @@ export class WorkspaceStore {
         if (block && typeof target.exact === "string" && target.exact.trim() &&
             typeof target.prefix === "string" && typeof target.suffix === "string" &&
             (target.occurrence === undefined || (Number.isSafeInteger(target.occurrence) && target.occurrence >= 0)) &&
-            reanchorTextSpan(block.content, target).matched) return;
+            reanchorBlockSpan(block, target).matched) return;
         break;
       }
       case "multi_span": {
@@ -1936,7 +1951,7 @@ export class WorkspaceStore {
               typeof seg.prefix !== "string" ||
               typeof seg.suffix !== "string" ||
               (seg.occurrence !== undefined && (!Number.isSafeInteger(seg.occurrence) || seg.occurrence < 0)) ||
-              !reanchorTextSpan(block.content, seg).matched
+              !reanchorBlockSpan(block, seg).matched
             ) {
               allOk = false;
               break;
@@ -1990,7 +2005,7 @@ export class WorkspaceStore {
         }
         const block = byId.get(target.block_id);
         if (!block) throw new StoreError("CONFLICT", "The Quotation's block is unavailable.");
-        const anchor = reanchorTextSpan(block.content, target);
+        const anchor = reanchorBlockSpan(block, target);
         const cut = textSpanSplitBoundary(block.content, target, offset, anchor);
         if (!anchor.matched || cut <= anchor.start_offset || cut >= anchor.end_offset ||
             /[\uD800-\uDBFF][\uDC00-\uDFFF]/.test(block.content.slice(cut - 1, cut + 1))) {
@@ -2024,7 +2039,7 @@ export class WorkspaceStore {
           const segAnchors = segs.map((s) => {
             const blk = byId.get(s.block_id);
             return blk
-              ? reanchorTextSpan(blk.content, s)
+              ? reanchorBlockSpan(blk, s)
               : { matched: false, start_offset: 0, end_offset: 0, strategy: "fallback_block" as const };
           });
           if (segs.length === 1) {

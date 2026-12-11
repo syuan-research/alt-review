@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { buildTextSpanAnchor, WorkspaceStore, type NormalizedBlock } from "@tracecraft/core";
 import JSZip from "jszip";
 import { expect, it } from "vitest";
+import { interview, syntheticPdf } from "./qda-fixtures.js";
 import { createTracecraftServer } from "../server.js";
 
 const cli = fileURLToPath(new URL("../../dist/main.js", import.meta.url));
@@ -58,68 +59,6 @@ function span(block: NormalizedBlock, exact: string) {
   const index = block.content.indexOf(exact);
   expect(index, block.content).toBeGreaterThanOrEqual(0);
   return buildTextSpanAnchor(block.content, index, index + exact.length, block.block_id);
-}
-
-async function interview(firstAnswer = "First speaker explains the fieldwork.") {
-  const zip = new JSZip();
-  const w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
-  const rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
-  const relBody = (targets: [string, string][]) => `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${targets.map(
-    ([type, target], i) => `<Relationship Id="rId${i}" Type="${rel}/${type}" Target="${target}"/>`,
-  ).join("")}</Relationships>`;
-  zip.file("[Content_Types].xml", `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
-    <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
-    <Default Extension="xml" ContentType="application/xml"/>
-    <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
-    </Types>`);
-  zip.file("_rels/.rels", relBody([["officeDocument", "word/document.xml"]]));
-  zip.file("word/_rels/document.xml.rels", relBody([["styles", "styles.xml"], ["numbering", "numbering.xml"]]));
-  zip.file("word/styles.xml", `<w:styles xmlns:w="${w}"><w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/></w:style></w:styles>`);
-  zip.file("word/numbering.xml", `<w:numbering xmlns:w="${w}"><w:abstractNum w:abstractNumId="0">
-    <w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="bullet"/><w:lvlText w:val="•"/></w:lvl>
-    <w:lvl w:ilvl="1"><w:start w:val="1"/><w:numFmt w:val="bullet"/><w:lvlText w:val="◦"/></w:lvl>
-    </w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>`);
-  const paragraph = (text: string, props = "") => `<w:p><w:pPr>${props}</w:pPr><w:r><w:t>${text}</w:t></w:r></w:p>`;
-  const list = (text: string, level: number) => paragraph(text, `<w:numPr><w:ilvl w:val="${level}"/><w:numId w:val="1"/></w:numPr>`);
-  const row = (cells: string[], header = false) => `<w:tr>${header ? "<w:trPr><w:tblHeader/></w:trPr>" : ""}${cells.map(
-    (cell) => "<w:tc>" + paragraph(cell) + "</w:tc>",
-  ).join("")}</w:tr>`;
-  zip.file("word/document.xml", `<w:document xmlns:w="${w}"><w:body>
-    ${paragraph("Field interview", '<w:pStyle w:val="Heading1"/>')}
-    ${paragraph(firstAnswer)}${paragraph("Second speaker recalls the market.")}
-    ${list("Field sites", 0)}${list("Nested market site", 1)}
-    <w:tbl>${row(["Site", "Evidence"], true)}${row(["Station", "Recorded observation"])}</w:tbl>
-    </w:body></w:document>`);
-  return zip.generateAsync({ type: "nodebuffer" });
-}
-
-function syntheticPdf({ shift = 0, empty = false, padding = 0 } = {}): Buffer {
-  const line = (x: number, y: number, value: string) => `1 0 0 1 ${x + shift} ${y} Tm (${value}) Tj\n`;
-  const pageA = line(150, 750, "Fieldwork report with a full-width heading") + line(45, 720, "Left column first") + line(320, 720, "Right column first") +
-    line(45, 700, "Left column second") + line(320, 700, "Right column second") + line(160, 40, "Fieldwork report footer across the columns");
-  const pageB = line(45, 710, "Second page field notes");
-  const stream = (text: string) => `<< /Length ${text.length} >>\nstream\n${text}\nendstream`;
-  const drawing = (content: string) => stream(empty ? "" : "BT /F1 12 Tf\n" + content + "ET");
-  const objects = [
-    "<< /Type /Catalog /Pages 2 0 R >>",
-    "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
-    ...[6, 7].map((ref) => `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792]
-      /Resources << /Font << /F1 5 0 R >> >> /Contents ${ref} 0 R >>`),
-    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
-    drawing(pageA), drawing(pageB),
-    ...(padding ? [stream(" ".repeat(padding))] : []),
-  ];
-  let body = "%PDF-1.4\n";
-  const offsets = objects.map((object, index) => {
-    const start = body.length;
-    body += `${index + 1} 0 obj\n${object}\nendobj\n`;
-    return start;
-  });
-  const xref = body.length;
-  body += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
-  body += offsets.map((offset) => String(offset).padStart(10, "0") + " 00000 n \n").join("");
-  body += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
-  return Buffer.from(body, "ascii");
 }
 
 it("imports a DOCX with structural positions, codes and migrates its evidence, and scans text files", async () => workspace(async ({
@@ -225,6 +164,22 @@ it("reads two PDF columns and cross-page evidence, preserves layout revisions, a
   expect(nextLayout.pages[0].runs[1].x_pt).toBeCloseTo(first.x_pt + 12);
   expect(nextLayout.raw_sha256).toBe(sha(shifted));
   expect(await fs.readFile(store.getArchivedSourceFile("study", id))).toEqual(original);
+
+  // A Markdown formatting fallback would erase this literal pipe and anchor to unrelated PDF text.
+  const oldLiteral = await store.forkMigrateSourceBlocks("study", nextId, {
+    blocks: [{ ...page1, content: "Interview code A|B is literal." }],
+    trash_old_source: false,
+  });
+  await store.upsertCoding("study", {
+    source_id: oldLiteral.meta.source_id, code_ids: [code.code_id],
+    target: span({ ...page1, content: "Interview code A|B is literal." }, "A|B"),
+  });
+  const changedLiteral = await store.forkMigrateSourceBlocks("study", oldLiteral.meta.source_id, {
+    blocks: [{ ...page1, content: "Interview code A B is a different value." }],
+  });
+  const literalQuote = store.getSourceDetail("study", changedLiteral.meta.source_id).quotations
+    .find((quote) => quote.target.kind === "text_span" && quote.target.exact === "A|B");
+  expect(literalQuote?.evidence).toMatchObject({ matched: false, missing_excerpts: ["A|B"] });
   expect(await fs.readFile(path.join(store.dataRoot, "projects", "study", "sources", nextId, "pdf-layout.json"), "utf8"))
     .toContain(sha(shifted));
   const html = await (await request("export-html?sources=" + nextId)).text();
@@ -244,4 +199,133 @@ it("reads two PDF columns and cross-page evidence, preserves layout revisions, a
     { page_number: 1, has_text_layer: false }, { page_number: 2, has_text_layer: false },
   ]);
   expect((await fs.stat(store.getArchivedSourceFile("study", blankId))).size).toBe(blank.length);
+}), 30000);
+
+it("exchanges a nested, bilingual QDC codebook and safely merges repeat imports by GUID", async () => workspace(async ({
+  root, store, request, command,
+}) => {
+  const categoryGuid = "51ab31cb-d337-4fcd-b267-b0a0b404bb1f";
+  const childGuid = "5aab3100-d337-4fcd-b267-b0a0b404bb1f";
+  const seed = '<q:CodeBook xmlns:q="urn:QDA-XML:codebook:1.0"><q:Codes>' +
+    '<q:Code guid="{' + categoryGuid.toUpperCase() + '}" name="分類 &amp; category" isCodable="false" color="#abc">' +
+    '<q:Code guid="' + childGuid + '" name="訪談 Evidence" isCodable="true" color="#a0b1c2">' +
+    '<q:Description>中英文 &lt;definition&gt;</q:Description></q:Code></q:Code></q:Codes></q:CodeBook>';
+  expect(await responseJson(await request("import-qdc", { xml: seed }))).toEqual({ added: 2, updated: 0, skipped: 0 });
+  const [category, child] = store.getCodebook("study").codes;
+  const historical = await store.addCode("study", { name: "Archived label", parent_id: category.code_id });
+  await store.mergeCode("study", { from_code_id: historical.code_id, to_code_id: child.code_id });
+  const leaf = await store.addCode("study", { name: "第三層 / Leaf", parent_id: child.code_id, color: "#123456" });
+  const out = path.join(root, "book.qdc");
+  await command("export-qdc", "study", "--out", out);
+  const xml = await fs.readFile(out, "utf8");
+  expect(xml).not.toContain("Archived label");
+  expect(xml).toContain('guid="' + categoryGuid + '"');
+  expect(await (await request("export-qdc", {})).text()).toBe(xml);
+  await store.initProject("Roundtrip");
+  expect(await command("import-qdc", "roundtrip", out)).toEqual({ added: 3, updated: 0, skipped: 0 });
+  const codes = store.getCodebook("roundtrip").codes;
+  expect(codes).toMatchObject([
+    { name: "分類 & category", is_codable: false, color: "#aabbcc", refi_guid: categoryGuid },
+    { name: "訪談 Evidence", definition: "中英文 <definition>", color: "#a0b1c2", parent_id: codes[0].code_id },
+    { name: leaf.name, parent_id: codes[1].code_id, color: "#123456" },
+  ]);
+  expect(await command("import-qdc", "roundtrip", out)).toEqual({ added: 0, updated: 0, skipped: 3 });
+  expect(store.getCodebook("roundtrip").codes).toEqual(codes);
+  const updated = await responseJson(await request("import-qdc", { xml: seed.replace("#a0b1c2", "#112233") }));
+  expect(updated).toEqual({ added: 0, updated: 1, skipped: 1 });
+  expect(store.getCodebook("study").codes.find((code) => code.code_id === child.code_id)?.color).toBe("#112233");
+}), 30000);
+
+it("exports a mixed QDPX project with resolvable reference paths, exact text and PDF evidence", async () => workspace(async ({
+  root, store, request, command,
+}) => {
+  const create = async (name: string, bytes: Buffer | string) => {
+    const file = path.join(root, name);
+    await fs.writeFile(file, bytes);
+    return (await responseJson(await request("import", { path: file }))).meta.source_id as string;
+  };
+  const md = await create("notes.md", "# 田野筆記 📝\r\n\r\n第一段 apples\r\nkeep\r\n\r\n## Follow-up\r\n\r\n第二段 oranges");
+  const docx = await create("interview.docx", await interview());
+  const pdf = await create("report.pdf", syntheticPdf({ rotateSecond: true }));
+  const trashed = await create("trash.txt", "Omit this material");
+  await store.trashSource("study", trashed);
+  await store.updateSourceState("study", docx, { fields: { group: "Interview material" } });
+  await store.updateSourceState("study", pdf, { fields: { group: "Interview material" } });
+  const parent = await store.addCode("study", { name: "Research" });
+  const code = await store.addCode("study", { name: "Field work", parent_id: parent.code_id });
+  const other = await store.addCode("study", { name: "Outside filter" });
+  const saveCoding = (id: string, target: Parameters<WorkspaceStore["upsertCoding"]>[1]["target"], memo = "") =>
+    store.upsertCoding("study", { source_id: id, target, code_ids: [code.code_id], memo });
+  const mdBlocks = store.getSourceBlocks("study", md);
+  const cross = await saveCoding(md, { kind: "multi_span", segments: [
+    span(mdBlocks[0], "第一段 apples\r\nkeep"), span(mdBlocks[1], "第二段 oranges"),
+  ] }, "Segment analysis");
+  const table = store.getSourceBlocks("study", docx).find((block) => block.fields?.structure === "table")!;
+  await saveCoding(docx, span(table, "Recorded observation"));
+  const [page1, page2] = store.getSourceBlocks("study", pdf);
+  await saveCoding(pdf, { kind: "multi_span", segments: [span(page1, "Right column second"), span(page2, "field notes")] });
+  await store.createMemo("study", { title: "Free Memo", scope: "free", markdown: "Study-wide memo." });
+  await store.createMemo("study", {
+    title: "Code Memo", scope: "code", code_id: code.code_id,
+    markdown: "[[quote:" + cross.quotation.quotation_id + "]]",
+  });
+
+  const prior = await create("revision.txt", "Removed landmark." + " ".repeat(790) + "\n\nSurviving evidence.");
+  const [removed, survived] = store.getSourceBlocks("study", prior);
+  await saveCoding(prior, { kind: "multi_span", segments: [span(removed, "Removed landmark"), span(survived, "Surviving evidence")] });
+  const revision = await store.forkMigrateSourceBlocks("study", prior, {
+    blocks: [{ ...survived, content: "Surviving evidence." }],
+  });
+  const partial = store.getSourceDetail("study", revision.meta.source_id).quotations[0];
+  expect(partial.evidence?.matched).toBe(false);
+  const blind = await command("quotation", "show", partial.quotation_id, "--blind");
+  expect(blind.matched).toBe(false);
+  expect(JSON.stringify(blind)).not.toMatch(/Removed landmark|missing_excerpts|coding|memo|migration_/i);
+
+  const out = path.join(root, "study.qdpx");
+  const report = await command("export-qdpx", "study", "--out", out, "--line-endings", "crlf");
+  expect(report.unexported_or_partial).toContainEqual(expect.objectContaining({
+    quotation_id: partial.quotation_id, reason: "unresolved_anchor", missing_excerpts: ["Removed landmark"],
+  }));
+  const zip = await JSZip.loadAsync(await fs.readFile(out));
+  const xml = await zip.file("project.qde")!.async("string");
+  expect(xml).toContain('xmlns="urn:QDA-XML:project:1.0"');
+  expect(xml).toContain("<Users>");
+  expect(xml).toContain("<MemberSource ");
+  expect(xml).not.toContain("Omit this material");
+  expect(xml).not.toContain("Removed landmark");
+  expect(xml.match(/<NoteRef\b/g)!.length).toBeGreaterThan(3);
+  for (const name of ["Free Memo", "Code Memo", "Segment Memo"]) expect(xml).toContain('name="' + name + '"');
+  for (const match of xml.matchAll(/internal:\/\/([^"]+)/g)) expect(zip.file("sources/" + match[1])).not.toBeNull();
+  const first = [...xml.matchAll(/<TextSource\b([^>]+)>(.*?)<\/TextSource>/gs)].find(([, attrs]) => attrs.includes('name="田野筆記 📝"'))!;
+  const file = first[1].match(/plainTextPath="internal:\/\/([^"]+)"/)![1];
+  const text = [...await zip.file("sources/" + file)!.async("string")];
+  const selectionTexts = [...first[2].matchAll(/startPosition="(\d+)" endPosition="(\d+)"/g)]
+    .map(([, start, end]) => text.slice(Number(start), Number(end)).join(""));
+  expect(selectionTexts).toEqual(["第一段 apples\r\nkeep", "第二段 oranges"]);
+  const layout = store.getSourcePdfLayout("study", pdf);
+  const pdfSelections = [...xml.matchAll(/page="(\d+)" firstX="(\d+)" firstY="(\d+)" secondX="(\d+)" secondY="(\d+)"/g)];
+  expect(pdfSelections.map((match) => Number(match[1]))).toEqual([0, 1]);
+  for (const [, page, x1, y1, x2, y2] of pdfSelections) {
+    const expected = layout.pages[Number(page)];
+    expect(Number(x1)).toBeLessThan(Number(x2));
+    expect(Number(y1)).toBeLessThan(Number(y2));
+    expect(Number(x2)).toBeLessThanOrEqual(expected.width_pt);
+    expect(Number(y2)).toBeLessThanOrEqual(expected.height_pt);
+  }
+  expect(layout.pages[1].rotation).toBe(90);
+  expect(report.approximate_pdf_selections).toContainEqual(expect.objectContaining({ page: 1 }));
+
+  const body = await responseJson(await request("export-qdpx", { sources: [md], codes: [code.code_id], response: "json" }));
+  expect(body.report).toMatchObject({ source_count: 1, code_count: 2, selection_count: 2 });
+  const filtered = await JSZip.loadAsync(Buffer.from(body.content_base64, "base64"));
+  const filteredXml = await filtered.file("project.qde")!.async("string");
+  expect(filteredXml).not.toContain(other.name);
+  expect(filteredXml).not.toContain("<PDFSource");
+  expect(filteredXml).not.toContain('name="Free Memo"');
+  const lf = await filtered.file("sources/" + file)!.async("string");
+  expect(lf).toContain("apples\nkeep");
+  const binary = await request("export-qdpx", {});
+  expect(binary.headers.get("content-type")).toBe("application/zip");
+  expect((await JSZip.loadAsync(await binary.arrayBuffer())).file("project.qde")).not.toBeNull();
 }), 30000);

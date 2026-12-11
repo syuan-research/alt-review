@@ -16,7 +16,7 @@ import {
   scanFolderForImportables,
   type DiscoveredSession,
 } from "@tracecraft/adapters";
-import { exportProjectHtml, StoreError, type Coding, type OpenFields, type Quotation, type WorkspaceStore } from "@tracecraft/core";
+import { exportProjectHtml, exportQdc, exportQdpx, StoreError, type Coding, type OpenFields, type Quotation, type WorkspaceStore } from "@tracecraft/core";
 import {
   choice, codeIds, errorPayload, evalMethods, exemplarRoles, findCriterion, InputError, integer, memoScopes,
   object, projectSlug, quotation, required, reviewStates, sourceBlocks, sourceUpdatePolicies, splitQuotationInput, stagingStates,
@@ -220,6 +220,39 @@ async function api(
     return;
   }
   const project = projectSlug(store, required(slug, "Project slug"));
+
+  if (resource === "import-qdc" && !id && method === "POST") {
+    const input = await body(req);
+    json(res, 200, await store.importQdc(project, required(input.xml, "QDC XML")));
+    return;
+  }
+  if (resource === "export-qdc" && !id && method === "POST") {
+    const xml = exportQdc(store, project);
+    res.writeHead(200, {
+      "Content-Type": "application/xml; charset=utf-8", "Cache-Control": "no-store",
+      "Content-Disposition": 'attachment; filename="codebook.qdc"',
+    });
+    res.end(xml);
+    return;
+  }
+  if (resource === "export-qdpx" && !id && method === "POST") {
+    const input = hasBody(req) ? await body(req) : {};
+    const encoding = input.line_endings === undefined ? undefined : choice(input.line_endings, ["lf", "crlf"], "Line endings");
+    const response = input.response === undefined ? "file" : choice(input.response, ["file", "json"], "Response");
+    const { bytes, report } = await exportQdpx(store, project, {
+      source_ids: texts(input.sources, "Sources"), code_ids: texts(input.codes, "Codes"), line_endings: encoding,
+    });
+    if (response === "json") {
+      json(res, 200, { report, content_base64: bytes.toString("base64") });
+    } else {
+      res.writeHead(200, {
+        "Content-Type": "application/zip", "Cache-Control": "no-store", "Content-Length": bytes.length,
+        "Content-Disposition": 'attachment; filename="project.qdpx"',
+      });
+      res.end(bytes);
+    }
+    return;
+  }
 
   if (resource === "export-html" && !id && method === "GET") {
     const csv = (key: string) => {

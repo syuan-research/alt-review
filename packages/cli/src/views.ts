@@ -1,6 +1,6 @@
 import {
-  reanchorTextSpan, type NormalizedBlock, type QuotationTarget, type SourceDetailDto, type SourceBlockPreviewDto,
-  type TextSpanTarget, type WorkbenchSourceDetailDto, type WorkspaceStore,
+  resolveQuotationEvidence, type NormalizedBlock, type QuotationTarget, type SourceDetailDto, type SourceBlockPreviewDto,
+  type ReanchorResult, type TextSpanTarget, type WorkbenchSourceDetailDto, type WorkspaceStore,
 } from "@tracecraft/core";
 import { InputError, projectSlug } from "./inputs.js";
 
@@ -75,14 +75,14 @@ export function showQuotation(
   const positions = new Map(blocks.map((block, index) => [block.block_id, index]));
   const rawBlock = ({ block_id, turn_idx, kind, role, content }: NormalizedBlock) =>
     ({ block_id, turn_idx, kind, role, content });
-  const span = (target: TextSpanTarget) => {
+  const resolved = resolveQuotationEvidence(quote, new Map(blocks.map((block) => [block.block_id, block])));
+  const span = (target: TextSpanTarget, anchor: ReanchorResult) => {
     const index = positions.get(target.block_id);
     const block = index === undefined ? undefined : blocks[index];
-    const anchor = block ? reanchorTextSpan(block.content, target) : undefined;
     return {
       block_id: target.block_id, turn_idx: block?.turn_idx ?? null,
-      matched: anchor?.matched ?? false,
-      ...(anchor?.matched ? {
+      matched: anchor.matched,
+      ...(anchor.matched ? {
         start_offset: anchor.start_offset, end_offset: anchor.end_offset,
         content: block!.content.slice(anchor.start_offset, anchor.end_offset),
       } : { content: target.exact }),
@@ -95,8 +95,8 @@ export function showQuotation(
     start = positions.get(target.start_block_id) ?? -1;
     end = positions.get(target.end_block_id) ?? -1;
   }
-  const segments = target.kind === "text_span" ? [span(target)] :
-    target.kind === "multi_span" ? target.segments.map(span) :
+  const segments = target.kind === "text_span" ? [span(target, resolved.anchor)] :
+    target.kind === "multi_span" ? target.segments.map((item, i) => span(item, resolved.segment_anchors![i])) :
     start >= 0 && end >= start ? blocks.slice(start, end + 1).map(rawBlock) : [];
   const selectedTurns = new Set(segments.flatMap(({ turn_idx }) => turn_idx === null ? [] : [turn_idx]));
   const allTurns = [...new Set(blocks.map(({ turn_idx }) => turn_idx))];
@@ -116,8 +116,7 @@ export function showQuotation(
         : { kind: target.kind }
       : target,
     segments,
-    matched: quote.fields?.migration_needs_reanchor !== true && segments.length > 0 &&
-      segments.every((segment) => !("matched" in segment) || segment.matched),
+    matched: resolved.evidence.matched && segments.length > 0,
     ...(context ? { context: {
       before: blocks.filter((block) => context.before.has(block.turn_idx)).map(rawBlock),
       after: blocks.filter((block) => context.after.has(block.turn_idx)).map(rawBlock),
@@ -125,5 +124,5 @@ export function showQuotation(
   };
   if (opts.blind) return result;
   const coding = store.listCodings(project, quote.source_id).find((item) => item.quotation_id === quote.quotation_id);
-  return { ...result, coding: coding ? { coding_id: coding.coding_id, code_ids: coding.code_ids, memo: coding.memo } : null };
+  return { ...result, evidence: resolved.evidence, coding: coding ? { coding_id: coding.coding_id, code_ids: coding.code_ids, memo: coding.memo } : null };
 }

@@ -6,7 +6,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { checkSourceUpdates, importPathIntoStore } from "@tracecraft/adapters";
 import {
-  atomicWriteTextSync, exportProjectHtml, resolveDefaultIndexPath, WorkspaceStore, type OpenFields, type StagingTarget,
+  atomicWriteTextSync, exportProjectHtml, exportQdc, exportQdpx, resolveDefaultIndexPath, WorkspaceStore, type OpenFields, type StagingTarget,
 } from "@tracecraft/core";
 import {
   choice, cliTarget, codeIds, errorPayload, evalMethods, exemplarRoles, findCriterion, InputError, integer,
@@ -62,6 +62,7 @@ const options = {
   "before-block": { type: "string" },
   "coding-policy": { type: "string" },
   out: { type: "string" },
+  "line-endings": { type: "string" },
   "no-memos": { type: "boolean" },
   "no-exemplars": { type: "boolean" },
   codes: { type: "string", multiple: true },
@@ -111,6 +112,9 @@ const usage = {
     "quotation trim <quotation-id> --target <target>",
     "quotation show <quotation-id> [--project <slug>] [--blind] [--context <N>]",
     "quotation split <project> <quotation-id> (--offset <n> | --before-block <block-id>) [--coding-policy duplicate|keep_left|keep_right]",
+    "export-qdc <project> --out <file.qdc>",
+    "import-qdc <project> <file.qdc>",
+    "export-qdpx <project> --out <file.qdpx> [--sources id1,id2] [--codes c1,c2] [--line-endings lf|crlf]",
     "export-html <project> --out <file.html> [--sources id1,id2] [--codes c1,c2] [--no-memos] [--no-exemplars] [--title <text>]",
     "memo list [--scope code|free] [--code <id>] | show <memo-id> | links <memo-id> | search <query> [--limit <n>] | delete <memo-id>",
     "memo add <title> [--scope code|free] [--code <id>] [--markdown <text> | --markdown-file <file>]",
@@ -389,6 +393,27 @@ async function command(store: WorkspaceStore, args: Args): Promise<unknown> {
           cliTarget(required(v.target, "--target"), sourceBlocks(store, slug, quote.source_id)));
       }
       break;
+    }
+    case "import-qdc": {
+      const slug = projectSlug(store, required(action, "Project slug"));
+      const file = path.resolve(required(first, "QDC file"));
+      return store.importQdc(slug, fs.readFileSync(file, "utf8"));
+    }
+    case "export-qdc": {
+      const slug = projectSlug(store, required(action, "Project slug"));
+      const out = path.resolve(required(v.out, "Output path"));
+      fs.writeFileSync(out, exportQdc(store, slug), "utf8");
+      return { path: out };
+    }
+    case "export-qdpx": {
+      const slug = projectSlug(store, required(action, "Project slug"));
+      const out = path.resolve(required(v.out, "Output path"));
+      const { bytes, report } = await exportQdpx(store, slug, {
+        source_ids: splitCsv(v.sources), code_ids: splitCsv(v.codes),
+        line_endings: v["line-endings"] === undefined ? undefined : choice(v["line-endings"], ["lf", "crlf"], "Line endings"),
+      });
+      fs.writeFileSync(out, bytes);
+      return { path: out, ...report };
     }
     case "export-html": {
       const slug = action && !v.project ? projectSlug(store, action) : project();
