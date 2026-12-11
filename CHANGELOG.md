@@ -4,6 +4,24 @@
 
 ---
 
+## v0.3.0 — 2026-12-12
+
+完成 **一般 QDA 文档格式（`.txt` / `.docx` / `.pdf`）Phase 1 端到端支持** 与 **第四天架构审查核心收口**，为通用社科 QDA、未来 REFI-QDA 互通与原生 PDF 阅览器奠定稳定底座。
+
+### 一般 QDA 文档格式（`.txt` / `.docx` / `.pdf`）
+
+- **DOCX 语义解析与表格编码**：基于 `mammoth` + `htmlparser2` 保留 Word 标题、段落、嵌套清单与 Markdown 表格（在 `block.fields` 保存结构序号，不依赖易变页码）；前端 `MarkdownText` 新增 GFM 表格渲染，`anchoring.ts` 与前端重锚兼容表格分隔符与跨格选区；旧版二进制 `.doc` 明确提示转存 `.docx`。
+- **PDF 双栏抽取、跨页引文与标准点坐标 Sidecar**：基于 Node 版 `pdfjs-dist` 保留页界、常见双栏阅读顺序与跨页 `multi_span` 编码；每份 PDF 保存原件 + SHA-256 及版本化 `pdf-layout.json`（CropBox 相对、左下角原点的 PDF 点 `width_pt`/`height_pt` 与 UTF-16 偏移，预留未来原生 PDF 页面渲染与 REFI-QDA `<PDFSelection>` 互通契约）；无文字层扫描页优雅降级为页占位并标注 `scanned_pages`。
+- **纯文本（`.txt`）、原件直开与大文件上传**：支持 UTF-8 / BOM UTF-16 `.txt` 按段落与字数分块；DOCX/PDF 默认保存原件至 `raw-library` 且纯重排页版本可被变更检测识别；新增 `GET /api/projects/:slug/sources/:id/original` 与 `/pdf-layout`（CLI `source original` / `source pdf-layout`）、标题下方「打开原件」按钮、PDF 页码大纲（`p.N`）与 12 MiB+ 二进制上传支持；更新桌面端与浏览器文件选择器过滤器。
+
+### 架构审查收口（前后端统一契约）
+
+- **统一 Quotation 证据解析（审查 §2）**：`core` 新增 `resolveQuotationEvidence`，工作台、右栏卡片与离线 HTML 共用同一份完整性与缺失摘录判断（跨段引文部分失锚时离线 HTML 与卡片同步标注「部分待核对」）；离线 HTML 对 `document` 类型来源按 `§N` / `p.N` 标注，不再泄漏 `Turn N · user`。
+- **来源切换竞速与跨来源 Undo 防护（审查 §1）**：主窗 `App.tsx` 引入项目/来源请求序号与当前归属校验，避免快速切源时慢响应覆盖新源，且在 B 源撤销 A 源操作时不会把 A 的标注写入 B 的视图；双读窗 `DualTraceReader` 去除首次打开时冗余的 `annotations` 请求。
+- **共享导航算法与异步解码（审查 §3.1 / §3.3）**：`HarnessAdapter.decode` 升级为异步，移除 `cli/src/import-source.ts` 的 `Object.create(store)` 绕路，由 `importPathIntoStore` 显式承接全部导入政策；前端 `App.tsx` 直接复用浏览器安全的 `@tracecraft/core/outline`（`buildOutlineMarks`），消除前后双份导航配色算法。
+
+---
+
 ## v0.2.4 — 2026-12-12
 
 完成 **本地 Agent 连接器二期**：右栏 Agent 线程支持绑定真实的命名多文件夹工作区（Alt Theory 命名项目 & Codex Desktop 项目 / 自定义目录）、聚合 Provider 的 `provider/model` 消歧显示，以及 **选段拖拽引用与盲审证据读取**全链路。

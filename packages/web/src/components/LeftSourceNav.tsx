@@ -31,6 +31,7 @@ interface LeftSourceNavProps {
   turnOutline: TurnOutlineEntry[];
   focusedTurn: number;
   isDocument?: boolean;
+  isPdf?: boolean;
   onJumpTurn: (turnIdx: number) => void;
   aiEnabled: boolean;
 }
@@ -61,6 +62,7 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
     turnOutline,
     focusedTurn,
     isDocument = false,
+    isPdf = false,
     onJumpTurn,
     aiEnabled,
   }) => {
@@ -794,7 +796,7 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
           <div className="mod-head" onClick={() => setOutlineOpen((v) => !v)}>
             <div className="mod-head-l">
               <ChevronIcon open={outlineOpen} />
-              <span>{isDocument ? "段落大纲" : "轮次大纲"}</span>
+              <span>{isPdf ? "页面大纲" : isDocument ? "段落大纲" : "轮次大纲"}</span>
               <span className="mod-cnt">{turnOutline.length}</span>
             </div>
           </div>
@@ -809,10 +811,16 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
                   key={t.turn_idx}
                   className={`f-row${focusedTurn === t.turn_idx ? " active" : ""}`}
                   onClick={() => onJumpTurn(t.turn_idx)}
-                  title={isDocument ? `§${t.turn_idx}: ${t.preview_60}` : `#${t.turn_idx} ${roleLabel(t.role)}: ${t.preview_60}`}
+                  title={
+                    isPdf
+                      ? `p.${t.turn_idx}: ${t.preview_60}`
+                      : isDocument
+                        ? `§${t.turn_idx}: ${t.preview_60}`
+                        : `#${t.turn_idx} ${roleLabel(t.role)}: ${t.preview_60}`
+                  }
                 >
                   <span className="meta" style={{ width: 22 }}>
-                    {isDocument ? `§${t.turn_idx}` : `#${t.turn_idx}`}
+                    {isPdf ? `p.${t.turn_idx}` : isDocument ? `§${t.turn_idx}` : `#${t.turn_idx}`}
                   </span>
                   {!isDocument && (
                     <span

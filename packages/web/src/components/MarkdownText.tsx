@@ -74,10 +74,38 @@ interface HighlightedTextProps {
 }
 
 interface MarkdownBlock {
-  type: "heading" | "code" | "quote" | "ul" | "ol" | "p";
+  type: "heading" | "code" | "quote" | "ul" | "ol" | "table" | "p";
   level?: number;
   lang?: string;
   lines: string[];
+  tableCols?: number;
+  tableHasHeader?: boolean;
+}
+
+function isTableSeparatorLine(line: string): boolean {
+  return /^\s*\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?\s*$/.test(line);
+}
+
+function splitTableRowCells(line: string): string[] {
+  let trimmed = line.trim();
+  if (trimmed.startsWith("|")) trimmed = trimmed.slice(1);
+  if (trimmed.endsWith("|") && !trimmed.endsWith("\\|")) trimmed = trimmed.slice(0, -1);
+  const cells: string[] = [];
+  let cur = "";
+  for (let i = 0; i < trimmed.length; i++) {
+    const ch = trimmed[i];
+    if (ch === "\\" && i + 1 < trimmed.length && (trimmed[i + 1] === "|" || trimmed[i + 1] === "\\")) {
+      cur += trimmed[i + 1];
+      i++;
+    } else if (ch === "|") {
+      cells.push(cur.trim());
+      cur = "";
+    } else {
+      cur += ch;
+    }
+  }
+  cells.push(cur.trim());
+  return cells;
 }
 
 function parseMarkdownBlocks(raw: string): MarkdownBlock[] {
@@ -148,6 +176,28 @@ function parseMarkdownBlocks(raw: string): MarkdownBlock[] {
       continue;
     }
 
+    // GFM Table (header + separator + 0..N body rows)
+    if (line.includes("|") && i + 1 < lines.length && isTableSeparatorLine(lines[i + 1])) {
+      const headerCells = splitTableRowCells(line);
+      const hasHeader = headerCells.some((c) => c.length > 0);
+      const rows: string[][] = [];
+      if (hasHeader) rows.push(headerCells);
+      i += 2;
+      while (i < lines.length && lines[i].trim() && lines[i].includes("|")) {
+        rows.push(splitTableRowCells(lines[i]));
+        i++;
+      }
+      const cols = Math.max(headerCells.length, ...rows.map((r) => r.length));
+      const flatCells: string[] = [];
+      for (const r of rows) {
+        for (let c = 0; c < cols; c++) flatCells.push(r[c] ?? "");
+      }
+      if (flatCells.length > 0) {
+        blocks.push({ type: "table", lines: flatCells, tableCols: cols, tableHasHeader: hasHeader });
+      }
+      continue;
+    }
+
     // Paragraph
     const pLines: string[] = [];
     while (
@@ -157,7 +207,8 @@ function parseMarkdownBlocks(raw: string): MarkdownBlock[] {
       !/^#{1,4}\s+/.test(lines[i]) &&
       !/^>\s?/.test(lines[i]) &&
       !/^\s*[-*+]\s+/.test(lines[i]) &&
-      !/^\s*\d+\.\s+/.test(lines[i])
+      !/^\s*\d+\.\s+/.test(lines[i]) &&
+      !(lines[i].includes("|") && i + 1 < lines.length && isTableSeparatorLine(lines[i + 1]))
     ) {
       pLines.push(lines[i]);
       i++;
@@ -603,7 +654,7 @@ export const MarkdownText: React.FC<HighlightedTextProps> = React.memo(
           lineOffsets.push(combined.length);
           const vis = blk.type === "code" ? line : visibleTextOfInline(line);
           combined += vis;
-          if (lIdx < blk.lines.length - 1 && blk.type !== "ul" && blk.type !== "ol") {
+          if (lIdx < blk.lines.length - 1 && blk.type !== "ul" && blk.type !== "ol" && blk.type !== "table") {
             combined += "\n";
           }
         });
@@ -866,6 +917,43 @@ export const MarkdownText: React.FC<HighlightedTextProps> = React.memo(
                   );
                 })}
               </blockquote>
+            );
+          }
+
+          if (blk.type === "table") {
+            const cols = Math.max(1, blk.tableCols ?? 1);
+            const rowCount = Math.ceil(blk.lines.length / cols);
+            const rows: number[] = Array.from({ length: rowCount }, (_, r) => r);
+            const renderRow = (rIdx: number, header: boolean) => {
+              const CellTag = header ? "th" : "td";
+              return (
+                <tr key={rIdx}>
+                  {Array.from({ length: cols }, (_, cIdx) => {
+                    const flatIdx = rIdx * cols + cIdx;
+                    const cellLine = blk.lines[flatIdx] ?? "";
+                    const cellStart = lineOffsets[flatIdx] ?? 0;
+                    const visLen = visibleTextOfInline(cellLine).length;
+                    const local = sliceSpansForLine(cellStart, visLen);
+                    return (
+                      <CellTag key={cIdx}>
+                        {renderInlineWithMarks(cellLine, cellStart, local, ctx, `tb-${bIdx}-${rIdx}-${cIdx}`)}
+                      </CellTag>
+                    );
+                  })}
+                </tr>
+              );
+            };
+            return (
+              <div key={bIdx} className="t-table-wrap">
+                <table className="t-md-table">
+                  {blk.tableHasHeader && rows.length > 0 && (
+                    <thead>{renderRow(0, true)}</thead>
+                  )}
+                  <tbody>
+                    {(blk.tableHasHeader ? rows.slice(1) : rows).map((rIdx) => renderRow(rIdx, false))}
+                  </tbody>
+                </table>
+              </div>
             );
           }
 

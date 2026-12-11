@@ -389,6 +389,12 @@ export const api = {
   getSourceAnnotations(slug: string, sourceId: string): Promise<SourceAnnotationsDto> {
     return request(`/api/projects/${enc(slug)}/sources/${enc(sourceId)}/annotations`);
   },
+  sourceOriginalUrl(slug: string, sourceId: string): string {
+    return `/api/projects/${enc(slug)}/sources/${enc(sourceId)}/original`;
+  },
+  getSourcePdfLayout(slug: string, sourceId: string): Promise<Record<string, unknown>> {
+    return request(`/api/projects/${enc(slug)}/sources/${enc(sourceId)}/pdf-layout`);
+  },
   getFullBlock(slug: string, sourceId: string, blockId: string): Promise<SourceBlockPreviewDto> {
     return request(
       `/api/projects/${enc(slug)}/sources/${enc(sourceId)}/blocks/${enc(blockId)}`,

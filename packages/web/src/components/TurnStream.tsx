@@ -285,6 +285,19 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
         }}
       >
         <div className="wc-chips wc-chips-compact">
+          {quotation.evidence && !quotation.evidence.matched && (
+            <span
+              className="uncoded-pill"
+              style={{ color: "var(--c-ochre)", borderColor: "var(--c-ochre)" }}
+              title={
+                quotation.evidence.missing_excerpts.length > 0
+                  ? `迁移后部分引文缺失待核对：\n${quotation.evidence.missing_excerpts.join("\n")}`
+                  : "部分引文未定位，建议重框边界核对"
+              }
+            >
+              部分待核对
+            </span>
+          )}
           {coding.code_ids.length === 0 && (
             <span className="uncoded-pill" data-testid={`uncoded-note-badge-${coding.coding_id}`}>
               仅 Memo
@@ -1093,6 +1106,18 @@ const BlockView: React.FC<BlockViewProps> = React.memo(
       );
     }
 
+    // Scanned PDF page without extractable text layer
+    if (block.fields?.has_text_layer === false) {
+      const pageNum = typeof block.fields?.page_number === "number" ? block.fields.page_number : block.turn_idx;
+      return (
+        <div className="t-prose" data-block-id={block.block_id}>
+          <div className="pdf-scanned-note" data-testid={`pdf-scanned-page-${pageNum}`}>
+            第 {pageNum} 页无可选文字层（扫描页或纯图像页）—— 原件已归档，可点标题下「打开原件」查看。
+          </div>
+        </div>
+      );
+    }
+
     // Normal message prose block
     return (
       <div className="t-prose" data-block-id={block.block_id}>
@@ -1394,6 +1419,17 @@ export const TurnRow: React.FC<TurnRowProps> = React.memo(
       return `${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
     }, [appendMarker]);
 
+    const pageNumber =
+      typeof turn.primaryBlock.fields?.page_number === "number"
+        ? turn.primaryBlock.fields.page_number
+        : null;
+    const unitLabel =
+      pageNumber !== null
+        ? `p.${pageNumber}`
+        : isDocument
+          ? `§${turn.turn_idx}`
+          : `${roleLabel(turn.role)} #${turn.turn_idx}`;
+
     return (
       <>
         {appendMarker && (
@@ -1418,7 +1454,7 @@ export const TurnRow: React.FC<TurnRowProps> = React.memo(
           <input
             type="checkbox"
             className="t-chk-gutter"
-            aria-label={isDocument ? `选择段落 §${turn.turn_idx}` : `选择轮次 #${turn.turn_idx}`}
+            aria-label={pageNumber !== null ? `选择第 ${pageNumber} 页` : isDocument ? `选择段落 §${turn.turn_idx}` : `选择轮次 #${turn.turn_idx}`}
             checked={multiSelected}
             onChange={() => {}}
             onClick={(e) => {
@@ -1430,7 +1466,7 @@ export const TurnRow: React.FC<TurnRowProps> = React.memo(
           <div className="t-head">
             <div className="t-head-l">
               <span className={`t-role${isUser ? " user" : ""}${isDocument ? " doc-sec" : ""}`}>
-                {isDocument ? `§${turn.turn_idx}` : `${roleLabel(turn.role)} #${turn.turn_idx}`}
+                {unitLabel}
               </span>
               {/* Rule 3: Local focus cue placed right after role so left edge NEVER jitters */}
               {focused && (
@@ -1674,6 +1710,7 @@ interface DocHeaderProps {
     patch: { code_ids?: string[]; memo?: string; fields?: OpenFields },
   ) => Promise<void>;
   onCopySourceRef?: () => void;
+  onOpenOriginal?: () => void;
   onCheckSourceUpdate?: () => void;
   checkingUpdate?: boolean;
   canResegment?: boolean;
@@ -1694,6 +1731,7 @@ export const DocHeader: React.FC<DocHeaderProps> = React.memo(
     onClickQuotation,
     onUpdateCoding,
     onCopySourceRef,
+    onOpenOriginal,
     onCheckSourceUpdate,
     checkingUpdate,
     canResegment,
@@ -1730,7 +1768,7 @@ export const DocHeader: React.FC<DocHeaderProps> = React.memo(
         <div className="doc-kicker">
           <span>{meta.harness}</span>
           {!isDoc && meta.primary_model && <span>· {meta.primary_model}</span>}
-          <span>· {meta.turn_count} {isDoc ? "段" : "轮"}</span>
+          <span>· {meta.turn_count} {meta.harness === "pdf" ? "页" : isDoc ? "段" : "轮"}</span>
           {meta.source_truncated && (
             <span className="warn-pill" title="原始导入文件本身已截断">
               源日志有截断
@@ -1851,6 +1889,21 @@ export const DocHeader: React.FC<DocHeaderProps> = React.memo(
               >
                 {isDoc ? "+ 整篇编码" : "+ 整条编码"}
               </button>
+              {onOpenOriginal && meta.raw_ref?.archived_path && (
+                <button
+                  type="button"
+                  className="chip-add"
+                  data-testid="open-original-file-btn"
+                  title="查看已归档的原始文件（DOCX / PDF / 原稿）"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setOpsTick((n) => n + 1);
+                    onOpenOriginal();
+                  }}
+                >
+                  打开原件
+                </button>
+              )}
               {onCopySourceRef && (
                 <button
                   type="button"

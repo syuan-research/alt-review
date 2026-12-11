@@ -278,10 +278,11 @@ function registerIpcHandlers() {
   ipcMain.handle("tc:pickFiles", async (event) => {
     if (!isTrustedOrigin(event)) return { cancelled: true, paths: [] };
     const res = await dialog.showOpenDialog(mainWindow, {
-      title: "选择要导入的对话或 Markdown 文件",
+      title: "选择要导入的对话或文档文件",
       properties: ["openFile", "multiSelections"],
       filters: [
-        { name: "对话与笔记", extensions: ["md", "markdown", "jsonl", "zst", "json", "txt"] },
+        { name: "对话与文档", extensions: ["md", "markdown", "txt", "docx", "pdf", "jsonl", "zst", "json"] },
+        { name: "文档（DOCX / PDF / MD / TXT）", extensions: ["docx", "pdf", "md", "markdown", "txt"] },
         { name: "所有文件", extensions: ["*"] },
       ],
     });

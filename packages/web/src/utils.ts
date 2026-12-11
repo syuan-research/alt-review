@@ -406,6 +406,12 @@ export function locateTextSpanInText(
           lineStart = false;
           continue;
         }
+        const tableSep = rest.match(/^[ \t]*\|?(?:[ \t]*:?-{3,}:?[ \t]*\|)+[ \t]*:?-{3,}:?[ \t]*\|?[ \t]*(?=\r?\n|$)/);
+        if (tableSep) {
+          i += tableSep[0].length - 1;
+          lineStart = false;
+          continue;
+        }
         const m = rest.match(/^[ \t]*(?:#{1,6}[ \t]+|(?:>[ \t]*)+|[-*+][ \t]+|\d+\.[ \t]+)/);
         if (m) {
           i += m[0].length - 1;
@@ -414,7 +420,7 @@ export function locateTextSpanInText(
         }
         if (!/[ \t]/.test(ch)) lineStart = false;
       }
-      if (ch === "`" || ch === "*" || ch === "_" || /\s/.test(ch)) continue;
+      if (ch === "`" || ch === "*" || ch === "_" || ch === "|" || /\s/.test(ch)) continue;
       norm += ch.toLowerCase();
       rawIdx.push(i);
     }

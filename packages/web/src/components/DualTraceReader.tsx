@@ -104,15 +104,12 @@ const DualTracePane: React.FC<DualTracePaneProps> = ({
     const seq = ++loadSeqRef.current;
     setLoading(true);
     try {
-      const [detail, ann] = await Promise.all([
-        api.getSourceDetail(slug, sid),
-        api.getSourceAnnotations(slug, sid),
-      ]);
+      const detail = await api.getSourceDetail(slug, sid);
       if (loadSeqRef.current !== seq) return;
       setMeta(detail.meta);
       setBlocks(detail.blocks);
-      setQuotations(ann.quotations);
-      setCodings(ann.codings);
+      setQuotations(detail.quotations);
+      setCodings(detail.codings);
     } catch (err) {
       if (loadSeqRef.current === seq) {
         onToast(`加载轨迹失败：${err instanceof Error ? err.message : String(err)}`);

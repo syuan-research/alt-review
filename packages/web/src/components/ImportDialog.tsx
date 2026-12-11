@@ -783,13 +783,13 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({
               ref={fileInputRef}
               type="file"
               multiple
-              accept=".md,.markdown,.txt,.jsonl,.zst,.json"
+              accept=".md,.markdown,.txt,.docx,.pdf,.jsonl,.zst,.json"
               style={{ display: "none" }}
               onChange={(e) => void handleFileInputChange(e)}
               data-testid="import-file-input"
             />
             <div style={{ fontSize: 13, fontWeight: 550, color: "var(--ink)" }}>
-              把 Markdown、JSONL、.zst 文件或 Alt Theory 会话文件夹拖到这里直接导入
+              把 DOCX、PDF、Markdown、TXT、JSONL、.zst 文件或 Alt Theory 会话文件夹拖到这里直接导入
             </div>
             <div style={{ fontSize: 12, color: "var(--text-3)", marginTop: 2 }}>
               无需知道本机路径，也支持直接打开系统文件/文件夹选择器批量扫描

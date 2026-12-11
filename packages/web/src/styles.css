@@ -1042,6 +1042,43 @@ button:disabled {
   padding: 0;
 }
 
+.t-prose .t-table-wrap {
+  margin: 8px 0;
+  overflow-x: auto;
+}
+
+.t-prose .t-md-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  background: var(--surface);
+}
+
+.t-prose .t-md-table th,
+.t-prose .t-md-table td {
+  border: 1px solid var(--hairline);
+  padding: 5px 8px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.t-prose .t-md-table th {
+  background: var(--canvas);
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.pdf-scanned-note {
+  margin: 4px 0;
+  padding: 8px 10px;
+  border: 1px dashed var(--hairline);
+  background: var(--canvas);
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+}
+
 /* Text-span highlights (pure React <mark>, NEVER CSS.highlights) */
 /* 3-tier anti-mud shading for overlapping & nested spans */
 mark.span-hl {

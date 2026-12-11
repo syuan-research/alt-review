@@ -140,6 +140,12 @@ function normalizeCompactWithMap(raw: string): { norm: string; rawOffsets: numbe
         }
       }
       if (!inFence) {
+        const tableSep = rest.match(/^[ \t]*\|?(?:[ \t]*:?-{3,}:?[ \t]*\|)+[ \t]*:?-{3,}:?[ \t]*\|?[ \t]*(?=\r?\n|$)/);
+        if (tableSep) {
+          i += tableSep[0].length - 1;
+          lineStart = false;
+          continue;
+        }
         const m = rest.match(/^[ \t]*(?:#{1,6}[ \t]+|(?:>[ \t]*)+|[-*+][ \t]+|\d+\.[ \t]+)/);
         if (m) {
           i += m[0].length - 1;
@@ -151,7 +157,7 @@ function normalizeCompactWithMap(raw: string): { norm: string; rawOffsets: numbe
         lineStart = false;
       }
     }
-    if (ch === "`" || ch === "*" || ch === "_" || /\s/.test(ch)) {
+    if (ch === "`" || ch === "*" || ch === "_" || (!inFence && ch === "|") || /\s/.test(ch)) {
       continue;
     }
     norm += ch.toLowerCase();

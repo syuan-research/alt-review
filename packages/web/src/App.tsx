@@ -28,6 +28,7 @@ import type {
   TrashedSourcePolicy,
   TurnOutlineEntry,
 } from "@tracecraft/core";
+import { buildOutlineMarks } from "@tracecraft/core/outline";
 import { api, isImportConflictError } from "./api.js";
 import { extractDesktopFilePaths } from "./desktop.js";
 import { AnalysisSheet } from "./components/AnalysisSheet.js";
@@ -254,12 +255,18 @@ export const App: React.FC = () => {
   const [toast, setToast] = useState<{ msg: string; isError?: boolean } | null>(null);
   const toastTimer = useRef<number | null>(null);
 
-  // Polling refs
+  // Polling & source-ownership guard refs (Review §1: prevent out-of-order source loads & cross-source Undo overwrites)
   const pollEtagRef = useRef<string | null>(null);
   const pollBlocksEtagRef = useRef<string | null>(null);
+  const activeSlugRef = useRef<string | null>(null);
+  const activeSourceIdRef = useRef<string | null>(null);
+  const projectLoadSeqRef = useRef<number>(0);
+  const sourceLoadSeqRef = useRef<number>(0);
   const pendingJumpTurnRef = useRef<number | null>(null);
   const pendingJumpQuotationRef = useRef<{ quotationId?: string; blockId?: string } | null>(null);
   const justSelectedAtRef = useRef<number>(0);
+  activeSlugRef.current = activeSlug;
+  activeSourceIdRef.current = activeSourceId;
 
   const showToast = useCallback((msg: string, isError = false) => {
     setToast({ msg, isError });
@@ -444,49 +451,20 @@ export const App: React.FC = () => {
   // Live-sync turnOutline code_colors & pending_ai_count from current annotations without rebuilding `blocks`
   const liveTurnOutline = useMemo<TurnOutlineEntry[]>(() => {
     if (turnOutline.length === 0) return [];
-    const colorsByTurn = new Map<number, string[]>();
-    const aiByTurn = new Map<number, number>();
-    const firstTurnIdx = turnOutline[0].turn_idx;
-    const lastTurnIdx = turnOutline[turnOutline.length - 1].turn_idx;
-
-    for (const { quotation, coding } of allAnnotations) {
-      if (quotation.target.kind === "whole_source") continue;
-      if (quotation.target.kind === "block_range" && turnOutline.length > 1) {
-        const st = blockToTurn.get(quotation.target.start_block_id);
-        const en = blockToTurn.get(quotation.target.end_block_id);
-        if (st !== undefined && en !== undefined && Math.min(st, en) <= firstTurnIdx && Math.max(st, en) >= lastTurnIdx) {
-          continue;
-        }
-      }
-      for (const t of turnOutline) {
-        if (targetTouchesTurn(quotation.target, t.turn_idx, blockToTurn)) {
-          const arr = colorsByTurn.get(t.turn_idx) ?? [];
-          for (const cid of coding.code_ids) {
-            const col = codeMap.get(cid)?.color;
-            if (col && !arr.includes(col)) arr.push(col);
-          }
-          colorsByTurn.set(t.turn_idx, arr);
-        }
-      }
-    }
-
-    for (const st of staging) {
-      if (st.status !== "pending") continue;
-      const target = resolveStagingTarget(st, quotationMap);
-      if (!target || target.kind === "whole_source") continue;
-      for (const t of turnOutline) {
-        if (targetTouchesTurn(target, t.turn_idx, blockToTurn)) {
-          aiByTurn.set(t.turn_idx, (aiByTurn.get(t.turn_idx) ?? 0) + 1);
-        }
-      }
-    }
-
-    return turnOutline.map((t) => ({
-      ...t,
-      code_colors: colorsByTurn.get(t.turn_idx) ?? [],
-      pending_ai_count: aiByTurn.get(t.turn_idx) ?? 0,
-    }));
-  }, [turnOutline, allAnnotations, staging, quotationMap, blockToTurn, codeMap]);
+    const sortedTurnIndices = turnOutline.map((t) => t.turn_idx);
+    const marks = buildOutlineMarks(
+      sortedTurnIndices,
+      blockToTurn,
+      quotations,
+      codings,
+      { codes },
+      staging,
+    );
+    return turnOutline.map((t) => {
+      const m = marks.get(t.turn_idx);
+      return m ? { ...t, ...m } : t;
+    });
+  }, [turnOutline, blockToTurn, quotations, codings, codes, staging]);
 
   const currentSourceSummaryItem = useMemo(
     () => summary?.sources.find((s) => s.source_id === activeSourceId) ?? null,
@@ -510,6 +488,7 @@ export const App: React.FC = () => {
 
   // ---- Data Loading ----
   const loadProjectMeta = useCallback(async (slug: string) => {
+    const seq = ++projectLoadSeqRef.current;
     const [sum, cb, cr, cal, exs] = await Promise.all([
       api.getSummary(slug),
       api.getCodes(slug),
@@ -517,6 +496,9 @@ export const App: React.FC = () => {
       api.getCalibration(slug),
       api.listExemplars(slug).catch(() => []),
     ]);
+    if (projectLoadSeqRef.current !== seq || (activeSlugRef.current && activeSlugRef.current !== slug)) {
+      return sum;
+    }
     setSummary(sum);
     setCodes(cb.codes);
     setCriteria(cr.criteria);
@@ -526,7 +508,11 @@ export const App: React.FC = () => {
   }, []);
 
   const loadFullSource = useCallback(async (slug: string, sourceId: string) => {
+    const seq = ++sourceLoadSeqRef.current;
+    activeSlugRef.current = slug;
+    activeSourceIdRef.current = sourceId;
     const detail = await api.getSourceDetail(slug, sourceId);
+    if (sourceLoadSeqRef.current !== seq || activeSlugRef.current !== slug) return;
     setActiveSourceId(sourceId);
     setSourceMeta(detail.meta);
     setBlocks(detail.blocks);
@@ -585,22 +571,45 @@ export const App: React.FC = () => {
     window.history.replaceState(null, "", `?${sp.toString()}`);
   }, [restoreReadingPos]);
 
-  // Light refresh (NEVER re-fetches or rebuilds `blocks`)
+  // Light refresh (NEVER re-fetches or rebuilds `blocks`, and NEVER overwrites a different active source)
   const refreshLight = useCallback(
     async (slug: string, sourceId: string | null) => {
       const promises: Promise<unknown>[] = [
-        api.getSummary(slug).then(setSummary),
-        api.getCodes(slug).then((cb) => setCodes(cb.codes)),
-        api.getCriteria(slug).then((cr) => setCriteria(cr.criteria)),
-        api.getCalibration(slug).then(setCalibration),
+        api.getSummary(slug).then((s) => {
+          if (activeSlugRef.current === slug) setSummary(s);
+        }),
+        api.getCodes(slug).then((cb) => {
+          if (activeSlugRef.current === slug) setCodes(cb.codes);
+        }),
+        api.getCriteria(slug).then((cr) => {
+          if (activeSlugRef.current === slug) setCriteria(cr.criteria);
+        }),
+        api.getCalibration(slug).then((cal) => {
+          if (activeSlugRef.current === slug) setCalibration(cal);
+        }),
         api
           .listExemplars(slug)
-          .then((exs) => setExemplarQuotationIds(new Set(exs.map((e) => e.quotation_id))))
+          .then((exs) => {
+            if (activeSlugRef.current === slug) {
+              setExemplarQuotationIds(new Set(exs.map((e) => e.quotation_id)));
+            }
+          })
           .catch(() => {}),
       ];
-      if (sourceId) {
+      // If an Undo or callback targets an older source after switching, only refresh UI for the currently displayed source
+      const targetSourceId =
+        sourceId && activeSourceIdRef.current === sourceId ? sourceId : null;
+      if (targetSourceId) {
+        const expectedSeq = sourceLoadSeqRef.current;
         promises.push(
-          api.getSourceAnnotations(slug, sourceId).then((ann) => {
+          api.getSourceAnnotations(slug, targetSourceId).then((ann) => {
+            if (
+              activeSlugRef.current !== slug ||
+              activeSourceIdRef.current !== targetSourceId ||
+              sourceLoadSeqRef.current !== expectedSeq
+            ) {
+              return;
+            }
             setSourceMeta(ann.meta);
             setQuotations(ann.quotations);
             setCodings(ann.codings);
@@ -694,6 +703,9 @@ export const App: React.FC = () => {
 
   const handleSelectProject = useCallback(
     async (slug: string) => {
+      activeSlugRef.current = slug;
+      activeSourceIdRef.current = null;
+      sourceLoadSeqRef.current += 1;
       setActiveSlug(slug);
       setActiveSourceId(null);
       setSourceMeta(null);
@@ -1988,11 +2000,6 @@ export const App: React.FC = () => {
     return () => window.clearTimeout(timer);
   }, [whisperAway, whisperHover, snapshotPopRect, whisperActivityTick]);
 
-  const activeSlugRef = useRef<string | null>(activeSlug);
-  useEffect(() => {
-    activeSlugRef.current = activeSlug;
-  }, [activeSlug]);
-
   const handleBatchCheckSourceUpdates = useCallback(async () => {
     if (!activeSlug || checkingBatchUpdates) return;
     const reqSlug = activeSlug;
@@ -2542,6 +2549,7 @@ export const App: React.FC = () => {
         turnOutline={liveTurnOutline}
         focusedTurn={focusedTurn}
         isDocument={isCurrentDocument}
+        isPdf={sourceMeta?.harness === "pdf"}
         onJumpTurn={jumpToTurn}
         aiEnabled={aiEnabled}
       />
@@ -3014,7 +3022,7 @@ export const App: React.FC = () => {
               <div className="empty-state">
                 <h2>Tracecraft 标注工作台</h2>
                 <p>
-                  可直接浏览本机 Alt Theory / Codex / Antigravity / ZCode 的最近对话，或把 Markdown、JSONL
+                  可直接浏览本机 Alt Theory / Codex / Antigravity / ZCode 的最近对话，或把 DOCX、PDF、Markdown、TXT、JSONL
                   文件与会话文件夹直接拖进窗口开始标注。
                 </p>
                 {activeSlug ? (
@@ -3052,6 +3060,14 @@ export const App: React.FC = () => {
                   onClickQuotation={handleClickQuotation}
                   onUpdateCoding={handleUpdateCodingInline}
                   onCopySourceRef={handleCopySourceRef}
+                  onOpenOriginal={
+                    activeSlug && sourceMeta.raw_ref?.archived_path
+                      ? () => {
+                          const url = api.sourceOriginalUrl(activeSlug, sourceMeta.source_id);
+                          window.open(url, "_blank", "noopener,noreferrer");
+                        }
+                      : undefined
+                  }
                   onCheckSourceUpdate={handleCheckSourceUpdate}
                   checkingUpdate={checkingUpdate}
                   canResegment={canResegmentCurrentDoc}
