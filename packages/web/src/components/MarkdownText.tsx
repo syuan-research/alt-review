@@ -447,7 +447,7 @@ function renderSegmentMark(
           ctx.cancelMarkClick();
         }}
         onDragOver={(e) => {
-          if (hasPending && ctx.onDropCodeOnPending && !ctx.onDropCodeOnQuotation) {
+          if (hasPending && ctx.onDropCodeOnPending && !e.altKey && !e.shiftKey) {
             if (!isCodeDragEvent(e)) return;
             e.preventDefault();
             e.stopPropagation();

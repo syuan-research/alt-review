@@ -234,6 +234,7 @@ export const App: React.FC = () => {
 
   // ---- Popovers & Overlays (ZERO window.prompt) ----
   const [pendingSelection, setPendingSelection] = useState<PendingSelectionState | null>(null);
+  const [quickMemoDraft, setQuickMemoDraft] = useState("");
   const [codePicker, setCodePicker] = useState<CodePickerState | null>(null);
   const [dismissPop, setDismissPop] = useState<DismissPopState | null>(null);
   const [stageCodePop, setStageCodePop] = useState<StageCodePopState | null>(null);
@@ -1068,6 +1069,7 @@ export const App: React.FC = () => {
       parent_id?: string | null;
       color?: string;
       definition?: string;
+      memo?: string;
       templates?: string[];
       eval_method?: EvalMethod | null;
     }) => {
@@ -1102,6 +1104,7 @@ export const App: React.FC = () => {
         name?: string;
         color?: string;
         definition?: string;
+        memo?: string;
         templates?: string[];
         eval_method?: EvalMethod | null;
         needs_review?: boolean;
@@ -1553,10 +1556,31 @@ export const App: React.FC = () => {
         const target = pendingSelection.target;
         const codeName = codeMap.get(codeId)?.name ?? codeId;
         setPendingSelection(null);
+        setQuickMemoDraft("");
         window.getSelection()?.removeAllRanges();
         await handleUpsertCoding(target, null, [codeId], "");
         showToast(`已将「${codeName}」应用到当前选区`);
         return;
+      }
+      // If a segment/quotation is currently active (e.g. right after coding a selection or clicking a highlight),
+      // keep appending codes to that same segment instead of falling back to the whole paragraph/turn!
+      if (activeQuotationId) {
+        const activeAnn = allAnnotations.find((a) => a.quotation.quotation_id === activeQuotationId);
+        if (activeAnn) {
+          const codeName = codeMap.get(codeId)?.name ?? codeId;
+          if (activeAnn.coding.code_ids.includes(codeId)) {
+            showToast(`当前选中片段已有「${codeName}」`);
+            return;
+          }
+          await handleUpsertCoding(
+            activeAnn.quotation.target,
+            activeAnn.quotation.quotation_id,
+            [...activeAnn.coding.code_ids, codeId],
+            activeAnn.coding.memo,
+          );
+          showToast(`已将「${codeName}」追加到当前选中片段`);
+          return;
+        }
       }
       if (!focusedTurnTarget) return;
       const existing = allAnnotations.find(
@@ -1578,7 +1602,7 @@ export const App: React.FC = () => {
         existing?.coding.memo ?? "",
       );
     },
-    [pendingSelection, focusedTurnTarget, activeSlug, activeSourceId, codeMap, allAnnotations, handleUpsertCoding, showToast],
+    [pendingSelection, activeQuotationId, focusedTurnTarget, activeSlug, activeSourceId, codeMap, allAnnotations, handleUpsertCoding, showToast],
   );
 
   // ---- Staging Decisions + Undo ----
@@ -1848,6 +1872,7 @@ export const App: React.FC = () => {
     justSelectedAtRef.current = Date.now();
     // Clear browser's native ::selection so React's uniform <mark class="pending-hl"> takes over cleanly across bullets/blocks
     sel.removeAllRanges();
+    setQuickMemoDraft("");
     setPendingSelection({
       target: extracted.target,
       rect: extracted.rect,
@@ -2156,15 +2181,17 @@ export const App: React.FC = () => {
     }
   }, [activeSlug, activeSourceId, trimmingQuotationId, pendingSelection, quotationMap, pushUndo, refreshLight, showToast]);
 
-  const handleQuickUncodedNote = useCallback(async () => {
+  const handleQuickUncodedNote = useCallback(async (memoText = "") => {
     if (!pendingSelection) return;
     const target = pendingSelection.target;
+    const cleanMemo = memoText.trim();
     setPendingSelection(null);
+    setQuickMemoDraft("");
     window.getSelection()?.removeAllRanges();
-    await handleUpsertCoding(target, null, [], "");
+    await handleUpsertCoding(target, null, [], cleanMemo);
     setRightTab("focus");
     setRightFolded(false);
-    showToast("已保存为仅 Memo 片段，可在右栏补充 Memo 或随时添加编码");
+    showToast(cleanMemo ? "已保存选段与 Segment Memo" : "已保存为仅 Memo 片段，可在右栏补充 Memo 或随时添加编码");
   }, [pendingSelection, handleUpsertCoding, showToast]);
 
   const handleOpenCodeMemo = useCallback(
@@ -2390,11 +2417,32 @@ export const App: React.FC = () => {
           target.isContentEditable);
 
       if (e.key === "Escape") {
+        const hadOverlay = Boolean(
+          codePicker ||
+            dismissPop ||
+            stageCodePop ||
+            snapshotPopRect ||
+            pendingSelection ||
+            trimmingQuotationId ||
+            overlapPop ||
+            highlightAction ||
+            importConflict ||
+            searchOpen ||
+            helpOpen ||
+            importDialogOpen ||
+            trashOpen ||
+            snapshotRestoreReport ||
+            diffModalSnapshot ||
+            exportHtmlOpen ||
+            exportQdpxOpen ||
+            importQdcOpen,
+        );
         setCodePicker(null);
         setDismissPop(null);
         setStageCodePop(null);
         setSnapshotPopRect(null);
         setPendingSelection(null);
+        setQuickMemoDraft("");
         setTrimmingQuotationId(null);
         setOverlapPop(null);
         setHighlightAction(null);
@@ -2408,6 +2456,9 @@ export const App: React.FC = () => {
         setExportHtmlOpen(false);
         setExportQdpxOpen(false);
         setImportQdcOpen(false);
+        if (!hadOverlay && filterCodeId) {
+          setFilterCodeId(null);
+        }
         return;
       }
       if (isTyping || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -2511,6 +2562,19 @@ export const App: React.FC = () => {
     searchOpen,
     helpOpen,
     workingDocOpen,
+    codePicker,
+    dismissPop,
+    stageCodePop,
+    snapshotPopRect,
+    pendingSelection,
+    trimmingQuotationId,
+    overlapPop,
+    highlightAction,
+    diffModalSnapshot,
+    exportHtmlOpen,
+    exportQdpxOpen,
+    importQdcOpen,
+    filterCodeId,
   ]);
 
   // Close transient popovers on outside click (never clobber an active drag selection)
@@ -3149,7 +3213,10 @@ export const App: React.FC = () => {
                       expandedFoldIds={expandedFoldIds}
                       onToggleFold={handleToggleFold}
                       onLoadFullBlock={handleLoadFullBlock}
-                      onFocusTurn={handleFocusTurn}
+                      onFocusTurn={(t) => {
+                        setActiveQuotationId(null);
+                        handleFocusTurn(t);
+                      }}
                       onToggleMultiSelect={handleToggleMultiSelect}
                       onClickQuotation={handleClickQuotation}
                       onClickQuotationBadge={handleClickQuotationBadge}
@@ -3308,10 +3375,12 @@ export const App: React.FC = () => {
           className="sel-bar"
           data-testid="selection-bar"
           style={{
-            left: Math.max(12, Math.min(window.innerWidth - 220, pendingSelection.rect.left)),
-            top: Math.max(12, pendingSelection.rect.top - 38),
+            left: Math.max(12, Math.min(window.innerWidth - 460, pendingSelection.rect.left)),
+            top: Math.max(12, pendingSelection.rect.top - 42),
           }}
-          onMouseDown={(e) => e.preventDefault()}
+          onMouseDown={(e) => {
+            if ((e.target as HTMLElement).tagName !== "INPUT") e.preventDefault();
+          }}
           onClick={(e) => e.stopPropagation()}
           onDragOver={(e) => {
             if (!e.dataTransfer.types.includes("application/x-tracecraft-code")) return;
@@ -3353,6 +3422,40 @@ export const App: React.FC = () => {
             </button>
           ) : (
             <>
+              <input
+                type="text"
+                className="flat-input"
+                data-testid="selection-quick-memo"
+                autoFocus
+                style={{ width: 210, height: 24, fontSize: 12, padding: "2px 6px", background: "var(--surface)" }}
+                placeholder="直接打字写 Segment Memo（回车保存）"
+                value={quickMemoDraft}
+                onChange={(e) => setQuickMemoDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c" && !quickMemoDraft) {
+                    const text =
+                      pendingSelection.target.kind === "text_span"
+                        ? pendingSelection.target.exact
+                        : pendingSelection.target.kind === "multi_span"
+                          ? pendingSelection.target.segments.map((s) => s.exact).join("\n")
+                          : "";
+                    if (text) {
+                      e.preventDefault();
+                      void navigator.clipboard.writeText(text).then(() => showToast("已复制选中文本"));
+                    }
+                    return;
+                  }
+                  if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    void handleQuickUncodedNote(quickMemoDraft);
+                  } else if (e.key === "Escape") {
+                    e.preventDefault();
+                    setPendingSelection(null);
+                    setQuickMemoDraft("");
+                    window.getSelection()?.removeAllRanges();
+                  }
+                }}
+              />
               <button
                 type="button"
                 data-testid="selection-code-btn"
@@ -3360,14 +3463,14 @@ export const App: React.FC = () => {
                   openCodePicker(pendingSelection.target, null, pendingSelection.rect);
                 }}
               >
-                + 添加编码
+                + 编码
               </button>
               <button
                 type="button"
                 data-testid="selection-uncoded-note-btn"
-                onClick={() => void handleQuickUncodedNote()}
+                onClick={() => void handleQuickUncodedNote(quickMemoDraft)}
               >
-                + 仅写 Memo
+                保存 Memo
               </button>
             </>
           )}
@@ -3375,6 +3478,7 @@ export const App: React.FC = () => {
             type="button"
             onClick={() => {
               setPendingSelection(null);
+              setQuickMemoDraft("");
               window.getSelection()?.removeAllRanges();
             }}
           >

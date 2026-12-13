@@ -179,7 +179,10 @@ export interface CodeNode {
   is_codable?: boolean;
   parent_id: string | null;
   color: string;
+  /** Formal finalized definition (optional, typically distilled later in coding). */
   definition: string;
+  /** Ongoing analytical Code Memo (process doubts, boundary comparisons, early thinking). */
+  memo?: string;
   /** Contextual quick-select memo phrases (Chapter 10 Feedback Templates). */
   templates: string[];
   eval_method?: EvalMethod | null;

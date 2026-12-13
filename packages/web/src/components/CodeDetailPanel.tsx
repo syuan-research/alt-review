@@ -135,23 +135,20 @@ export const CodeDetailPanel: React.FC<CodeDetailPanelProps> = ({
           </div>
         </div>
 
-        {/* Definition & Templates */}
+        {/* Code Memo & Formal Definition */}
         <div className="code-detail-card">
           <div style={{ fontSize: "var(--fs-xs)", fontWeight: 600, color: "var(--text-3)" }}>
+            Code Memo
+          </div>
+          <div style={{ fontSize: "var(--fs-sm)", color: "var(--ink)", lineHeight: 1.55, whiteSpace: "pre-wrap" }}>
+            {code.memo?.trim() || "（暂无 Code Memo；可在编码树点击 ✎ 随时记录）"}
+          </div>
+          <div style={{ fontSize: "var(--fs-xs)", fontWeight: 600, color: "var(--text-3)", marginTop: 8 }}>
             正式定义 · Definition
           </div>
-          <div style={{ fontSize: "var(--fs-sm)", color: "var(--ink)", lineHeight: 1.55 }}>
-            {code.definition || "（尚未定稿正式定义；可先在下方写 Code Memo 记录过程思考，后期再沉淀或由 AI 辅助拟定）"}
+          <div style={{ fontSize: "var(--fs-sm)", color: "var(--text-2)", lineHeight: 1.55, whiteSpace: "pre-wrap" }}>
+            {code.definition?.trim() || "（尚未定稿正式定义）"}
           </div>
-          {code.templates.length > 0 && (
-            <div className="wc-templates">
-              {code.templates.map((tpl, i) => (
-                <span key={i} className="tpl-chip">
-                  {tpl}
-                </span>
-              ))}
-            </div>
-          )}
         </div>
 
         {/* Judge Slice Export Preview + Imbalance Warnings */}

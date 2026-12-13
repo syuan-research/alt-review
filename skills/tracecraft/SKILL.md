@@ -7,7 +7,13 @@ description: Import local agent sessions or notes into Tracecraft, find evidence
 
 Use the project's Codebook to connect a consequential observation to a Quotation the reviewer can inspect. Read enough of the Source to judge the observation in context. If `project.yaml` defines `fields.working_doc`, read that file too when resuming work or evaluating Codes.
 
-## Import Local Sessions
+## Fast Orientation & One-Shot Reads (Use First to Minimize Tool Calls)
+
+1. **Project overview in 1 call**: Run `tracecraft summary --project <slug>` to get all Sources, active Codebook (including `memo` and `definition`), Memos, and Staging counts at once instead of calling `list`, `code list`, `memo list`, and `stage list` separately.
+2. **All annotations / comments on a Source in 1 call**: Run `tracecraft annotations <source-id> --project <slug> --format markdown` (or `--format json`) to read every Quotation, excerpt, page/section location, assigned Code, and Segment Memo in one shot (ideal for reviewing user PDF annotations or checking existing codings).
+3. **Batch Staging proposals in 1 call**: Prefer `tracecraft stage add-batch --project <slug> --stdin` with a JSON array of proposals (`[{ "source_id": "...", "target": "span:...", "code_id": "...", "rationale": "..." }]`) instead of invoking `stage add` in a loop.
+
+## Import Local Sessions & Documents
 
 Create a project with `tracecraft init "<Name>"` when needed. Import a file or directory with:
 
@@ -21,7 +27,7 @@ Common local session locations when the user asks to import a recent conversatio
 - **Codex**: `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` (`.jsonl.zst` archives under `~/.codex/archived_sessions/`)
 - **Antigravity (`agy`)**: `~/.gemini/antigravity-cli/brain/<uuid>/.system_generated/logs/transcript_full.jsonl` (prefer `transcript_full.jsonl` over `transcript.jsonl`)
 - **ZCode**: `~/.zcode` or `~/.zcode/cli/db/db.sqlite` — run without `::<session-id>` first to list recent IDs, then import `"<store-path>::<session-id>" --adapter zcode`
-- **Alt Theory / Markdown**: pass the session folder, `.jsonl`, or `.md` file directly (add `--import-marks` for Alt Theory bookmarks)
+- **Alt Theory / Markdown / DOCX / PDF / TXT**: pass the session folder, `.jsonl`, `.md`, `.docx`, `.pdf`, or `.txt` file directly (add `--import-marks` for Alt Theory bookmarks)
 
 When locating a session on behalf of the user, confirm the matched title/timestamp before importing if multiple candidates look plausible.
 
@@ -33,7 +39,7 @@ When locating a session on behalf of the user, confirm the matched title/timesta
 
 **Read a Quotation.** Run `tracecraft quotation show <qid> --project <slug>` to read its excerpt, location, Coding, and Segment Memo. Add `--context 1` for one preceding and one following turn when they matter. For independent blind review, run the same command with `--blind` and base the initial judgment on the returned source evidence. Keep human Coding, Segment Memos, Key Cases, and Staging decisions out of that initial reading.
 
-Use `tracecraft list --project <slug>` to locate a Source or `tracecraft search <query> --project <slug>` to find matching turns and block IDs. Check `tracecraft outline <source-id>` when you need to orient yourself in the Source. Read the relevant turns with `tracecraft show <source-id> --turns <range>`. Add preceding turns, thinking, or tool results when they could change the interpretation. Use `tracecraft code list --project <slug>` for Code IDs and definitions.
+Use `tracecraft summary --project <slug>` first for Sources + Codebook + Memos in one call, and `tracecraft annotations <source-id> --project <slug> --format markdown` to read all existing annotations and Segment Memos on a Source in one call. Use `tracecraft search <query> --project <slug>` to find matching turns/pages and block IDs, `tracecraft outline <source-id>` to orient yourself, and `tracecraft show <source-id> --turns <range>` to read full context around specific turns/pages. Use `tracecraft code list --project <slug>` when you only need Code IDs, `memo`, and `definition`.
 
 For a Code change, use `tracecraft drift-context <code-id> --project <slug>`. Use the positive examples and current definition to guide reading of `candidate_rereview_sources`. Stage a `drift_rescan` proposal when missed evidence makes a material difference to how the revised Code applies.
 

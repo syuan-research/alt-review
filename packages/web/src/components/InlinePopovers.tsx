@@ -195,10 +195,14 @@ export const CodePickerPopover: React.FC<CodePickerPopoverProps> = ({
         )}
       </div>
 
+      <div style={{ fontSize: 10.5, color: "var(--text-3)", marginBottom: 3 }}>
+        Segment Memo（本选段批注，可选）
+      </div>
       <textarea
         className="flat-input"
+        data-testid="code-picker-segment-memo"
         style={{ height: 50, padding: "4px 7px", resize: "vertical", marginBottom: 5 }}
-        placeholder="可选：写一条 Memo（Ctrl+Enter 保存）"
+        placeholder="选段批注（Ctrl+Enter 保存）"
         value={memo}
         onChange={(e) => setMemo(e.target.value)}
         onKeyDown={(e) => {

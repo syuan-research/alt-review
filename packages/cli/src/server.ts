@@ -96,6 +96,7 @@ function codeOptions(input: OpenFields) {
   return {
     color: text(input.color),
     definition: text(input.definition),
+    memo: text(input.memo),
     templates: texts(input.templates, "Templates"),
     eval_method: input.eval_method == null ? input.eval_method : choice(input.eval_method, evalMethods, "Evaluation method"),
   };
@@ -109,14 +110,29 @@ function sourceId(id: string | undefined): string {
 const conflictPolicies = ["stage", "skip", "overwrite"] as const;
 
 function stripWrappingQuotes(raw: string): string {
-  const trimmed = raw.trim();
-  if (
-    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
-    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  let value = raw.trim();
+  while (
+    (value.startsWith('"') && value.endsWith('"')) ||
+    (value.startsWith("'") && value.endsWith("'")) ||
+    (value.startsWith("`") && value.endsWith("`"))
   ) {
-    return trimmed.slice(1, -1).trim();
+    value = value.slice(1, -1).trim();
   }
-  return trimmed;
+  if (/^file:\/\//i.test(value)) {
+    try {
+      value = decodeURIComponent(value.replace(/^file:\/\//i, ""));
+    } catch {
+      value = value.replace(/^file:\/\//i, "");
+    }
+    if (process.platform === "win32" && /^\/[a-zA-Z]:/.test(value)) {
+      value = value.slice(1);
+    }
+  }
+  if (value.includes("::")) {
+    const idx = value.indexOf("::");
+    return path.normalize(value.slice(0, idx)) + value.slice(idx);
+  }
+  return value ? path.normalize(value) : value;
 }
 
 function annotateAlreadyImported(

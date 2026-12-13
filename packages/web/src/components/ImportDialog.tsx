@@ -145,6 +145,33 @@ export async function collectUploadPayloadFromFileList(
   return out;
 }
 
+const IMPORT_TAB_KEY = "tc.importTab";
+
+function cleanPastedPaths(raw: string): string[] {
+  return raw
+    .split(/\r?\n/)
+    .map((line) => {
+      let v = line.trim();
+      while (
+        (v.startsWith('"') && v.endsWith('"')) ||
+        (v.startsWith("'") && v.endsWith("'")) ||
+        (v.startsWith("`") && v.endsWith("`"))
+      ) {
+        v = v.slice(1, -1).trim();
+      }
+      if (/^file:\/\//i.test(v)) {
+        try {
+          v = decodeURIComponent(v.replace(/^file:\/\//i, ""));
+        } catch {
+          v = v.replace(/^file:\/\//i, "");
+        }
+        if (/^\/[a-zA-Z]:/.test(v)) v = v.slice(1);
+      }
+      return v;
+    })
+    .filter(Boolean);
+}
+
 export const ImportDialog: React.FC<ImportDialogProps> = ({
   projectSlug,
   projectName,
@@ -153,7 +180,22 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({
   onImported,
   onImportConflict,
 }) => {
-  const [tab, setTab] = useState<ImportTab>("recent");
+  const [tab, setTab] = useState<ImportTab>(() => {
+    try {
+      return localStorage.getItem(IMPORT_TAB_KEY) === "files" ? "files" : "recent";
+    } catch {
+      return "recent";
+    }
+  });
+  const [directPathInput, setDirectPathInput] = useState("");
+  const switchTab = (next: ImportTab) => {
+    setTab(next);
+    try {
+      localStorage.setItem(IMPORT_TAB_KEY, next);
+    } catch {
+      // ignore
+    }
+  };
 
   // ---- Tab 1: Auto-discovered local sessions ----
   const [harnesses, setHarnesses] = useState<DiscoveredHarnessDto[]>([]);
@@ -704,7 +746,7 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({
               <button
                 type="button"
                 className={`import-tab${tab === "recent" ? " active" : ""}`}
-                onClick={() => setTab("recent")}
+                onClick={() => switchTab("recent")}
                 data-testid="import-tab-recent"
               >
                 本机最近对话 ({sessions.length})
@@ -712,7 +754,7 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({
               <button
                 type="button"
                 className={`import-tab${tab === "files" ? " active" : ""}`}
-                onClick={() => setTab("files")}
+                onClick={() => switchTab("files")}
                 data-testid="import-tab-files"
               >
                 文件与文件夹
@@ -723,6 +765,57 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({
             关闭
           </button>
         </div>
+
+        {/* Always-available Quick Path & File Strip (no tab switching required) */}
+        <form
+          className="import-toolbar"
+          style={{ borderBottom: "1px solid var(--hairline-soft)", background: "var(--canvas)", gap: 6 }}
+          onSubmit={(e) => {
+            e.preventDefault();
+            const paths = cleanPastedPaths(directPathInput);
+            if (paths.length === 0) return;
+            void importLocalPaths(paths);
+          }}
+        >
+          <input
+            className="flat-input"
+            data-testid="import-direct-path-input"
+            style={{ flex: 1, minWidth: 220 }}
+            placeholder="粘贴本地文件/文件夹路径（自动处理 / \\ 引号 file:///，回车直接导入）…"
+            value={directPathInput}
+            onChange={(e) => setDirectPathInput(e.target.value)}
+            disabled={busy}
+          />
+          <button
+            type="submit"
+            className="flat-btn primary"
+            data-testid="import-direct-path-btn"
+            disabled={busy || !directPathInput.trim()}
+            style={{ flexShrink: 0 }}
+          >
+            导入路径
+          </button>
+          <button
+            type="button"
+            className="flat-btn"
+            data-testid="quick-pick-files-btn"
+            disabled={busy}
+            onClick={() => void handlePickNativeFiles()}
+            style={{ flexShrink: 0 }}
+          >
+            选文件…
+          </button>
+          <button
+            type="button"
+            className="flat-btn"
+            data-testid="quick-pick-folder-btn"
+            disabled={busy}
+            onClick={() => void handlePickNativeFolder()}
+            style={{ flexShrink: 0 }}
+          >
+            选文件夹…
+          </button>
+        </form>
 
         {/* Tab 1 Controls: Harness filters + Search */}
         {tab === "recent" && (

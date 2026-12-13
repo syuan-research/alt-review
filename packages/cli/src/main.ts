@@ -11,11 +11,11 @@ import {
 } from "@tracecraft/core";
 import {
   choice, cliTarget, codeIds, errorPayload, evalMethods, exemplarRoles, findCriterion, InputError, integer,
-  memoScopes, projectSlug, range, required, reviewStates, sourceBlocks, sourceUpdatePolicies, stagingStates,
+  memoScopes, object, projectSlug, range, required, reviewStates, sourceBlocks, sourceUpdatePolicies, stagingStates,
   splitQuotationInput, trashedSourcePolicies, verdicts,
 } from "./inputs.js";
 import { createTracecraftServer } from "./server.js";
-import { showQuotation, windowAnnotations } from "./views.js";
+import { buildSourceAnnotationsView, formatSourceAnnotationsMarkdown, showQuotation, windowAnnotations } from "./views.js";
 
 const options = {
   help: { type: "boolean", short: "h" },
@@ -86,6 +86,9 @@ const options = {
   "on-conflict": { type: "string" },
   "also-restore-trashed-sources": { type: "string", multiple: true },
   "clear-review": { type: "boolean" },
+  format: { type: "string" },
+  stdin: { type: "boolean" },
+  file: { type: "string" },
   port: { type: "string" },
 } as const;
 
@@ -99,6 +102,8 @@ const usage = {
   workspace: ["--project <slug>", "--data-dir <path>", "--index-path <file>", "--pretty"],
   commands: [
     "init <project> [--slug <slug>] [--description <text>]",
+    "summary [--project <slug>]",
+    "annotations <source-id> [--project <slug>] [--format json|markdown]",
     "import <path> [--adapter auto|alt-theory|codex|agy|markdown|text|docx|pdf|jsonl|zcode] [--as-new | --target-source <id>] [--import-marks] [--on-duplicate reuse|skip|as_new] [--archive-raw] [--raw-library <dir>] [--update-policy auto|append_in_progress|fork_new|fork_migrate|skip] [--trashed-policy restore|import_new]",
     "list [--status unreviewed|in_progress|reviewed|deferred] [--include-trashed] [--code <id>] [--q <text>]",
     "source check-updates",
@@ -125,6 +130,7 @@ const usage = {
     "memo edit <memo-id> [--title <text>] [--scope code|free] [--code <id>] [--markdown <text> | --markdown-file <file>] [--expected-updated-at <timestamp>]",
     "exemplar list [--code <id>] [--include-trashed] | set <code-id> <quotation-id> --role typical|atypical|close_but_no [--rationale <text>] | delete <exemplar-id>",
     "stage add --source <id> [--target <target> | --quotation <id>] [--code <id> | --code-name <name>] --rationale <text> [--agent <name>] [--kind <kind>] [--role <exemplar-role>] [--field k=v] [--force]",
+    "stage add-batch --project <slug> (--stdin | --file <json-file>)",
     "stage list [--source <id>] [--status pending|approved|reassigned|dismissed]",
     "stage decide <staging-id> <approve|reassign|dismiss> [--code <id>] [--rationale <text>] | retract <staging-id>",
     "snapshot list | save <name> [--note <text>] | restore <snapshot-id> [--also-restore-trashed-sources id1,id2] | diff <from-id> [to-id|current] | import <snapshot-id> [--sources id1,id2] [--codes c1,c2] [--on-conflict stage|skip|overwrite]",
@@ -175,12 +181,42 @@ async function command(store: WorkspaceStore, args: Args): Promise<unknown> {
   const v = args.values;
   const project = (sourceId?: string) => projectSlug(store, v.project, sourceId);
   const codeOptions = () => ({
-    color: v.color, definition: v.definition, templates: v.template,
+    color: v.color, definition: v.definition, memo: v.memo, templates: v.template,
     eval_method: v["eval-method"] ? choice(v["eval-method"], evalMethods, "Evaluation method") : undefined,
   });
   switch (name) {
     case "init":
       return store.initProject(required(action, "Project name"), { slug: v.slug ?? v.project, description: v.description });
+    case "summary": {
+      const slug = project();
+      const summary = store.getProjectSummary(slug);
+      const codebook = store.getCodebook(slug);
+      const memos = store.listMemos(slug).map(({ memo_id, scope, code_id, title, updated_at }) => ({
+        memo_id, scope, code_id: code_id ?? null, title, updated_at,
+      }));
+      const stagingAll = store.listStagingItems(slug);
+      return {
+        project: summary.project,
+        progress: summary.progress,
+        sources: summary.sources,
+        codes: codebook.codes.filter((c) => !c.merged_into).map(({ code_id, name, parent_id, is_codable, memo, definition }) => ({
+          code_id, name, parent_id, is_codable: is_codable !== false, memo: memo ?? "", definition,
+        })),
+        memos,
+        staging_counts: {
+          pending: stagingAll.filter((s) => s.status === "pending").length,
+          approved: stagingAll.filter((s) => s.status === "approved").length,
+          dismissed: stagingAll.filter((s) => s.status === "dismissed").length,
+        },
+      };
+    }
+    case "annotations": {
+      const source = required(action, "Source ID");
+      const slug = project(source);
+      const view = buildSourceAnnotationsView(store, slug, source);
+      const fmt = v.format === undefined ? "json" : choice(v.format, ["json", "markdown"], "Format");
+      return fmt === "markdown" ? formatSourceAnnotationsMarkdown(view) : view;
+    }
     case "import":
       return importPathIntoStore(store, required(action, "Source path"), {
         project_slug: project(v["target-source"]),
@@ -496,6 +532,64 @@ async function command(store: WorkspaceStore, args: Args): Promise<unknown> {
         const status = v.status ? choice(v.status, stagingStates, "Staging status") : undefined;
         return store.listStagingItems(project(v.source), { status, source_id: v.source });
       }
+      if (action === "add-batch") {
+        const slug = project();
+        const raw = v.file
+          ? fs.readFileSync(v.file, "utf8")
+          : v.stdin
+            ? fs.readFileSync(0, "utf8")
+            : (() => { throw new InputError("Supply --stdin or --file <json> for stage add-batch."); })();
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(raw);
+        } catch (err) {
+          throw new InputError(`Invalid JSON for stage add-batch: ${err instanceof Error ? err.message : String(err)}`);
+        }
+        if (!Array.isArray(parsed) || parsed.length === 0) {
+          throw new InputError("stage add-batch expects a non-empty JSON array.");
+        }
+        const added = [];
+        for (const entry of parsed) {
+          const item = object(entry, "Staging batch item");
+          const source = required(typeof item.source_id === "string" ? item.source_id : undefined, "source_id");
+          const kind = typeof item.kind === "string" ? item.kind : "code_suggestion";
+          let target: StagingTarget | undefined;
+          if (typeof item.quotation_id === "string" && item.quotation_id) {
+            if (!store.listQuotations(slug, source).some((q) => q.quotation_id === item.quotation_id)) {
+              throw new InputError(`Quotation not found on Source ${source}: ${item.quotation_id}`, 404);
+            }
+            target = { quotation_id: item.quotation_id };
+          } else if (typeof item.target === "string") {
+            target = { inline_target: cliTarget(item.target, sourceBlocks(store, slug, source)) };
+          } else if (item.inline_target && typeof item.inline_target === "object") {
+            target = { inline_target: item.inline_target as never };
+          } else if (kind !== "criteria_proposal") {
+            throw new InputError("Each batch item requires target, inline_target, or quotation_id.");
+          }
+          const codeId = typeof item.code_id === "string" && item.code_id ? codeIds(store, slug, [item.code_id])[0] : null;
+          const codeName = typeof item.code_name === "string" && item.code_name.trim() ? item.code_name.trim() : undefined;
+          if (kind === "code_suggestion" && !codeId && !codeName) {
+            throw new InputError("Supply code_id or code_name for a code_suggestion batch item.");
+          }
+          const role = kind === "exemplar_proposal"
+            ? choice(typeof item.role === "string" ? item.role : undefined, exemplarRoles, "Exemplar role")
+            : undefined;
+          added.push(await store.addStagingItem({
+            project_slug: slug,
+            source_id: source,
+            kind,
+            agent: typeof item.agent === "string" && item.agent ? item.agent : (v.agent ?? "coding-agent"),
+            target,
+            suggested_code_id: codeId,
+            suggested_code_name: codeName,
+            ...(role ? { code_id: codeId ?? undefined, role } : {}),
+            rationale: required(typeof item.rationale === "string" ? item.rationale : undefined, "rationale"),
+            fields: item.fields && typeof item.fields === "object" ? item.fields as OpenFields : {},
+            force: item.force === true || v.force === true,
+          }));
+        }
+        return { count: added.length, added };
+      }
       if (action === "add") {
         const source = required(v.source, "--source");
         const slug = project(source);
@@ -625,7 +719,12 @@ async function main(): Promise<void> {
     return;
   }
   try {
-    output(process.stdout, await command(store, args), v.pretty);
+    const res = await command(store, args);
+    if (typeof res === "string") {
+      process.stdout.write(res.endsWith("\n") ? res : res + "\n");
+    } else {
+      output(process.stdout, res, v.pretty);
+    }
   } finally {
     store.close();
   }

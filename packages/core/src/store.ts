@@ -1571,6 +1571,7 @@ export class WorkspaceStore {
       parent_id?: string | null;
       color?: string;
       definition?: string;
+      memo?: string;
       templates?: string[];
       eval_method?: EvalMethod | null;
     },
@@ -1597,6 +1598,7 @@ export class WorkspaceStore {
           parent?.color ??
           DEFAULT_CODE_PALETTE[activeCount % DEFAULT_CODE_PALETTE.length],
         definition: input.definition ?? "",
+        ...(input.memo !== undefined ? { memo: input.memo } : {}),
         templates: input.templates ?? [],
         eval_method: input.eval_method ?? null,
         merged_into: null,
@@ -1616,6 +1618,7 @@ export class WorkspaceStore {
     patch: {
       name?: string;
       definition?: string;
+      memo?: string;
       templates?: string[];
       color?: string;
       eval_method?: EvalMethod | null;
@@ -1634,6 +1637,7 @@ export class WorkspaceStore {
         node.name = trimmed;
       }
       if (patch.definition !== undefined) node.definition = patch.definition;
+      if (patch.memo !== undefined) node.memo = patch.memo;
       if (patch.templates !== undefined) node.templates = patch.templates;
       if (patch.color !== undefined) node.color = patch.color;
       if (patch.eval_method !== undefined) node.eval_method = patch.eval_method;
@@ -1643,6 +1647,7 @@ export class WorkspaceStore {
         patch.needs_review === false && patch.is_codable === undefined &&
         patch.name === undefined &&
         patch.definition === undefined &&
+        patch.memo === undefined &&
         patch.templates === undefined &&
         patch.color === undefined &&
         patch.eval_method === undefined;

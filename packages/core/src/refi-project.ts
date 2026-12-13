@@ -373,6 +373,12 @@ async function projectQdpx(
     if (group) groups.set(group, [...(groups.get(group) ?? []), guid]);
   }
 
+  for (const code of codes) {
+    if (code.memo?.trim()) {
+      const links = noteLinks.get(code.code_id) ?? "";
+      noteLinks.set(code.code_id, links + addNote("code-memo:" + code.code_id, `${code.name} Memo`, code.memo, code));
+    }
+  }
   for (const memo of memos) {
     if (memo.scope === "code" && memo.code_id && codeRefs.has(memo.code_id)) {
       const links = noteLinks.get(memo.code_id) ?? "";

@@ -22,9 +22,32 @@ function optionalText(input: unknown, name: string): string | undefined {
 
 const providers = ["alt-theory", "codex"] as const;
 
+function normalizeCwd(raw: string): string {
+  let value = raw.trim();
+  while (
+    (value.startsWith('"') && value.endsWith('"')) ||
+    (value.startsWith("'") && value.endsWith("'")) ||
+    (value.startsWith("`") && value.endsWith("`"))
+  ) {
+    value = value.slice(1, -1).trim();
+  }
+  if (/^file:\/\//i.test(value)) {
+    try {
+      value = decodeURIComponent(value.replace(/^file:\/\//i, ""));
+    } catch {
+      value = value.replace(/^file:\/\//i, "");
+    }
+    if (process.platform === "win32" && /^\/[a-zA-Z]:/.test(value)) {
+      value = value.slice(1);
+    }
+  }
+  return value ? path.normalize(value) : value;
+}
+
 function workspace(input: OpenFields): AgentWorkspace | undefined {
   const project_id = optionalText(input.project_id, "project_id");
-  const cwd = optionalText(input.cwd, "cwd");
+  const rawCwd = optionalText(input.cwd, "cwd");
+  const cwd = rawCwd ? normalizeCwd(rawCwd) : undefined;
   if (project_id && cwd) throw new InputError("Choose project_id or cwd.");
   if (cwd && !path.isAbsolute(cwd)) throw new InputError("cwd must be an absolute working directory.");
   return project_id ? { project_id } : cwd ? { cwd } : undefined;

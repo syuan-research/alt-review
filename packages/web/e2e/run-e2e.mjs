@@ -1074,11 +1074,93 @@ try {
   await page.keyboard.press("Escape");
   await page.getByTestId("export-qdpx-modal").waitFor({ state: "detached" });
 
+  // 35. Line A usability pass: Code Memo primary + collapsed Definition/is_codable, Esc clears code filter, typing right after selection = Segment Memo, real mouse drag from CodeTree to highlight, direct forward-slash path import
+  // (a) Code inline edit shows Code Memo as primary and collapses Definition / is_codable by default
+  await page.getByTestId(`code-row-${code1.code_id}`).hover();
+  await page.getByTestId(`code-edit-btn-${code1.code_id}`).click();
+  await page.getByTestId("edit-code-memo").waitFor();
+  await page.getByTestId("edit-code-memo").fill("过程疑惑：边界待定");
+  await page.getByTestId(`code-row-${code1.code_id}`).locator("..").getByRole("button", { name: "确定" }).click();
+  await page.waitForFunction(() => !document.querySelector('[data-testid="edit-code-memo"]'));
+  assert.equal(
+    store.getCodebook(project.slug).codes.find((c) => c.code_id === code1.code_id)?.memo,
+    "过程疑惑：边界待定",
+    "Inline code edit must persist Code Memo into code.memo",
+  );
+
+  // (b) Clicking a code filters reader, pressing Escape clears the code filter
+  await page.getByTestId(`code-row-${code1.code_id}`).click();
+  await page.waitForFunction((cid) => document.querySelector(`[data-testid="code-row-${cid}"]`)?.classList.contains("active"), code1.code_id);
+  await page.keyboard.press("Escape");
+  await page.waitForFunction((cid) => !document.querySelector(`[data-testid="code-row-${cid}"]`)?.classList.contains("active"), code1.code_id);
+
+  // (c) Selecting text immediately focuses selection-quick-memo -> typing + Enter saves Segment Memo with zero mouse clicks
+  await page.evaluate(() => {
+    const p = document.querySelector("#turn-1 .t-prose");
+    const w = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
+    let n;
+    while ((n = w.nextNode())) {
+      if (n.textContent && n.textContent.includes("上下文切换")) {
+        const idx = n.textContent.indexOf("上下文切换");
+        const range = document.createRange();
+        range.setStart(n, idx);
+        range.setEnd(n, idx + 5);
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+        p.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+        break;
+      }
+    }
+  });
+  await page.getByTestId("selection-quick-memo").waitFor();
+  await page.keyboard.type("直接打字写批注");
+  await page.keyboard.press("Enter");
+  await page.getByTestId("selection-bar").waitFor({ state: "detached" });
+  await page.getByTestId("right-col").getByText("直接打字写批注").waitFor();
+
+  // (d) Real mouse dragTo from LeftCodeTree row onto existing highlight mark + sequential + clicks stay on active segment
+  const targetMark = page.locator("#turn-1 mark.span-hl").first();
+  await targetMark.waitFor();
+  await page.getByTestId(`code-row-${leafNode.code_id}`).dragTo(targetMark);
+  await page.waitForFunction(
+    (codeName) => document.querySelector('[data-testid="right-col"]')?.textContent?.includes(codeName),
+    leafNode.name,
+  );
+  // Clicking + on another code right after stays on the active segment (does NOT create a whole-turn block_range coding)
+  const beforeBlockRangeCount = store
+    .listQuotations(project.slug)
+    .filter((q) => q.target.kind === "block_range").length;
+  await page.getByTestId(`code-row-${code1.code_id}`).hover();
+  await page.getByTestId(`code-apply-btn-${code1.code_id}`).click();
+  await page.waitForFunction(
+    (codeName) => document.querySelector('[data-testid="right-col"]')?.textContent?.includes(codeName),
+    code1.name,
+  );
+  const afterBlockRangeCount = store
+    .listQuotations(project.slug)
+    .filter((q) => q.target.kind === "block_range").length;
+  assert.equal(
+    afterBlockRangeCount,
+    beforeBlockRangeCount,
+    "Sequential + click on CodeTree must append to active segment, not create a whole-turn block_range coding",
+  );
+
+  // (e) ImportDialog direct path input accepts forward-slash quoted path without switching tabs
+  const quickMd = path.join(tmpRoot, "quick-path-note.md");
+  fs.writeFileSync(quickMd, "# Quick Note\n\nImported via pasted forward-slash path.\n", "utf8");
+  await page.getByTestId("open-import-btn").click();
+  await page.getByTestId("import-direct-path-input").waitFor();
+  await page.getByTestId("import-direct-path-input").fill(`"${quickMd.replace(/\\/g, "/")}"`);
+  await page.getByTestId("import-direct-path-btn").click();
+  await page.getByTestId("import-dialog").waitFor({ state: "detached" });
+  await page.waitForFunction(() => document.querySelector(".doc-title")?.textContent?.includes("Quick Note"));
+
   assert.equal(consoleErrors.length, 0, `Console errors: ${consoleErrors.join("; ")}`);
   assert.equal(pageErrors.length, 0, `Page errors: ${pageErrors.join("; ")}`);
   assert.equal(dialogEvents.length, 0, `Browser dialogs triggered: ${dialogEvents.join("; ")}`);
 
-  console.log("WP4 + WP-B..G + Track F5 + v0.2.1..v0.3-Phase2 Playwright E2E: ALL 34 ASSERTION GROUPS PASSED (0 console/page/dialog errors).");
+  console.log("WP4 + WP-B..G + Track F5 + v0.2.1..v0.3-LineA Playwright E2E: ALL 35 ASSERTION GROUPS PASSED (0 console/page/dialog errors).");
 } finally {
   await browser.close();
   server.close();

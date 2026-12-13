@@ -451,6 +451,7 @@ export const api = {
       parent_id?: string | null;
       color?: string;
       definition?: string;
+      memo?: string;
       templates?: string[];
       eval_method?: EvalMethod | null;
     },
@@ -467,6 +468,7 @@ export const api = {
       name?: string;
       color?: string;
       definition?: string;
+      memo?: string;
       templates?: string[];
       eval_method?: EvalMethod | null;
       needs_review?: boolean;

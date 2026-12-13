@@ -24,6 +24,7 @@ interface LeftCodeTreeProps {
     parent_id?: string | null;
     color?: string;
     definition?: string;
+    memo?: string;
     templates?: string[];
     eval_method?: EvalMethod | null;
   }) => Promise<void>;
@@ -33,6 +34,7 @@ interface LeftCodeTreeProps {
       name?: string;
       color?: string;
       definition?: string;
+      memo?: string;
       templates?: string[];
       eval_method?: EvalMethod | null;
       needs_review?: boolean;
@@ -107,13 +109,14 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
     const [newName, setNewName] = useState("");
     const [newParent, setNewParent] = useState<string>("");
     const [newColor, setNewColor] = useState(MUTED_CODE_COLORS[0]);
+    const [newMemo, setNewMemo] = useState("");
     const [newDef, setNewDef] = useState("");
-    const [newTpls, setNewTpls] = useState("");
 
     const [editingId, setEditingId] = useState<string | null>(null);
     const [editName, setEditName] = useState("");
+    const [editMemo, setEditMemo] = useState("");
     const [editDef, setEditDef] = useState("");
-    const [editTpls, setEditTpls] = useState("");
+    const [editDefOpen, setEditDefOpen] = useState(false);
     const [editColor, setEditColor] = useState(MUTED_CODE_COLORS[0]);
     const [editIsCodable, setEditIsCodable] = useState(true);
     const [editMode, setEditMode] = useState<"edit" | "split" | "merge">("edit");
@@ -148,6 +151,7 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
     const [dragCodeId, setDragCodeId] = useState<string | null>(null);
     const [dragOverId, setDragOverId] = useState<string | null>(null);
     const [dragAltMerge, setDragAltMerge] = useState(false);
+    const dragRafRef = useRef<number | null>(null);
     const [ctxMenu, setCtxMenu] = useState<{ code: CodeNode; x: number; y: number } | null>(null);
 
     useEffect(() => {
@@ -202,6 +206,7 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
       return flat.filter(
         ({ node }) =>
           node.name.toLowerCase().includes(needle) ||
+          (node.memo ?? "").toLowerCase().includes(needle) ||
           node.definition.toLowerCase().includes(needle),
       );
     }, [codes, q, currentDocVisibleIds]);
@@ -268,8 +273,9 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
       setEditingId(code.code_id);
       setEditMode(initialMode);
       setEditName(code.name);
+      setEditMemo(code.memo ?? "");
       setEditDef(code.definition);
-      setEditTpls((code.templates ?? []).join(" / "));
+      setEditDefOpen(Boolean(code.definition?.trim() || code.is_codable === false));
       setEditColor(code.color || MUTED_CODE_COLORS[0]);
       setEditIsCodable(code.is_codable !== false);
       setSplitNames("");
@@ -280,20 +286,16 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
     const submitNewCode = async (e: React.FormEvent) => {
       e.preventDefault();
       if (!newName.trim()) return;
-      const templates = newTpls
-        .split(/[\/\n,，]/)
-        .map((s) => s.trim())
-        .filter(Boolean);
       await onAddCode({
         name: newName.trim(),
         parent_id: newParent || null,
         color: newColor,
+        memo: newMemo.trim(),
         definition: newDef.trim(),
-        templates,
       });
       setNewName("");
+      setNewMemo("");
       setNewDef("");
-      setNewTpls("");
       setNewParent("");
       setNewAdvancedOpen(false);
       setShowNew(false);
@@ -303,14 +305,10 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
       e.preventDefault();
       if (!editingId) return;
       if (editMode === "edit") {
-        const templates = editTpls
-          .split(/[\/\n,，]/)
-          .map((s) => s.trim())
-          .filter(Boolean);
         await onPatchCode(editingId, {
           name: editName.trim() || undefined,
+          memo: editMemo.trim(),
           definition: editDef.trim(),
-          templates,
           color: editColor,
           is_codable: editIsCodable,
         });
@@ -592,7 +590,7 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                   style={{ alignSelf: "flex-start", paddingLeft: 0 }}
                   onClick={() => setNewAdvancedOpen((v) => !v)}
                 >
-                  {newAdvancedOpen ? "▾ 收起更多选项" : "▸ 更多选项（父级 / Definition / 常用 Memo 短语）"}
+                  {newAdvancedOpen ? "▾ 收起更多选项" : "▸ 更多选项（父级 / Code Memo / Definition）"}
                 </button>
                 {newAdvancedOpen && (
                   <>
@@ -610,16 +608,17 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                     </select>
                     <textarea
                       className="flat-input"
-                      style={{ height: 48, padding: "4px 6px", resize: "vertical" }}
-                      placeholder="正式定义 Definition（可先留空，定型后再填；过程思考请写 Code Memo）"
+                      style={{ height: 52, padding: "4px 6px", resize: "vertical" }}
+                      placeholder="Code Memo（记录边界疑惑、对比与思考过程，可选）"
+                      value={newMemo}
+                      onChange={(e) => setNewMemo(e.target.value)}
+                    />
+                    <textarea
+                      className="flat-input"
+                      style={{ height: 42, padding: "4px 6px", resize: "vertical" }}
+                      placeholder="正式定义 Definition（可选，定型后再填）"
                       value={newDef}
                       onChange={(e) => setNewDef(e.target.value)}
-                    />
-                    <input
-                      className="flat-input"
-                      placeholder="常用 Memo 短语，用 / 分隔（可选）"
-                      value={newTpls}
-                      onChange={(e) => setNewTpls(e.target.value)}
                     />
                   </>
                 )}
@@ -690,13 +689,20 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                       style={{ paddingLeft: 10 + depth * 14 }}
                       draggable
                       onDragStart={(e) => {
-                        setDragCodeId(node.code_id);
-                        setDragAltMerge(e.altKey);
                         e.dataTransfer.setData("text/plain", node.code_id);
                         if (!isCategory) {
                           e.dataTransfer.setData("application/x-tracecraft-code", node.code_id);
                         }
                         e.dataTransfer.effectAllowed = "copyMove";
+                        // Defer layout-shifting state update until after Chromium captures the drag snapshot;
+                        // synchronous DOM insertion above the dragged row cancels HTML5 drag in Electron/Chrome.
+                        const alt = e.altKey;
+                        if (dragRafRef.current !== null) cancelAnimationFrame(dragRafRef.current);
+                        dragRafRef.current = requestAnimationFrame(() => {
+                          dragRafRef.current = null;
+                          setDragCodeId(node.code_id);
+                          setDragAltMerge(alt);
+                        });
                       }}
                       onDragOver={(e) => {
                         if (!dragCodeId || dragCodeId === node.code_id) return;
@@ -729,6 +735,10 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                         }
                       }}
                       onDragEnd={() => {
+                        if (dragRafRef.current !== null) {
+                          cancelAnimationFrame(dragRafRef.current);
+                          dragRafRef.current = null;
+                        }
                         setDragCodeId(null);
                         setDragOverId(null);
                         setDragAltMerge(false);
@@ -747,7 +757,7 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                         onToggleFilterCode(isActive ? null : node.code_id)
                       }
                       onMouseEnter={(e) => {
-                        if (node.definition || node.templates.length > 0) {
+                        if (node.memo || node.definition || node.templates.length > 0) {
                           const rect = e.currentTarget.getBoundingClientRect();
                           setHoverTip({ code: node, x: rect.right + 8, y: rect.top });
                         }
@@ -881,17 +891,51 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                             />
                             <textarea
                               className="flat-input"
-                              style={{ height: 50, padding: "4px 6px", resize: "vertical" }}
-                              value={editDef}
-                              onChange={(e) => setEditDef(e.target.value)}
-                              placeholder="正式定义 Definition（可先留空；过程思考请写 Code Memo）"
+                              data-testid="edit-code-memo"
+                              style={{ height: 64, padding: "4px 6px", resize: "vertical" }}
+                              value={editMemo}
+                              onChange={(e) => setEditMemo(e.target.value)}
+                              placeholder="Code Memo（记录边界疑惑、对比与思考过程）"
                             />
-                            <input
-                              className="flat-input"
-                              value={editTpls}
-                              onChange={(e) => setEditTpls(e.target.value)}
-                              placeholder="常用 Memo 短语，用 / 分隔"
-                            />
+                            <button
+                              type="button"
+                              className="micro-btn"
+                              data-testid="edit-code-def-toggle"
+                              style={{ alignSelf: "flex-start", paddingLeft: 0 }}
+                              onClick={() => setEditDefOpen((v) => !v)}
+                            >
+                              {editDefOpen ? "▾ 收起更多（Definition / 分类属性）" : "▸ 更多（正式定义 Definition / 分类属性）"}
+                            </button>
+                            {editDefOpen && (
+                              <>
+                                <textarea
+                                  className="flat-input"
+                                  data-testid="edit-code-definition"
+                                  style={{ height: 48, padding: "4px 6px", resize: "vertical" }}
+                                  value={editDef}
+                                  onChange={(e) => setEditDef(e.target.value)}
+                                  placeholder="正式定义 Definition（编码定型后填写）"
+                                />
+                                <label
+                                  style={{
+                                    display: "flex",
+                                    alignItems: "center",
+                                    gap: 5,
+                                    fontSize: 11,
+                                    color: "var(--text-2)",
+                                    cursor: "pointer",
+                                  }}
+                                >
+                                  <input
+                                    type="checkbox"
+                                    data-testid="edit-code-is-codable"
+                                    checked={editIsCodable}
+                                    onChange={(e) => setEditIsCodable(e.target.checked)}
+                                  />
+                                  允许直接贴码（取消则作为仅分类节点）
+                                </label>
+                              </>
+                            )}
                             <div className="color-swatches">
                               {MUTED_CODE_COLORS.map((col) => (
                                 <button
@@ -912,24 +956,6 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                                 <span>+</span>
                               </label>
                             </div>
-                            <label
-                              style={{
-                                display: "flex",
-                                alignItems: "center",
-                                gap: 5,
-                                fontSize: 11,
-                                color: "var(--text-2)",
-                                cursor: "pointer",
-                              }}
-                            >
-                              <input
-                                type="checkbox"
-                                data-testid="edit-code-is-codable"
-                                checked={editIsCodable}
-                                onChange={(e) => setEditIsCodable(e.target.checked)}
-                              />
-                              允许直接贴码（取消则作为仅分类节点）
-                            </label>
                             {hasChildren && onSyncChildrenColor && (
                               <button
                                 type="button"
@@ -1030,8 +1056,17 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
               <span className="code-dot" style={{ background: hoverTip.code.color }} />
               <span>{hoverTip.code.name}</span>
             </div>
+            {hoverTip.code.memo && (
+              <div style={{ color: "var(--text-2)", lineHeight: 1.5, marginBottom: hoverTip.code.definition ? 6 : 0 }}>
+                <span style={{ fontSize: 10.5, color: "var(--text-3)", marginRight: 4 }}>Code Memo:</span>
+                {hoverTip.code.memo}
+              </div>
+            )}
             {hoverTip.code.definition && (
-              <div style={{ color: "var(--text-2)", lineHeight: 1.5 }}>{hoverTip.code.definition}</div>
+              <div style={{ color: "var(--text-2)", lineHeight: 1.5 }}>
+                <span style={{ fontSize: 10.5, color: "var(--text-3)", marginRight: 4 }}>Definition:</span>
+                {hoverTip.code.definition}
+              </div>
             )}
             {hoverTip.code.templates.length > 0 && (
               <div style={{ marginTop: 6, display: "flex", flexWrap: "wrap", gap: 4 }}>
@@ -1100,7 +1135,7 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                 setCtxMenu(null);
               }}
             >
-              编辑 Definition 与颜色
+              编辑 Code Memo / 颜色 / Definition
             </button>
             {onSyncChildrenColor && activeCodes.some((c) => c.parent_id === ctxMenu.code.code_id) && (
               <button
