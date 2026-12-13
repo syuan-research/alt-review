@@ -106,6 +106,9 @@ importers:
       marked:
         specifier: ^18.4.1
         version: 18.4.1
+      pdfjs-dist:
+        specifier: ^6.5.438
+        version: 6.5.438
       react:
         specifier: ^19.1.0
         version: 19.3.1

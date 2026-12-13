@@ -4671,3 +4671,318 @@ mark.pending-highlight {
   padding-left: 6px;
   margin-top: 2px;
 }
+
+/* ==================== PDF LITERAL TEXT & ORIGINAL-PAGE READER (PHASE 3 ROUND 4A) ==================== */
+
+.pdf-literal-text {
+  white-space: pre-wrap;
+  word-break: break-word;
+  line-height: 1.66;
+  font-size: var(--fs-md);
+  color: var(--ink);
+}
+
+.pdf-outline-row .lbl {
+  font-size: var(--fs-xs);
+}
+
+.pdf-reader-shell {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--canvas);
+}
+
+.pdf-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px;
+  padding-right: 120px;
+  border-bottom: 1px solid var(--hairline);
+  background: var(--panel);
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.pdf-tb-grp {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.pdf-tb-right {
+  margin-left: auto;
+}
+
+.pdf-tb-page {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+  min-width: 68px;
+  text-align: center;
+}
+
+.pdf-scroll-stage {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background: var(--hover-soft);
+  padding: 18px 20px 64px;
+}
+
+.pdf-scroll-stage.region-mode {
+  cursor: crosshair;
+  user-select: none;
+}
+
+.pdf-pages-column {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: max-content;
+}
+
+.pdf-page-slot {
+  position: relative;
+  background: #fff;
+  border: 1px solid var(--hairline);
+  box-shadow: var(--shadow-card);
+  flex-shrink: 0;
+}
+
+.pdf-page-badge {
+  position: absolute;
+  top: -1px;
+  left: -1px;
+  z-index: 6;
+  padding: 1px 5px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-3);
+  background: var(--panel);
+  border-right: 1px solid var(--hairline);
+  border-bottom: 1px solid var(--hairline);
+  pointer-events: none;
+}
+
+.pdf-page-scan-tag {
+  position: absolute;
+  top: -1px;
+  right: -1px;
+  z-index: 6;
+  padding: 1px 6px;
+  font-size: 10px;
+  color: var(--c-ochre);
+  background: rgba(196, 138, 58, 0.12);
+  border-left: 1px solid rgba(196, 138, 58, 0.35);
+  border-bottom: 1px solid rgba(196, 138, 58, 0.35);
+  pointer-events: none;
+}
+
+.pdf-page-canvas {
+  display: block;
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 1;
+}
+
+/* PDF.js 6.5.438 TextLayer positioning & transparent selection */
+.pdf-page-textlayer.textLayer {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  opacity: 1;
+  line-height: 1;
+  letter-spacing: normal;
+  word-spacing: normal;
+  text-size-adjust: none;
+  transform-origin: 0 0;
+  z-index: 2;
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+}
+
+.pdf-page-textlayer.textLayer :is(span, br) {
+  color: transparent;
+  position: absolute;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+  user-select: text;
+}
+
+.pdf-page-textlayer.textLayer > :not(.markedContent),
+.pdf-page-textlayer.textLayer .markedContent span:not(.markedContent) {
+  z-index: 1;
+  --font-height: 0;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  --scale-x: 1;
+  --rotate: 0deg;
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+
+.pdf-page-textlayer.textLayer .markedContent {
+  display: contents;
+}
+
+.pdf-page-textlayer.textLayer ::selection {
+  background: rgba(70, 106, 148, 0.28);
+  color: transparent;
+}
+
+.pdf-page-textlayer.textLayer .endOfContent {
+  display: block;
+  position: absolute;
+  inset: 100% 0 0;
+  z-index: 0;
+  cursor: default;
+  user-select: none;
+}
+
+/* Sibling Overlay Layer (never inside TextLayer) */
+.pdf-page-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+}
+
+.pdf-hl-rect {
+  position: absolute;
+  border-bottom: 1.5px solid transparent;
+  pointer-events: auto;
+  cursor: pointer;
+  mix-blend-mode: multiply;
+}
+
+.pdf-hl-rect.active {
+  outline: 1.5px solid var(--steel);
+  outline-offset: 0;
+}
+
+.pdf-hl-rect.dimmed {
+  opacity: 0.22;
+}
+
+.pdf-hl-rect.pending {
+  background: rgba(70, 106, 148, 0.24);
+  border-bottom: 1.5px solid var(--steel);
+  pointer-events: none;
+}
+
+.pdf-hl-badges {
+  position: absolute;
+  display: inline-flex;
+  gap: 2px;
+  flex-wrap: nowrap;
+  pointer-events: auto;
+  z-index: 5;
+}
+
+.pdf-region-box {
+  position: absolute;
+  border: 1.5px solid var(--steel);
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.pdf-region-box.active {
+  border-width: 2px;
+  box-shadow: 0 0 0 1px var(--ink);
+}
+
+.pdf-region-box.dimmed {
+  opacity: 0.22;
+}
+
+.pdf-region-box.unanchored {
+  border-style: dashed;
+}
+
+.pdf-region-box.pending {
+  border: 1.5px dashed var(--steel);
+  background: rgba(70, 106, 148, 0.14);
+  pointer-events: none;
+}
+
+.pdf-region-tags {
+  position: absolute;
+  top: -18px;
+  left: -1px;
+  display: inline-flex;
+  gap: 2px;
+  pointer-events: auto;
+}
+
+.pdf-region-resize-handle {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  width: 9px;
+  height: 9px;
+  background: var(--surface);
+  border: 1.5px solid var(--ink);
+  cursor: nwse-resize;
+  pointer-events: auto;
+}
+
+.pdf-region-draft {
+  position: absolute;
+  border: 1.5px dashed var(--steel);
+  background: rgba(70, 106, 148, 0.16);
+  pointer-events: none;
+}
+
+.pdf-region-capture {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  cursor: crosshair;
+  pointer-events: auto;
+}
+
+.pdf-page-placeholder,
+.pdf-page-err,
+.pdf-loading-hint {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+  pointer-events: none;
+}
+
+.pdf-page-err {
+  color: var(--c-red);
+  background: rgba(255, 255, 255, 0.85);
+}
+
+.pdf-unavailable-box {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 28px;
+  text-align: center;
+}
+
+.pdf-unavail-title {
+  font-size: var(--fs-md);
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.pdf-unavail-msg {
+  margin-top: 6px;
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+  max-width: 420px;
+}

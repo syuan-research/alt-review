@@ -26,6 +26,7 @@ import type {
   MergeCodePreview,
   MergeCodeRequest,
   OpenFields,
+  PdfLayout,
   PollCursorDto,
   ProjectConfig,
   ProjectSummaryDto,
@@ -302,6 +303,15 @@ export const api = {
       body: JSON.stringify(opts ?? {}),
     });
   },
+  forkUpgradePdfSource(
+    slug: string,
+    sourceId: string,
+  ): Promise<{ meta: SourceMeta; action: "created" | "unchanged"; added_blocks: number; migration?: ForkMigrateReport }> {
+    return request(`/api/projects/${enc(slug)}/sources/${enc(sourceId)}/fork-upgrade-pdf`, {
+      method: "POST",
+      body: "{}",
+    });
+  },
   importPath(
     slug: string,
     body: {
@@ -396,7 +406,7 @@ export const api = {
   sourceOriginalUrl(slug: string, sourceId: string): string {
     return `/api/projects/${enc(slug)}/sources/${enc(sourceId)}/original`;
   },
-  getSourcePdfLayout(slug: string, sourceId: string): Promise<Record<string, unknown>> {
+  getSourcePdfLayout(slug: string, sourceId: string): Promise<PdfLayout> {
     return request(`/api/projects/${enc(slug)}/sources/${enc(sourceId)}/pdf-layout`);
   },
   getFullBlock(slug: string, sourceId: string, blockId: string): Promise<SourceBlockPreviewDto> {

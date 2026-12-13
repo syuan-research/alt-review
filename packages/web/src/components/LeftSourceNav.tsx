@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import type { ProjectConfig, SourceListItemDto, TurnOutlineEntry } from "@tracecraft/core";
 import { ChevronIcon, GearIcon } from "./Icons.js";
+import type { PdfOutlineNode } from "./PdfOriginalReader.js";
 import { ResizableRail } from "./ResizableRail.js";
 import { roleLabel } from "../utils.js";
 
@@ -33,6 +34,8 @@ interface LeftSourceNavProps {
   focusedTurn: number;
   isDocument?: boolean;
   isPdf?: boolean;
+  pdfOutline?: PdfOutlineNode[];
+  onJumpPdfOutline?: (node: PdfOutlineNode) => void;
   onJumpTurn: (turnIdx: number) => void;
   aiEnabled: boolean;
 }
@@ -65,9 +68,12 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
     focusedTurn,
     isDocument = false,
     isPdf = false,
+    pdfOutline = [],
+    onJumpPdfOutline,
     onJumpTurn,
     aiEnabled,
   }) => {
+    const [pdfOutlineTab, setPdfOutlineTab] = useState<"toc" | "pages">("toc");
     const [sourcesOpen, setSourcesOpen] = useState(true);
     const [outlineOpen, setOutlineOpen] = useState(true);
     const [filter, setFilter] = useState<SourceFilter>("all");
@@ -807,17 +813,84 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
           </div>
         )}
 
-        {/* Module 2: Turn / Section Outline */}
+        {/* Module 2: Turn / Section / PDF Bookmark Outline */}
         <section className={`mod${outlineOpen ? "" : " collapsed"}`}>
           <div className="mod-head" onClick={() => setOutlineOpen((v) => !v)}>
             <div className="mod-head-l">
               <ChevronIcon open={outlineOpen} />
-              <span>{isPdf ? "页面大纲" : isDocument ? "段落大纲" : "轮次大纲"}</span>
-              <span className="mod-cnt">{turnOutline.length}</span>
+              <span>
+                {isPdf
+                  ? pdfOutline.length > 0 && pdfOutlineTab === "toc"
+                    ? "章节目录"
+                    : "页面目录"
+                  : isDocument
+                    ? "段落大纲"
+                    : "轮次大纲"}
+              </span>
+              <span className="mod-cnt">
+                {isPdf && pdfOutline.length > 0 && pdfOutlineTab === "toc"
+                  ? pdfOutline.length
+                  : turnOutline.length}
+              </span>
             </div>
+            {isPdf && pdfOutline.length > 0 && (
+              <div className="mod-ops" onClick={(e) => e.stopPropagation()}>
+                <button
+                  type="button"
+                  className={`micro-btn${pdfOutlineTab === "toc" ? " active" : ""}`}
+                  data-testid="pdf-outline-tab-toc"
+                  onClick={() => setPdfOutlineTab("toc")}
+                >
+                  目录
+                </button>
+                <button
+                  type="button"
+                  className={`micro-btn${pdfOutlineTab === "pages" ? " active" : ""}`}
+                  data-testid="pdf-outline-tab-pages"
+                  onClick={() => setPdfOutlineTab("pages")}
+                >
+                  页码
+                </button>
+              </div>
+            )}
           </div>
           <div className="mod-body">
-            {turnOutline.length === 0 ? (
+            {isPdf && pdfOutline.length > 0 && pdfOutlineTab === "toc" ? (
+              <div data-testid="pdf-outline-tree">
+                {(() => {
+                  const rows: React.ReactNode[] = [];
+                  const walk = (nodes: PdfOutlineNode[], depth: number, prefix: string) => {
+                    nodes.forEach((n, idx) => {
+                      const key = `${prefix}-${idx}`;
+                      rows.push(
+                        <div
+                          key={key}
+                          className={`f-row pdf-outline-row${
+                            n.pageNumber !== null && focusedTurn === n.pageNumber ? " active" : ""
+                          }`}
+                          style={{ paddingLeft: 10 + Math.min(depth, 4) * 12 }}
+                          onClick={() => {
+                            if (onJumpPdfOutline) onJumpPdfOutline(n);
+                            else if (n.pageNumber !== null) onJumpTurn(n.pageNumber);
+                          }}
+                          title={`${n.title}${n.pageNumber ? ` (p.${n.pageNumber})` : ""}`}
+                        >
+                          <span className="lbl">{n.title}</span>
+                          {n.pageNumber !== null && (
+                            <span className="meta" style={{ marginLeft: "auto", width: "auto" }}>
+                              p.{n.pageNumber}
+                            </span>
+                          )}
+                        </div>,
+                      );
+                      if (n.children.length > 0) walk(n.children, depth + 1, key);
+                    });
+                  };
+                  walk(pdfOutline, 0, "o");
+                  return rows;
+                })()}
+              </div>
+            ) : turnOutline.length === 0 ? (
               <div style={{ padding: "8px 12px", fontSize: 12, color: "var(--text-3)" }}>
                 未打开材料
               </div>
@@ -829,13 +902,13 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
                   onClick={() => onJumpTurn(t.turn_idx)}
                   title={
                     isPdf
-                      ? `p.${t.turn_idx}: ${t.preview_60}`
+                      ? `第 ${t.turn_idx} 页`
                       : isDocument
                         ? `§${t.turn_idx}: ${t.preview_60}`
                         : `#${t.turn_idx} ${roleLabel(t.role)}: ${t.preview_60}`
                   }
                 >
-                  <span className="meta" style={{ width: 22 }}>
+                  <span className="meta" style={{ width: 26 }}>
                     {isPdf ? `p.${t.turn_idx}` : isDocument ? `§${t.turn_idx}` : `#${t.turn_idx}`}
                   </span>
                   {!isDocument && (
@@ -849,7 +922,9 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
                       {t.role === "user" ? "用" : t.role === "assistant" ? "助" : "系"}
                     </span>
                   )}
-                  <span className="lbl">{t.preview_60 || "（无正文）"}</span>
+                  <span className="lbl">
+                    {isPdf ? `第 ${t.turn_idx} 页` : t.preview_60 || "（无正文）"}
+                  </span>
                   {t.tool_error_count > 0 && (
                     <span style={{ color: "var(--c-red)", fontSize: 10 }} title="工具报错">
                       !

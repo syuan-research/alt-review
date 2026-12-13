@@ -55,6 +55,8 @@ function dropHoverClass(mode: CodeDropMode | undefined): string {
 interface HighlightedTextProps {
   blockId?: string;
   text: string;
+  /** When true (e.g. PDF pages), render verbatim text with pre-wrap instead of Markdown parsing. */
+  literal?: boolean;
   quotations: Array<AnchoredQuotationDto | ProjectedBlockSpan>;
   pendingSpan: TextSpanTarget[];
   activeQuotationId: string | null;
@@ -595,6 +597,7 @@ export const MarkdownText: React.FC<HighlightedTextProps> = React.memo(
   ({
     blockId,
     text,
+    literal = false,
     quotations,
     pendingSpan,
     activeQuotationId,
@@ -643,10 +646,13 @@ export const MarkdownText: React.FC<HighlightedTextProps> = React.memo(
       };
     }, [cancelMarkClick]);
 
-    const blocks = useMemo(() => parseMarkdownBlocks(text), [text]);
+    const blocks = useMemo(() => (literal ? [] : parseMarkdownBlocks(text)), [literal, text]);
 
     // Build flattened visible text map across blocks so spans (including cross-paragraph/list) match cleanly
     const { blockOffsets, flatVisible } = useMemo(() => {
+      if (literal) {
+        return { blockOffsets: [], flatVisible: text };
+      }
       const offsets: Array<{ blockIdx: number; lineOffsets: number[] }> = [];
       let combined = "";
       blocks.forEach((blk, bIdx) => {
@@ -869,7 +875,20 @@ export const MarkdownText: React.FC<HighlightedTextProps> = React.memo(
             <span>「{q.target.kind === "text_span" ? q.target.exact.slice(0, 40) : ""}」</span>
           </div>
         ))}
-        {blocks.map((blk, bIdx) => {
+        {literal ? (
+          <div className="pdf-literal-text" data-testid={blockId ? `pdf-literal-block-${blockId}` : undefined}>
+            {(() => {
+              const segs = sliceTextWithHighlights(text, allSpans);
+              let cur = 0;
+              return segs.map((seg, idx) => {
+                const absStart = cur;
+                const absEnd = absStart + seg.text.length;
+                cur += seg.text.length;
+                return renderSegmentMark({ ...seg, absStart, absEnd }, idx, ctx);
+              });
+            })()}
+          </div>
+        ) : blocks.map((blk, bIdx) => {
           const lineOffsets = blockOffsets[bIdx]?.lineOffsets ?? [];
           if (blk.type === "code") {
             const fullCode = blk.lines.join("\n");

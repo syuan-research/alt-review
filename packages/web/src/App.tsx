@@ -11,6 +11,7 @@ import type {
   MultiSpanTarget,
   OpenFields,
   OutlierFlag,
+  PdfRegionTarget,
   ProjectConfig,
   ProjectSummaryDto,
   QuotationTarget,
@@ -39,6 +40,11 @@ import { ExportHtmlModal } from "./components/ExportHtmlModal.js";
 import { ExportQdpxModal } from "./components/ExportQdpxModal.js";
 import { ImportQdcModal } from "./components/ImportQdcModal.js";
 import { MemoWorkspace } from "./components/MemoWorkspace.js";
+import {
+  PdfOriginalReader,
+  type PdfJumpRequest,
+  type PdfOutlineNode,
+} from "./components/PdfOriginalReader.js";
 import { SnapshotDiffModal } from "./components/SnapshotDiffModal.js";
 import { SnapshotRestoreReportModal, TrashDrawer } from "./components/TrashDrawer.js";
 import { useReadingPosition } from "./hooks/useReadingPosition.js";
@@ -94,7 +100,7 @@ const EMPTY_ANNOTATIONS: TurnAnnotationItem[] = [];
 const EMPTY_STAGING: ResolvedStagingItem[] = [];
 
 interface PendingSelectionState {
-  target: TextSpanTarget | MultiSpanTarget;
+  target: TextSpanTarget | MultiSpanTarget | PdfRegionTarget;
   rect: DOMRect;
   truncatedBlockId?: string;
 }
@@ -245,6 +251,15 @@ export const App: React.FC = () => {
   const [resolvingConflict, setResolvingConflict] = useState(false);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [resegmentingDoc, setResegmentingDoc] = useState(false);
+  const [upgradingPdf, setUpgradingPdf] = useState(false);
+  const [pdfViewMode, setPdfViewMode] = useState<"original" | "text">("original");
+  const [pdfOutline, setPdfOutline] = useState<PdfOutlineNode[]>([]);
+  const [pdfJumpRequest, setPdfJumpRequest] = useState<PdfJumpRequest | null>(null);
+  const pdfJumpSeqRef = useRef(0);
+  const triggerPdfJump = useCallback((req: Omit<PdfJumpRequest, "seq">) => {
+    pdfJumpSeqRef.current += 1;
+    setPdfJumpRequest({ ...req, seq: pdfJumpSeqRef.current });
+  }, []);
   const [filterCodeId, setFilterCodeId] = useState<string | null>(null);
   const [rangeFilter, setRangeFilter] = useState<[number, number] | null>(null);
   const [multiSelectedTurns, setMultiSelectedTurns] = useState<Set<number>>(new Set());
@@ -446,11 +461,13 @@ export const App: React.FC = () => {
     if (pendingSelection.target.kind === "text_span") {
       const t = blockToTurn.get(pendingSelection.target.block_id);
       if (t !== undefined) set.add(t);
-    } else {
+    } else if (pendingSelection.target.kind === "multi_span") {
       for (const seg of pendingSelection.target.segments) {
         const t = blockToTurn.get(seg.block_id);
         if (t !== undefined) set.add(t);
       }
+    } else if (pendingSelection.target.kind === "pdf_region") {
+      set.add(pendingSelection.target.page_number);
     }
     return set;
   }, [pendingSelection, blockToTurn]);
@@ -583,6 +600,16 @@ export const App: React.FC = () => {
       window.setTimeout(() => {
         document.getElementById(`turn-${targetTurn}`)?.scrollIntoView({ block: "center" });
       }, 40);
+    }
+    setPdfOutline([]);
+    if (detail.meta.harness === "pdf") {
+      setPdfViewMode("original");
+      if (pendingQuotation?.quotationId || forced !== null) {
+        triggerPdfJump({
+          quotationId: pendingQuotation?.quotationId,
+          pageNumber: forced ?? undefined,
+        });
+      }
     }
     pollEtagRef.current = null;
     pollBlocksEtagRef.current = null;
@@ -1351,7 +1378,13 @@ export const App: React.FC = () => {
         }
         if (targetTurn !== undefined) {
           const resolvedTurn = targetTurn;
-          window.setTimeout(() => jumpToTurn(resolvedTurn), 50);
+          if (sourceMeta?.harness === "pdf" && pdfViewMode === "original") {
+            triggerPdfJump({ pageNumber: resolvedTurn, quotationId: opts?.quotationId });
+          } else {
+            window.setTimeout(() => jumpToTurn(resolvedTurn), 50);
+          }
+        } else if (sourceMeta?.harness === "pdf" && pdfViewMode === "original" && opts?.quotationId) {
+          triggerPdfJump({ quotationId: opts.quotationId });
         }
       }
       if (opts?.quotationId) {
@@ -1523,6 +1556,10 @@ export const App: React.FC = () => {
 
   const scrollToQuotationMark = useCallback(
     (qid: string) => {
+      if (sourceMeta?.harness === "pdf" && pdfViewMode === "original") {
+        triggerPdfJump({ quotationId: qid });
+        return;
+      }
       const q = quotationMap.get(qid);
       const fallbackTurn = q ? targetFirstTurn(q.target, blockToTurn) : null;
       const tryScrollMark = (): boolean => {
@@ -1553,7 +1590,7 @@ export const App: React.FC = () => {
         }, 120);
       }
     },
-    [quotationMap, blockToTurn, handleFocusTurn, jumpToTurn],
+    [sourceMeta?.harness, pdfViewMode, triggerPdfJump, quotationMap, blockToTurn, handleFocusTurn, jumpToTurn],
   );
 
   const handleApplyCodeToFocused = useCallback(
@@ -1805,6 +1842,53 @@ export const App: React.FC = () => {
       }
     },
     [activeSlug, snapshotPopRect, showToast],
+  );
+
+  const handleUpgradePdfCanonical = useCallback(async () => {
+    if (!activeSlug || !activeSourceId || upgradingPdf) return;
+    setUpgradingPdf(true);
+    try {
+      const res = await api.forkUpgradePdfSource(activeSlug, activeSourceId);
+      if (res.action === "unchanged") {
+        showToast("当前 PDF 已是最新版 band-v2 读序");
+      } else {
+        await loadProjectMeta(activeSlug);
+        await loadFullSource(activeSlug, res.meta.source_id);
+        const m = res.migration;
+        const warn = m && m.unmatched_quotations > 0 ? `，${m.unmatched_quotations} 条需核对` : "";
+        showToast(`已升级为 band-v2 读序并迁移 ${m?.migrated_codings ?? 0} 条编码${warn}（已保存回滚快照）`);
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "升级 PDF 读序失败", true);
+    } finally {
+      setUpgradingPdf(false);
+    }
+  }, [activeSlug, activeSourceId, upgradingPdf, loadProjectMeta, loadFullSource, showToast]);
+
+  const handleUpdateRegionTarget = useCallback(
+    async (quotationId: string, nextTarget: PdfRegionTarget) => {
+      if (!activeSlug || !activeSourceId) return;
+      const slug = activeSlug;
+      const srcId = activeSourceId;
+      const prevQuotation = quotationMap.get(quotationId);
+      try {
+        const updated = await api.updateQuotationTarget(slug, quotationId, nextTarget, prevQuotation);
+        if (prevQuotation) {
+          pushUndo({
+            label: "调整 PDF 区域边界",
+            undo: async () => {
+              await api.updateQuotationTarget(slug, quotationId, prevQuotation.target, updated, prevQuotation);
+              await refreshLight(slug, srcId);
+            },
+          });
+        }
+        await refreshLight(slug, srcId);
+        showToast("已更新区域框选边界（按 u 可撤销）");
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "更新区域边界失败", true);
+      }
+    },
+    [activeSlug, activeSourceId, quotationMap, pushUndo, refreshLight, showToast],
   );
 
   // ---- Code Picker Helpers ----
@@ -2661,7 +2745,28 @@ export const App: React.FC = () => {
         focusedTurn={focusedTurn}
         isDocument={isCurrentDocument}
         isPdf={sourceMeta?.harness === "pdf"}
-        onJumpTurn={jumpToTurn}
+        pdfOutline={pdfOutline}
+        onJumpPdfOutline={(node) => {
+          setCenterMode("reader");
+          if (node.pageNumber !== null) {
+            if (sourceMeta?.harness === "pdf" && pdfViewMode === "original") {
+              triggerPdfJump({
+                pageNumber: node.pageNumber,
+                destTop: node.destTop,
+                destLeft: node.destLeft,
+              });
+            } else {
+              jumpToTurn(node.pageNumber);
+            }
+          }
+        }}
+        onJumpTurn={(turnIdx) => {
+          if (sourceMeta?.harness === "pdf" && pdfViewMode === "original") {
+            triggerPdfJump({ pageNumber: turnIdx });
+          } else {
+            jumpToTurn(turnIdx);
+          }
+        }}
         aiEnabled={aiEnabled}
       />
 
@@ -2892,6 +2997,17 @@ export const App: React.FC = () => {
             <div className="whisper-row whisper-row-sub">
               {centerMode === "reader" && (
                 <>
+                  {sourceMeta.harness === "pdf" && (
+                    <button
+                      type="button"
+                      className={`w-pill${pdfViewMode === "original" ? " on" : ""}`}
+                      data-testid="pdf-view-mode-btn"
+                      onClick={() => setPdfViewMode((v) => (v === "original" ? "text" : "original"))}
+                      title="在 PDF 原页视图与文本流视图之间切换（共享同一份编码与 Memo）"
+                    >
+                      {pdfViewMode === "original" ? "PDF:原页" : "PDF:文本流"}
+                    </button>
+                  )}
                   <button
                     type="button"
                     className={`w-pill${scanAllMargin ? " on" : ""}`}
@@ -3149,6 +3265,41 @@ export const App: React.FC = () => {
 
         {/* Main Viewport + Bound Navigation Pair */}
         <div className="stage-wrap">
+          {sourceMeta?.harness === "pdf" && pdfViewMode === "original" && activeSlug && activeSourceId ? (
+            <PdfOriginalReader
+              projectSlug={activeSlug}
+              sourceId={activeSourceId}
+              meta={sourceMeta}
+              blocks={blocks}
+              quotations={quotations}
+              codings={codings}
+              codeMap={codeMap}
+              quotationMetaMap={quotationMetaMap}
+              activeQuotationId={activeQuotationId}
+              pendingTarget={pendingSelection?.target ?? null}
+              codeLabelMode={codeLabelMode}
+              filterCodeId={filterCodeId}
+              jumpRequest={pdfJumpRequest}
+              onFocusPage={handleFocusTurn}
+              onOutlineLoaded={setPdfOutline}
+              onSelectTarget={(target, rect) => {
+                justSelectedAtRef.current = Date.now();
+                setQuickMemoDraft("");
+                setPendingSelection({ target, rect });
+              }}
+              onClickQuotation={handleClickQuotation}
+              onClickQuotationBadge={handleClickQuotationBadge}
+              onDropCodeOnQuotation={(qid, cid, mode, replaceCid) =>
+                void handleDropCodeOnQuotation(qid, cid, mode, replaceCid)
+              }
+              onUpdateRegionTarget={handleUpdateRegionTarget}
+              onSwitchToTextView={() => setPdfViewMode("text")}
+              onUpgradeCanonical={handleUpgradePdfCanonical}
+              upgradingCanonical={upgradingPdf}
+              onToast={showToast}
+            />
+          ) : (
+          <>
           <div
             ref={stageScrollRef}
             className={`stage-scroll ${navSnapSide === "left" ? "nav-left" : "nav-right"}${selectingProse ? " selecting-prose" : ""}${
@@ -3250,7 +3401,13 @@ export const App: React.FC = () => {
                       codeMap={codeMap}
                       blockToTurn={blockToTurn}
                       activeQuotationId={activeQuotationId}
-                      pendingSpan={pendingSpanTurns.has(turn.turn_idx) ? (pendingSelection?.target ?? null) : null}
+                      pendingSpan={
+                        pendingSpanTurns.has(turn.turn_idx) &&
+                        pendingSelection &&
+                        pendingSelection.target.kind !== "pdf_region"
+                          ? pendingSelection.target
+                          : null
+                      }
                       fullBlockCache={fullBlockCache}
                       loadingBlockIds={loadingBlockIds}
                       expandedFoldIds={expandedFoldIds}
@@ -3329,6 +3486,8 @@ export const App: React.FC = () => {
             rangeFilter={rangeFilter}
             onSetRangeFilter={setRangeFilter}
           />
+          </>
+          )}
         </div>
         </>
         )}

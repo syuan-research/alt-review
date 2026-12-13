@@ -1297,11 +1297,125 @@ try {
     "Undo should restore leafNode previous parent",
   );
 
+  // 37. Phase 3 Round 4A: Original-Page PDF.js Reader, Offline Assets, Bookmark Outline, Text Highlight, Region Box & Literal Text Fallback
+  // Return to Reader mode so LeftSourceNav & Import button are visible
+  await page.getByRole("button", { name: "返回阅读器" }).click();
+  // Create a 2-page synthetic PDF (page 1 with text + '# Literal Heading' + Outline bookmark; page 2 scanned/blank)
+  const pdfPath = path.join(tmpRoot, "phase3-sample.pdf");
+  {
+    const streamText = "BT /F1 12 Tf\n1 0 0 1 50 720 Tm (# Literal Heading) Tj\n1 0 0 1 50 690 Tm (Sample academic text on page one) Tj\nET";
+    const objs = [
+      "<< /Type /Catalog /Pages 2 0 R /Outlines 6 0 R >>",
+      "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 8 0 R >>",
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
+      "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+      "<< /Type /Outlines /First 7 0 R /Last 7 0 R /Count 1 >>",
+      "<< /Title (Section 1 Intro) /Parent 6 0 R /Dest [3 0 R /XYZ 50 720 0] >>",
+      `<< /Length ${streamText.length} >>\nstream\n${streamText}\nendstream`,
+    ];
+    let body = "%PDF-1.4\n";
+    const offs = objs.map((obj, idx) => {
+      const start = body.length;
+      body += `${idx + 1} 0 obj\n${obj}\nendobj\n`;
+      return start;
+    });
+    const xref = body.length;
+    body += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`;
+    body += offs.map((o) => String(o).padStart(10, "0") + " 00000 n \n").join("");
+    body += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+    fs.writeFileSync(pdfPath, Buffer.from(body, "ascii"));
+  }
+
+  await page.getByTestId("open-import-btn").click();
+  await page.getByTestId("import-direct-path-input").waitFor();
+  await page.getByTestId("import-direct-path-input").fill(pdfPath);
+  await page.getByTestId("import-direct-path-btn").click();
+  await page.getByTestId("import-dialog").waitFor({ state: "detached" });
+
+  // (a) Original-Page PDF.js Reader opens by default with offline worker & renders TextLayer + Bookmark TOC
+  await page.getByTestId("pdf-original-reader").waitFor();
+  await page.getByTestId("pdf-page-1").waitFor();
+  await page.waitForFunction(
+    () => (document.querySelector('[data-testid="pdf-textlayer-1"]')?.textContent ?? "").includes("Sample academic text"),
+    undefined,
+    { timeout: 15_000 },
+  );
+  await page.getByTestId("pdf-outline-tree").waitFor();
+  assert.ok(
+    (await page.getByTestId("pdf-outline-tree").innerText()).includes("Section 1 Intro"),
+    "PDF bookmark outline tree must display 'Section 1 Intro'",
+  );
+
+  // (b) Select text inside PDF.js TextLayer -> zero-click quick-memo saves text_span & paints overlay highlight
+  await page.evaluate(() => {
+    const tl = document.querySelector('[data-testid="pdf-textlayer-1"]');
+    if (!tl) throw new Error("Missing pdf-textlayer-1");
+    const w = document.createTreeWalker(tl, NodeFilter.SHOW_TEXT);
+    let n;
+    while ((n = w.nextNode())) {
+      if (n.textContent && n.textContent.includes("academic text")) {
+        const idx = n.textContent.indexOf("academic text");
+        const range = document.createRange();
+        range.setStart(n, idx);
+        range.setEnd(n, idx + 13);
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+        tl.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+        return;
+      }
+    }
+    throw new Error("Could not find 'academic text' in pdf-textlayer-1");
+  });
+  await page.getByTestId("selection-quick-memo").waitFor();
+  await page.keyboard.type("PDF原页划词批注");
+  await page.keyboard.press("Enter");
+  await page.getByTestId("selection-bar").waitFor({ state: "detached" });
+  await page.locator('[data-testid^="pdf-hl-"]').first().waitFor();
+
+  // (c) Box-select region on Page 1 -> saves pdf_region & renders region overlay
+  await page.getByTestId("pdf-tool-region").click();
+  const cap1 = page.getByTestId("pdf-region-capture-1");
+  await cap1.waitFor();
+  const capBox = await cap1.boundingBox();
+  assert.ok(capBox, "Page 1 region capture layer must have bounding box");
+  await page.mouse.move(capBox.x + 60, capBox.y + 120);
+  await page.mouse.down();
+  await page.mouse.move(capBox.x + 220, capBox.y + 200, { steps: 6 });
+  await page.mouse.up();
+  await page.getByTestId("selection-quick-memo").waitFor();
+  await page.keyboard.type("PDF图表框选批注");
+  await page.keyboard.press("Enter");
+  await page.getByTestId("selection-bar").waitFor({ state: "detached" });
+  await page.locator('[data-testid^="pdf-region-"]').first().waitFor();
+  const pdfRegionsSaved = store
+    .listQuotations(project.slug)
+    .filter((q) => q.target.kind === "pdf_region");
+  assert.ok(pdfRegionsSaved.length >= 1, "Box-select must persist a pdf_region quotation");
+
+  // (d) Switch to Text View -> verifies literal verbatim rendering (preserves '# Literal Heading' without Markdown stripping) & switch back
+  await page.getByTestId("pdf-switch-text-btn").click();
+  await page.getByTestId("pdf-literal-block-page-1").waitFor();
+  const literalInfo = await page.getByTestId("pdf-literal-block-page-1").evaluate((el) => ({
+    textContent: el.textContent ?? "",
+    innerText: el.innerText ?? "",
+    html: el.innerHTML,
+  }));
+  assert.ok(
+    literalInfo.textContent.includes("# Literal Heading"),
+    `PDF text view must preserve '#' verbatim without Markdown stripping (got: ${JSON.stringify(literalInfo)})`,
+  );
+  const whisperTray2 = page.getByTestId("whisper-tray");
+  if (await whisperTray2.isVisible()) await whisperTray2.click();
+  await page.getByTestId("pdf-view-mode-btn").click();
+  await page.getByTestId("pdf-original-reader").waitFor();
+
   assert.equal(consoleErrors.length, 0, `Console errors: ${consoleErrors.join("; ")}`);
   assert.equal(pageErrors.length, 0, `Page errors: ${pageErrors.join("; ")}`);
   assert.equal(dialogEvents.length, 0, `Browser dialogs triggered: ${dialogEvents.join("; ")}`);
 
-  console.log("WP4 + WP-B..G + Track F5 + v0.2.1..v0.3-LineA+CreativeCoding Playwright E2E: ALL 36 ASSERTION GROUPS PASSED (0 console/page/dialog errors).");
+  console.log("WP4 + WP-B..G + Track F5 + v0.2.1..v0.3-Phase3-Round4A Playwright E2E: ALL 37 ASSERTION GROUPS PASSED (0 console/page/dialog errors).");
 } finally {
   await browser.close();
   server.close();

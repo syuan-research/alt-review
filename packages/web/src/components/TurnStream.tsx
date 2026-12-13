@@ -1143,6 +1143,7 @@ const BlockView: React.FC<BlockViewProps> = React.memo(
         <MarkdownText
           blockId={block.block_id}
           text={content}
+          literal={typeof block.fields?.page_number === "number"}
           quotations={spanQuotations}
           pendingSpan={pendingSpan}
           activeQuotationId={activeQuotationId}
