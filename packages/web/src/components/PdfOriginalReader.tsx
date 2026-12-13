@@ -77,6 +77,7 @@ interface PdfOriginalReaderProps {
   onFocusPage: (pageNumber: number) => void;
   onOutlineLoaded: (items: PdfOutlineNode[]) => void;
   onClearSelection: () => void;
+  onDropCodeOnPending: (codeId: string) => void;
   onSelectTarget: (target: TextSpanTarget | MultiSpanTarget | PdfRegionTarget, rect: DOMRect) => void;
   onClickQuotation: (qid: string, allQids?: string[], anchorRect?: DOMRect) => void;
   onClickQuotationBadge: (qid: string, anchorRect: DOMRect) => void;
@@ -443,6 +444,7 @@ interface PdfPageSlotProps {
     replaceCodeId?: string,
   ) => void;
   onFinishRegionDraw: (target: PdfRegionTarget, anchorRect: DOMRect) => void;
+  onDropCodeOnPending: PdfOriginalReaderProps["onDropCodeOnPending"];
   onUpdateRegionTarget: (quotationId: string, target: PdfRegionTarget) => Promise<void>;
 }
 
@@ -470,6 +472,7 @@ const PdfPageSlot: React.FC<PdfPageSlotProps> = React.memo(
     onClickQuotation,
     onClickQuotationBadge,
     onDropCodeOnQuotation,
+    onDropCodeOnPending,
     onFinishRegionDraw,
     onUpdateRegionTarget,
   }) => {
@@ -482,6 +485,28 @@ const PdfPageSlot: React.FC<PdfPageSlotProps> = React.memo(
     const [drawDraft, setDrawDraft] = useState<RectBox | null>(null);
     const [resizingRegion, setResizingRegion] = useState<{ qid: string; rect: RectBox } | null>(null);
     const [dragHoverKey, setDragHoverKey] = useState<string | null>(null);
+
+    // Every preview rectangle belongs to the same selection, even across lines or pages.
+    const pendingDrop = {
+      onDragOver(e: React.DragEvent) {
+        if (!isCodeDragEvent(e)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        e.dataTransfer.dropEffect = "copy";
+        setDragHoverKey("pending");
+      },
+      onDragLeave() {
+        setDragHoverKey(null);
+      },
+      onDrop(e: React.DragEvent) {
+        if (!isCodeDragEvent(e)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        setDragHoverKey(null);
+        const codeId = readDraggedCodeId(e);
+        if (codeId) onDropCodeOnPending(codeId);
+      },
+    };
 
     const uu = getPageUserUnit(pageLayout);
     const rotated = pageLayout.rotation % 180 !== 0;
@@ -871,7 +896,8 @@ const PdfPageSlot: React.FC<PdfPageSlotProps> = React.memo(
                 (r, rIdx) => (
                   <div
                     key={`pending-seg-${sIdx}-${rIdx}`}
-                    className="pdf-hl-rect pending"
+                    className={`pdf-hl-rect pending${dragHoverKey === "pending" ? " drop-code-hover" : ""}`}
+                    {...pendingDrop}
                     style={{ left: r.left, top: r.top, width: r.width, height: r.height }}
                   />
                 ),
@@ -983,7 +1009,8 @@ const PdfPageSlot: React.FC<PdfPageSlotProps> = React.memo(
             const r = pdfBoxToViewportRect(pendingPageRegion.rect_pt, pageLayout, activeViewport);
             return (
               <div
-                className="pdf-region-box pending"
+                className={`pdf-region-box pending${dragHoverKey === "pending" ? " drop-code-hover" : ""}`}
+                {...pendingDrop}
                 style={{ left: r.left, top: r.top, width: r.width, height: r.height }}
               />
             );
@@ -1041,6 +1068,7 @@ export const PdfOriginalReader: React.FC<PdfOriginalReaderProps> = ({
   onOutlineLoaded,
   onSelectTarget,
   onClearSelection,
+  onDropCodeOnPending,
   onClickQuotation,
   onClickQuotationBadge,
   onDropCodeOnQuotation,
@@ -1634,6 +1662,7 @@ export const PdfOriginalReader: React.FC<PdfOriginalReaderProps> = ({
                   onClickQuotation={onClickQuotation}
                   onClickQuotationBadge={onClickQuotationBadge}
                   onDropCodeOnQuotation={onDropCodeOnQuotation}
+                  onDropCodeOnPending={onDropCodeOnPending}
                   onFinishRegionDraw={(target, rect) => {
                     onSelectTarget(target, rect);
                     if (toolMode === "region") {

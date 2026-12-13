@@ -1392,7 +1392,19 @@ try {
   };
   await selectPdfText("lines");
   await page.getByTestId("selection-bar").waitFor();
-  await applyPdfCode();
+  // Previews only accept events after dragstart. Move the mouse before hit-testing the drop target.
+  const dragPdfCode = async (row, target) => {
+    await row.hover();
+    const box = await target.boundingBox();
+    assert.ok(box);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 12 });
+    await page.mouse.move(box.x + box.width / 2 + 1, box.y + box.height / 2);
+    await page.mouse.up();
+  };
+  // Drop on just the second line. The whole selection must be coded, not the line or page.
+  await dragPdfCode(code1Row, page.locator(".pdf-hl-rect.pending").nth(1));
+  await page.getByTestId("selection-bar").waitFor({ state: "detached" });
   await page.locator(".pdf-hl-rect[data-testid]").nth(2).waitFor();
   const coded = pdfDetail();
   assert.equal(coded.quotations.length, 2);
@@ -1428,6 +1440,23 @@ try {
     .listQuotations(project.slug)
     .filter((q) => q.target.kind === "pdf_region");
   assert.ok(pdfRegionsSaved.length >= 1, "Box-select must persist a pdf_region quotation");
+
+  // Stay in box mode. The drawing layer must yield to code drags, then accept gestures again.
+  await page.mouse.move(capBox.x + 60, capBox.y + 235);
+  await page.mouse.down();
+  await page.mouse.move(capBox.x + 220, capBox.y + 290, { steps: 6 });
+  await page.mouse.up();
+  await dragPdfCode(code1Row, page.locator(".pdf-region-box.pending"));
+  await page.getByTestId("selection-bar").waitFor({ state: "detached" });
+  const region = pdfDetail().quotations.find(q => q.target.kind === "pdf_region" &&
+    !pdfRegionsSaved.some(old => old.quotation_id === q.quotation_id));
+  assert.ok(region, "Dropping on the preview must create a new region");
+  const regionBox = page.getByTestId(`pdf-region-${region.quotation_id}`);
+  await dragPdfCode(page.getByTestId(`code-row-${leafNode.code_id}`), regionBox);
+  await page.getByText(/已为片段追加编码/).waitFor();
+  assert.deepEqual(pdfDetail().codings.find(c => c.quotation_id === region.quotation_id).code_ids,
+    [code1.code_id, leafNode.code_id]);
+  assert.equal(await cap1.evaluate(el => getComputedStyle(el).pointerEvents), "auto");
 
   // (d) Switch to Text View -> verifies literal verbatim rendering (preserves '# Literal Heading' without Markdown stripping) & switch back
   await page.getByTestId("pdf-switch-text-btn").click();

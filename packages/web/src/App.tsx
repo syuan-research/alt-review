@@ -1990,8 +1990,15 @@ export const App: React.FC = () => {
       replaceCodeId?: string,
     ) => {
       const existing = codingByQuotation.get(quotationId);
-      if (!existing) return;
       const codeName = codeMap.get(codeId)?.name ?? codeId;
+      if (!existing) {
+        // A Memo or Exemplar can keep a highlight alive after its last Coding was removed.
+        const quote = quotationMap.get(quotationId);
+        if (!quote) return;
+        if (mode === "remove") showToast(`该片段未包含「${codeName}」`);
+        else await handleUpsertCoding(quote.target, quotationId, [codeId], "");
+        return;
+      }
       let nextIds: string[];
       if (mode === "remove") {
         if (!existing.code_ids.includes(codeId)) {
@@ -2035,7 +2042,7 @@ export const App: React.FC = () => {
       await handleUpdateCodingInline(existing, { code_ids: nextIds });
       showToast(mode === "replace" ? `已将片段编码替换为「${codeName}」` : `已为片段追加编码「${codeName}」`);
     },
-    [codingByQuotation, codeMap, handleUpdateCodingInline, showToast],
+    [codingByQuotation, quotationMap, codeMap, handleUpsertCoding, handleUpdateCodingInline, showToast],
   );
 
   const handleDropCodeOnPending = useCallback(
@@ -2706,6 +2713,12 @@ export const App: React.FC = () => {
     <div
       className="shell"
       onClick={closeTransientPopovers}
+      onDragStart={(e) => {
+        if (e.dataTransfer.types.includes("application/x-tracecraft-code")) {
+          e.currentTarget.setAttribute("data-dragging-code", "");
+        }
+      }}
+      onDragEnd={(e) => e.currentTarget.removeAttribute("data-dragging-code")}
       onDragEnter={(e) => {
         if (!activeSlug || importDialogOpen) return;
         if (e.dataTransfer?.types?.includes("Files")) {
@@ -3307,6 +3320,7 @@ export const App: React.FC = () => {
               }}
               onClickQuotation={handleClickQuotation}
               onClickQuotationBadge={handleClickQuotationBadge}
+              onDropCodeOnPending={handleDropCodeOnPending}
               onDropCodeOnQuotation={(qid, cid, mode, replaceCid) =>
                 void handleDropCodeOnQuotation(qid, cid, mode, replaceCid)
               }

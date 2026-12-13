@@ -4946,6 +4946,16 @@ mark.pending-highlight {
   pointer-events: auto;
 }
 
+/* Only route code drags to previews. Normal gestures still reach the text or drawing layer. */
+[data-dragging-code] .pdf-region-capture {
+  pointer-events: none;
+}
+
+[data-dragging-code] :is(.pdf-hl-rect, .pdf-region-box).pending {
+  pointer-events: auto;
+  z-index: 1;
+}
+
 .pdf-page-placeholder,
 .pdf-page-err,
 .pdf-loading-hint {
