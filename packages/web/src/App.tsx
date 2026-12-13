@@ -253,6 +253,7 @@ export const App: React.FC = () => {
   const [resegmentingDoc, setResegmentingDoc] = useState(false);
   const [upgradingPdf, setUpgradingPdf] = useState(false);
   const [pdfViewMode, setPdfViewMode] = useState<"original" | "text">("original");
+  const originalPdf = sourceMeta?.harness === "pdf" && pdfViewMode === "original";
   const [pdfOutline, setPdfOutline] = useState<PdfOutlineNode[]>([]);
   const [pdfJumpRequest, setPdfJumpRequest] = useState<PdfJumpRequest | null>(null);
   const pdfJumpSeqRef = useRef(0);
@@ -1632,6 +1633,10 @@ export const App: React.FC = () => {
           return;
         }
       }
+      if (originalPdf) {
+        showToast("请先划选文字、框选区域或点击高亮。整页编码请用右栏的「+ 编码」。");
+        return;
+      }
       if (!focusedTurnTarget) return;
       const existing = allAnnotations.find(
         (a) =>
@@ -1652,7 +1657,7 @@ export const App: React.FC = () => {
         existing?.coding.memo ?? "",
       );
     },
-    [pendingSelection, activeQuotationId, focusedTurnTarget, activeSlug, activeSourceId, codeMap, allAnnotations, handleUpsertCoding, showToast],
+    [pendingSelection, activeQuotationId, originalPdf, focusedTurnTarget, activeSlug, activeSourceId, codeMap, allAnnotations, handleUpsertCoding, showToast],
   );
 
   // ---- Staging Decisions + Undo ----
@@ -2610,6 +2615,11 @@ export const App: React.FC = () => {
         });
       } else if (e.key === "c") {
         e.preventDefault();
+        if (originalPdf && pendingSelection) {
+          openCodePicker(pendingSelection.target, null, pendingSelection.rect);
+          return;
+        }
+        if (originalPdf && window.getSelection()?.toString().trim()) return;
         if (!focusedTurnTarget) return;
         const el = document.getElementById(`turn-${focusedTurn}`);
         const rect = el?.getBoundingClientRect() ?? new DOMRect(window.innerWidth / 2 - 160, 140, 10, 10);
@@ -2645,6 +2655,7 @@ export const App: React.FC = () => {
     turns,
     focusedTurn,
     focusedTurnTarget,
+    originalPdf,
     sourceMeta,
     jumpToTurn,
     handleStepSource,
@@ -3282,7 +3293,14 @@ export const App: React.FC = () => {
               jumpRequest={pdfJumpRequest}
               onFocusPage={handleFocusTurn}
               onOutlineLoaded={setPdfOutline}
+              onClearSelection={() => {
+                setPendingSelection(null);
+                setActiveQuotationId(null);
+                setHighlightAction(null);
+                setQuickMemoDraft("");
+              }}
               onSelectTarget={(target, rect) => {
+                setActiveQuotationId(null);
                 justSelectedAtRef.current = Date.now();
                 setQuickMemoDraft("");
                 setPendingSelection({ target, rect });

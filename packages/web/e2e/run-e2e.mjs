@@ -1303,7 +1303,7 @@ try {
   // Create a 2-page synthetic PDF (page 1 with text + '# Literal Heading' + Outline bookmark; page 2 scanned/blank)
   const pdfPath = path.join(tmpRoot, "phase3-sample.pdf");
   {
-    const streamText = "BT /F1 12 Tf\n1 0 0 1 50 720 Tm (# Literal Heading) Tj\n1 0 0 1 50 690 Tm (Sample academic text on page one) Tj\nET";
+    const streamText = "BT /F1 12 Tf\n1 0 0 1 50 720 Tm (# Literal Heading) Tj\n1 0 0 1 50 690 Tm (Sample academic text on page one) Tj\n1 0 0 1 50 660 Tm (Repeated academic text here) Tj\nET";
     const objs = [
       "<< /Type /Catalog /Pages 2 0 R /Outlines 6 0 R >>",
       "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
@@ -1347,32 +1347,67 @@ try {
     "PDF bookmark outline tree must display 'Section 1 Intro'",
   );
 
-  // (b) Select text inside PDF.js TextLayer -> zero-click quick-memo saves text_span & paints overlay highlight
-  await page.evaluate(() => {
-    const tl = document.querySelector('[data-testid="pdf-textlayer-1"]');
-    if (!tl) throw new Error("Missing pdf-textlayer-1");
-    const w = document.createTreeWalker(tl, NodeFilter.SHOW_TEXT);
-    let n;
-    while ((n = w.nextNode())) {
-      if (n.textContent && n.textContent.includes("academic text")) {
-        const idx = n.textContent.indexOf("academic text");
-        const range = document.createRange();
-        range.setStart(n, idx);
-        range.setEnd(n, idx + 13);
-        const sel = window.getSelection();
-        sel.removeAllRanges();
-        sel.addRange(range);
-        tl.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
-        return;
-      }
+  // (b) Check the position AND stored occurrence. A substring search can paint the wrong line.
+  const selectPdfText = (mode) => page.getByTestId("pdf-textlayer-1").evaluate((tl, mode) => {
+    const nodes = Array.from(tl.querySelectorAll("span")).map(el => el.firstChild).filter(n => n?.nodeType === 3);
+    const line = prefix => nodes.find(n => n.data.startsWith(prefix));
+    const second = line("Repeated");
+    const range = document.createRange();
+    if (mode === "lines") {
+      range.setStart(line("# Literal"), 2);
+      range.setEnd(line("Sample"), 6);
+    } else {
+      const start = second.data.indexOf("academic text");
+      range.setStart(second, start);
+      range.setEnd(second, start + "academic text".length);
     }
-    throw new Error("Could not find 'academic text' in pdf-textlayer-1");
-  });
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+    const rect = range.getBoundingClientRect(), origin = tl.getBoundingClientRect();
+    const expected = [rect.x - origin.x, rect.y - origin.y, rect.width, rect.height];
+    // The visible item now disagrees with the stored one, while the selected phrase still matches.
+    if (mode === "mismatch") second.replaceData(0, 1, "X");
+    tl.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    if (mode === "mismatch") second.replaceData(0, 1, "R");
+    return expected;
+  }, mode);
+  const expectedRect = await selectPdfText("repeat");
   await page.getByTestId("selection-quick-memo").waitFor();
   await page.keyboard.type("PDF原页划词批注");
   await page.keyboard.press("Enter");
   await page.getByTestId("selection-bar").waitFor({ state: "detached" });
-  await page.locator('[data-testid^="pdf-hl-"]').first().waitFor();
+  const savedHighlight = page.locator(".pdf-hl-rect[data-testid]").first();
+  await savedHighlight.waitFor();
+  const painted = await savedHighlight.evaluate(el => [el.offsetLeft, el.offsetTop, el.offsetWidth, el.offsetHeight]);
+  assert.ok(painted.every((v, i) => Math.abs(v - expectedRect[i]) < 2), "Highlight must coincide with the selected occurrence");
+  const pdfId = store.listSources(project.slug).find(s => s.harness === "pdf" && s.title.includes("phase3-sample")).source_id;
+  const pdfDetail = () => store.getSourceDetail(project.slug, pdfId);
+  const saved = pdfDetail();
+  assert.equal(saved.quotations[0].anchor.start_offset, saved.blocks[0].content.lastIndexOf("academic text"));
+
+  const applyPdfCode = async () => {
+    await page.getByTestId(`code-row-${code1.code_id}`).hover();
+    await page.getByTestId(`code-apply-btn-${code1.code_id}`).click();
+  };
+  await selectPdfText("lines");
+  await page.getByTestId("selection-bar").waitFor();
+  await applyPdfCode();
+  await page.locator(".pdf-hl-rect[data-testid]").nth(2).waitFor();
+  const coded = pdfDetail();
+  assert.equal(coded.quotations.length, 2);
+  const quote = coded.quotations.find(q => q.quotation_id !== saved.quotations[0].quotation_id);
+  const selectedText = quote.evidence.located_segments.map(r => coded.blocks[0].content.slice(r.start_offset, r.end_offset));
+  assert.equal(selectedText.join("\n"), "Literal Heading\nSample");
+  assert.deepEqual(coded.codings.find(c => c.quotation_id === quote.quotation_id).code_ids, [code1.code_id]);
+
+  await selectPdfText("mismatch");
+  await page.getByText(/无法准确定位这段文字/).waitFor();
+  assert.equal(await page.getByTestId("selection-bar").count(), 0);
+  await applyPdfCode();
+  await page.getByText(/请先划选文字/).waitFor();
+  assert.deepEqual(pdfDetail().codings, coded.codings, "Failed mapping must not update the prior quotation or code the page");
+  await page.evaluate(() => window.getSelection()?.removeAllRanges());
 
   // (c) Box-select region on Page 1 -> saves pdf_region & renders region overlay
   await page.getByTestId("pdf-tool-region").click();

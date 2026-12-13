@@ -17,7 +17,6 @@ import type {
   TextSpanTarget,
 } from "@tracecraft/core";
 import {
-  buildTextSpanAnchor,
   reanchorBlockSpan,
   selectionTarget,
   type CanonicalRange,
@@ -77,6 +76,7 @@ interface PdfOriginalReaderProps {
   jumpRequest: PdfJumpRequest | null;
   onFocusPage: (pageNumber: number) => void;
   onOutlineLoaded: (items: PdfOutlineNode[]) => void;
+  onClearSelection: () => void;
   onSelectTarget: (target: TextSpanTarget | MultiSpanTarget | PdfRegionTarget, rect: DOMRect) => void;
   onClickQuotation: (qid: string, allQids?: string[], anchorRect?: DOMRect) => void;
   onClickQuotationBadge: (qid: string, anchorRect: DOMRect) => void;
@@ -103,6 +103,7 @@ interface RectBox {
 interface TextLayerRegistryEntry {
   textDivs: HTMLElement[];
   textStrings: string[];
+  blockText: string;
   container: HTMLDivElement;
   viewport: pdfjsLib.PageViewport;
 }
@@ -210,11 +211,12 @@ function mergeLineRects(rects: RectBox[]): RectBox[] {
       prev &&
       Math.abs(prev.top - r.top) <= Math.max(3, Math.min(prev.height, r.height) * 0.45) &&
       Math.abs(prev.height - r.height) <= Math.max(4, Math.min(prev.height, r.height) * 0.5) &&
-      r.left <= prev.left + prev.width + 4
+      r.left <= prev.left + prev.width + 4 && prev.left <= r.left + r.width + 4
     ) {
       const right = Math.max(prev.left + prev.width, r.left + r.width);
       const bottom = Math.max(prev.top + prev.height, r.top + r.height);
       prev.top = Math.min(prev.top, r.top);
+      prev.left = Math.min(prev.left, r.left);
       prev.width = right - prev.left;
       prev.height = bottom - prev.top;
     } else {
@@ -248,6 +250,15 @@ function findTextPositionInElement(
   return null;
 }
 
+/** Check both directions against the stored page, not just two arrays from the same renderer. */
+function verifiedItem(entry: TextLayerRegistryEntry, run: PdfItemRun) {
+  const div = entry.textDivs[run.item_index];
+  const text = entry.textStrings[run.item_index];
+  if (!div?.isConnected || typeof text !== "string" || div.textContent !== text ||
+      text.slice(run.item_start, run.item_end) !== entry.blockText.slice(run.start_offset, run.end_offset)) return null;
+  return div;
+}
+
 /** Compute exact sub-run CSS rects for a canonical range on a mounted TextLayer (falls back to run boxes). */
 function computeSegmentRects(
   page: PdfPageLayout,
@@ -265,24 +276,16 @@ function computeSegmentRects(
     const pageRect = textLayerEntry.container.getBoundingClientRect();
     if (pageRect.width > 0 && pageRect.height > 0) {
       const exactRects: RectBox[] = [];
-      let allVerified = true;
       for (const run of overlapping as PdfItemRun[]) {
-        const div = textLayerEntry.textDivs[run.item_index];
-        const expectedItemStr = textLayerEntry.textStrings[run.item_index];
-        if (!div || typeof expectedItemStr !== "string" || div.textContent !== expectedItemStr) {
-          allVerified = false;
-          break;
-        }
+        const div = verifiedItem(textLayerEntry, run);
+        if (!div) return [];
         const localLo = Math.max(0, startOffset - run.start_offset);
         const localHi = Math.min(run.end_offset - run.start_offset, endOffset - run.start_offset);
         const itemStart = run.item_start + localLo;
         const itemEnd = run.item_start + localHi;
         const pStart = findTextPositionInElement(div, itemStart);
         const pEnd = findTextPositionInElement(div, itemEnd);
-        if (!pStart || !pEnd) {
-          allVerified = false;
-          break;
-        }
+        if (!pStart || !pEnd) return [];
         const range = document.createRange();
         range.setStart(pStart.node, pStart.offset);
         range.setEnd(pEnd.node, pEnd.offset);
@@ -297,9 +300,7 @@ function computeSegmentRects(
           });
         }
       }
-      if (allVerified && exactRects.length > 0) {
-        return mergeLineRects(exactRects);
-      }
+      return mergeLineRects(exactRects);
     }
   }
 
@@ -307,120 +308,52 @@ function computeSegmentRects(
   return mergeLineRects(overlapping.map((run) => pdfBoxToViewportRect(run, page, viewport)));
 }
 
-/** Map a DOM Range intersecting a single page's TextLayer into sorted canonical UTF-16 ranges. */
+/** Intersect actual text nodes so repeated words keep the selected occurrence, including across lines. */
 function mapRangeOnPageToCanonical(
   range: Range,
   page: PdfPageLayout,
-  block: SourceBlockPreviewDto,
-  entry: TextLayerRegistryEntry | undefined,
-): CanonicalRange[] {
-  if (!entry) return [];
-  const { container, textDivs, textStrings } = entry;
-  if (!range.intersectsNode(container)) return [];
+  entry: TextLayerRegistryEntry,
+): CanonicalRange[] | null {
+  if (!isPageV2(page) || page.mapping_status !== "exact") return null;
+  const runsByItem = new Map<number, PdfItemRun[]>();
+  for (const run of page.runs) {
+    const group = runsByItem.get(run.item_index);
+    if (group) group.push(run);
+    else runsByItem.set(run.item_index, [run]);
+  }
 
-  if (isPageV2(page) && page.mapping_status === "exact") {
-    const runsByItem = new Map<number, PdfItemRun[]>();
-    for (const r of page.runs) {
-      const arr = runsByItem.get(r.item_index);
-      if (arr) arr.push(r);
-      else runsByItem.set(r.item_index, [r]);
-    }
-
-    const collected: CanonicalRange[] = [];
-    for (let itemIdx = 0; itemIdx < textDivs.length; itemIdx++) {
-      const div = textDivs[itemIdx];
-      if (!div || !div.isConnected || !range.intersectsNode(div)) continue;
-      const itemRuns = runsByItem.get(itemIdx);
-      if (!itemRuns || itemRuns.length === 0) continue;
-      if (div.textContent !== textStrings[itemIdx]) continue;
-
-      // Intersect range with this specific textDiv using text nodes (Hypothesis endpoint convergence)
-      const walker = document.createTreeWalker(div, NodeFilter.SHOW_TEXT);
-      let node: Node | null;
-      let acc = 0;
-      let divSelStart: number | null = null;
-      let divSelEnd: number | null = null;
-      while ((node = walker.nextNode())) {
-        const textNode = node as Text;
-        const len = textNode.data.length;
-        if (len === 0) continue;
-        const nodeRange = document.createRange();
-        nodeRange.selectNodeContents(textNode);
-        const endsBeforeNode = range.compareBoundaryPoints(Range.END_TO_START, nodeRange) <= 0;
-        const startsAfterNode = range.compareBoundaryPoints(Range.START_TO_END, nodeRange) >= 0;
-        if (!endsBeforeNode && !startsAfterNode) {
-          const lo =
-            range.startContainer === textNode
-              ? range.startOffset
-              : range.compareBoundaryPoints(Range.START_TO_START, nodeRange) <= 0
-                ? 0
-                : len;
-          const hi =
-            range.endContainer === textNode
-              ? range.endOffset
-              : range.compareBoundaryPoints(Range.END_TO_END, nodeRange) >= 0
-                ? len
-                : 0;
-          if (hi > lo) {
-            if (divSelStart === null) divSelStart = acc + lo;
-            divSelEnd = acc + hi;
-          }
-        }
-        acc += len;
+  const selected: CanonicalRange[] = [];
+  for (const [index, div] of entry.textDivs.entries()) {
+    if (!div.isConnected || !range.intersectsNode(div)) continue;
+    const walker = document.createTreeWalker(div, NodeFilter.SHOW_TEXT);
+    let offset = 0;
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const text = (node as Text).data;
+      const base = offset;
+      offset += text.length;
+      if (!range.intersectsNode(node)) continue;
+      const start = node === range.startContainer ? range.startOffset : 0;
+      const end = node === range.endContainer ? range.endOffset : text.length;
+      if (start >= end) continue;
+      const runs = runsByItem.get(index);
+      if (!runs) {
+        if (text.slice(start, end).trim()) return null;
+        continue; // PDF.js whitespace-only items have no stored run.
       }
-
-      if (divSelStart === null || divSelEnd === null || divSelEnd <= divSelStart) continue;
-      for (const run of itemRuns) {
-        const lo = Math.max(divSelStart, run.item_start);
-        const hi = Math.min(divSelEnd, run.item_end);
-        if (hi > lo) {
-          collected.push({
-            block_id: page.block_id,
-            start_offset: run.start_offset + (lo - run.item_start),
-            end_offset: run.start_offset + (hi - run.item_start),
-          });
-        }
+      for (const run of runs) {
+        const lo = Math.max(base + start, run.item_start);
+        const hi = Math.min(base + end, run.item_end);
+        if (lo >= hi) continue;
+        if (!verifiedItem(entry, run)) return null;
+        selected.push({
+          block_id: page.block_id,
+          start_offset: run.start_offset + lo - run.item_start,
+          end_offset: run.start_offset + hi - run.item_start,
+        });
       }
     }
-
-    if (collected.length > 0) {
-      collected.sort((a, b) => a.start_offset - b.start_offset || a.end_offset - b.end_offset);
-      const merged: CanonicalRange[] = [];
-      for (const cur of collected) {
-        const prev = merged.at(-1);
-        if (prev && cur.start_offset <= prev.end_offset) {
-          prev.end_offset = Math.max(prev.end_offset, cur.end_offset);
-        } else {
-          merged.push({ ...cur });
-        }
-      }
-      return merged;
-    }
   }
-
-  // Degraded-page fallback: match selected substring inside this page's canonical block
-  const pageRange = range.cloneRange();
-  const containerRange = document.createRange();
-  containerRange.selectNodeContents(container);
-  if (pageRange.compareBoundaryPoints(Range.START_TO_START, containerRange) < 0) {
-    pageRange.setStart(containerRange.startContainer, containerRange.startOffset);
-  }
-  if (pageRange.compareBoundaryPoints(Range.END_TO_END, containerRange) > 0) {
-    pageRange.setEnd(containerRange.endContainer, containerRange.endOffset);
-  }
-  const text = pageRange.toString().trim();
-  if (!text) return [];
-  const hit = reanchorBlockSpan(block, {
-    kind: "text_span",
-    block_id: block.block_id,
-    exact: text,
-    prefix: "",
-    suffix: "",
-  });
-  if (hit.matched && hit.end_offset > hit.start_offset) {
-    return [{ block_id: block.block_id, start_offset: hit.start_offset, end_offset: hit.end_offset }];
-  }
-  return [];
+  return selected.sort((a, b) => a.start_offset - b.start_offset);
 }
 
 /** Recursively resolve PDF.js outline items into page numbers + optional XYZ coordinates. */
@@ -480,6 +413,7 @@ async function resolveOutlineTree(
 interface PdfPageSlotProps {
   pdfDoc: pdfjsLib.PDFDocumentProxy | null;
   pageLayout: PdfPageLayout;
+  blockText: string;
   rawSha256: string;
   isBandV2: boolean;
   scale: number;
@@ -516,6 +450,7 @@ const PdfPageSlot: React.FC<PdfPageSlotProps> = React.memo(
   ({
     pdfDoc,
     pageLayout,
+    blockText,
     rawSha256,
     isBandV2,
     scale,
@@ -627,6 +562,7 @@ const PdfPageSlot: React.FC<PdfPageSlotProps> = React.memo(
             const entry: TextLayerRegistryEntry = {
               textDivs: textLayerInstance.textDivs,
               textStrings: textLayerInstance.textContentItemsStr,
+              blockText,
               container: tlContainer,
               viewport: vp,
             };
@@ -667,7 +603,7 @@ const PdfPageSlot: React.FC<PdfPageSlotProps> = React.memo(
         setTextLayerEntry(undefined);
         loadedPage?.cleanup();
       };
-    }, [mounted, pdfDoc, pageLayout.page_number, pageLayout.has_text_layer, scale, uu, isBandV2, onRegisterTextLayer]);
+    }, [mounted, pdfDoc, pageLayout.page_number, pageLayout.has_text_layer, scale, uu, isBandV2, blockText, onRegisterTextLayer]);
 
     // Region drawing capture (explicit region tool, Alt+drag, or textless scanned page)
     const allowBoxDraw = regionModeActive || !pageLayout.has_text_layer;
@@ -1104,6 +1040,7 @@ export const PdfOriginalReader: React.FC<PdfOriginalReaderProps> = ({
   onFocusPage,
   onOutlineLoaded,
   onSelectTarget,
+  onClearSelection,
   onClickQuotation,
   onClickQuotationBadge,
   onDropCodeOnQuotation,
@@ -1500,67 +1437,45 @@ export const PdfOriginalReader: React.FC<PdfOriginalReaderProps> = ({
       return;
     }
     const range = sel.getRangeAt(0);
-    if (!scrollRef.current?.contains(range.commonAncestorContainer)) return;
+    const reject = () => {
+      setPinnedSelectionPages(new Set());
+      onClearSelection();
+      onToast("无法准确定位这段文字。请重新划选，或切换到文本流。", true);
+    };
+    if (!scrollRef.current?.contains(range.commonAncestorContainer)) return reject();
 
     const allRanges: CanonicalRange[] = [];
     const seams: Array<CanonicalRange & { bridgeable: boolean }> = [];
     const touchedPages = new Set<number>();
-
     for (const page of layout.pages) {
+      const slot = pageElsRef.current.get(page.page_number);
+      if (!slot || !page.has_text_layer || !range.intersectsNode(slot)) continue;
       const entry = textLayersRef.current.get(page.page_number);
-      const blk = blockMap.get(page.block_id);
-      if (!entry || !blk) continue;
+      if (!entry) return reject();
       if (!range.intersectsNode(entry.container)) continue;
+      const ranges = mapRangeOnPageToCanonical(range, page, entry);
+      if (!ranges) return reject();
+      if (!ranges.length) continue;
       touchedPages.add(page.page_number);
-      const pageRanges = mapRangeOnPageToCanonical(range, page, blk, entry);
-      if (pageRanges.length > 0) {
-        allRanges.push(...pageRanges);
-        if (isPageV2(page)) {
-          for (const syn of page.synthetic) {
-            seams.push({
-              block_id: page.block_id,
-              start_offset: syn.start_offset,
-              end_offset: syn.end_offset,
-              bridgeable: true,
-            });
-          }
+      allRanges.push(...ranges);
+      if (isPageV2(page)) {
+        for (const gap of page.synthetic) {
+          seams.push({ block_id: page.block_id, ...gap, bridgeable: true });
         }
       }
     }
-
-    setPinnedSelectionPages(touchedPages);
-    if (allRanges.length === 0) return;
-
+    if (!allRanges.length) return reject();
+    let target: TextSpanTarget | MultiSpanTarget;
     try {
-      const target = selectionTarget(blocks, allRanges, seams);
-      const rect = range.getBoundingClientRect();
-      onSelectTarget(target, rect);
+      target = selectionTarget(blocks, allRanges, seams);
     } catch {
-      // Fallback: build directly if selectionTarget rejects ambiguous repeated substring
-      const first = allRanges[0];
-      const blk = blockMap.get(first.block_id);
-      if (!blk) return;
-      if (allRanges.length === 1) {
-        onSelectTarget(
-          buildTextSpanAnchor(blk.content, first.start_offset, first.end_offset, first.block_id),
-          range.getBoundingClientRect(),
-        );
-      } else {
-        const segments = allRanges
-          .map((r) => {
-            const b = blockMap.get(r.block_id);
-            return b ? buildTextSpanAnchor(b.content, r.start_offset, r.end_offset, r.block_id) : null;
-          })
-          .filter((s): s is TextSpanTarget => Boolean(s));
-        if (segments.length > 0) {
-          onSelectTarget(
-            segments.length === 1 ? segments[0] : { kind: "multi_span", segments },
-            range.getBoundingClientRect(),
-          );
-        }
-      }
+      return reject();
     }
-  }, [toolMode, altPressed, layout, blockMap, blocks, onSelectTarget]);
+    const rect = range.getBoundingClientRect();
+    sel.removeAllRanges();
+    setPinnedSelectionPages(touchedPages);
+    onSelectTarget(target, rect);
+  }, [toolMode, altPressed, layout, blocks, onClearSelection, onSelectTarget, onToast]);
 
   const isBandV2 = layout?.version === 2 && layout.canonical_version === "band-v2";
   const isLegacyPdf = meta.canonical_version !== "band-v2";
@@ -1683,10 +1598,11 @@ export const PdfOriginalReader: React.FC<PdfOriginalReaderProps> = ({
           ref={scrollRef}
           className={`pdf-scroll-stage${toolMode === "region" || altPressed ? " region-mode" : ""}`}
           data-testid="pdf-scroll-stage"
-          onMouseUp={handleMouseUp}
-          onClick={() => {
-            // Clicking empty canvas clears transient selection banner handled by App
+          onMouseDown={(event) => {
+            // Clear before the gesture, even if it collapses. A highlight click then selects its own quotation.
+            if (event.button === 0) onClearSelection();
           }}
+          onMouseUp={handleMouseUp}
         >
           {loadState === "loading" && !layout && (
             <div className="pdf-loading-hint">正在加载 PDF 原页与布局索引…</div>
@@ -1698,6 +1614,7 @@ export const PdfOriginalReader: React.FC<PdfOriginalReaderProps> = ({
                   key={`${sourceId}-p-${page.page_number}`}
                   pdfDoc={pdfDoc}
                   pageLayout={page}
+                  blockText={blockMap.get(page.block_id)?.content ?? ""}
                   rawSha256={layout.raw_sha256}
                   isBandV2={isBandV2}
                   scale={scale}
