@@ -47,6 +47,7 @@ interface LeftCodeTreeProps {
   onSplitCode: (sourceCodeId: string, newNames: string[], asChildren: boolean) => Promise<void>;
   onOpenImportQdc?: () => void;
   onExportQdc?: () => void;
+  onOpenOrganize?: () => void;
 }
 
 interface TreeRow {
@@ -101,6 +102,7 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
     onSplitCode,
     onOpenImportQdc,
     onExportQdc,
+    onOpenOrganize,
   }) => {
     const [q, setQ] = useState("");
     const [onlyCurrentDoc, setOnlyCurrentDoc] = useState(false);
@@ -389,6 +391,20 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
               </button>
               {treeMenuOpen && (
                 <div className="dropdown-menu" style={{ top: "100%", right: 0 }}>
+                  {onOpenOrganize && (
+                    <button
+                      type="button"
+                      className="dropdown-item"
+                      data-testid="open-organize-btn"
+                      disabled={!projectSlug}
+                      onClick={() => {
+                        setTreeMenuOpen(false);
+                        onOpenOrganize();
+                      }}
+                    >
+                      打开编码整理台（Creative Coding）
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="dropdown-item"

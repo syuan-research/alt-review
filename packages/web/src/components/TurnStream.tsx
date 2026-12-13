@@ -1565,13 +1565,31 @@ export const TurnRow: React.FC<TurnRowProps> = React.memo(
                   <span
                     key={`${coding.coding_id}-uncoded`}
                     className="uncoded-pill"
-                    title={coding.memo || "仅 Memo，点击查看或添加编码"}
+                    data-testid={`inline-uncoded-${quotation.quotation_id}`}
+                    title={coding.memo || "仅 Memo，点击编辑或添加编码"}
                     onClick={(e) => {
                       e.stopPropagation();
-                      onClickQuotation(quotation.quotation_id);
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      if (onClickQuotationBadge) {
+                        onClickQuotationBadge(quotation.quotation_id, rect);
+                      } else {
+                        onOpenCodePicker(quotation.target, quotation.quotation_id, rect);
+                      }
                     }}
                   >
                     <span>Memo{coding.memo ? ` · ${coding.memo.slice(0, 18)}` : ""}</span>
+                    <button
+                      type="button"
+                      className="rm"
+                      aria-label="删除本段 Memo"
+                      title="删除本段标注"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void onDeleteCoding(coding.coding_id);
+                      }}
+                    >
+                      ×
+                    </button>
                   </span>
                 ) : (
                   coding.code_ids.map((cid) => {
@@ -1580,10 +1598,43 @@ export const TurnRow: React.FC<TurnRowProps> = React.memo(
                       <span
                         key={`${coding.coding_id}-${cid}`}
                         className="chip"
-                        title={coding.memo || node?.definition || undefined}
+                        data-testid={`inline-chip-${quotation.quotation_id}-${cid}`}
+                        title={
+                          (coding.memo || node?.memo || node?.definition || node?.name || cid) +
+                          "（点击编辑编码或 Memo · 拖入编码到此标签可替换）"
+                        }
                         onClick={(e) => {
                           e.stopPropagation();
-                          onClickQuotation(quotation.quotation_id);
+                          const rect = e.currentTarget.getBoundingClientRect();
+                          if (onClickQuotationBadge) {
+                            onClickQuotationBadge(quotation.quotation_id, rect);
+                          } else {
+                            onOpenCodePicker(quotation.target, quotation.quotation_id, rect);
+                          }
+                        }}
+                        onDragOver={(e) => {
+                          if (!onDropCodeOnQuotation) return;
+                          if (!e.dataTransfer.types.includes("application/x-tracecraft-code")) return;
+                          e.preventDefault();
+                          e.stopPropagation();
+                          e.dataTransfer.dropEffect = "move";
+                        }}
+                        onDrop={(e) => {
+                          if (!onDropCodeOnQuotation) return;
+                          const droppedId =
+                            e.dataTransfer.getData("application/x-tracecraft-code") ||
+                            (e.dataTransfer.getData("text/plain").trim().startsWith("code_")
+                              ? e.dataTransfer.getData("text/plain").trim()
+                              : "");
+                          if (!droppedId) return;
+                          e.preventDefault();
+                          e.stopPropagation();
+                          onDropCodeOnQuotation(
+                            quotation.quotation_id,
+                            droppedId,
+                            e.shiftKey ? "remove" : "replace",
+                            e.shiftKey ? undefined : cid,
+                          );
                         }}
                       >
                         <span
@@ -1591,6 +1642,24 @@ export const TurnRow: React.FC<TurnRowProps> = React.memo(
                           style={{ background: node?.color || "var(--steel)" }}
                         />
                         <span>{node?.name ?? cid}</span>
+                        <button
+                          type="button"
+                          className="rm"
+                          data-testid={`inline-chip-rm-${quotation.quotation_id}-${cid}`}
+                          aria-label={`移除编码 ${node?.name ?? cid}`}
+                          title={`移除编码「${node?.name ?? cid}」`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            const next = coding.code_ids.filter((id) => id !== cid);
+                            if (next.length === 0 && !coding.memo.trim()) {
+                              void onDeleteCoding(coding.coding_id);
+                            } else {
+                              void onUpdateCoding(coding, { code_ids: next });
+                            }
+                          }}
+                        >
+                          ×
+                        </button>
                       </span>
                     );
                   })
@@ -1830,8 +1899,12 @@ export const DocHeader: React.FC<DocHeaderProps> = React.memo(
                 <span
                   key={`${coding.coding_id}-${cid}`}
                   className="chip"
-                  title={coding.memo || node?.definition || undefined}
-                  onClick={() => onClickQuotation(quotation.quotation_id)}
+                  title={(coding.memo || node?.memo || node?.definition || node?.name || cid) + "（点击编辑编码或 Memo）"}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onClickQuotation(quotation.quotation_id);
+                    onOpenWholeCodePicker(quotation.quotation_id, e.currentTarget.getBoundingClientRect());
+                  }}
                 >
                   <span className="code-dot" style={{ background: node?.color || "var(--steel)" }} />
                   <span>{node?.name ?? cid}</span>

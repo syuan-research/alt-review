@@ -336,7 +336,8 @@ function renderSegmentMark(
             className={`code-inline-badge${dropHoverClass(badgeHoverMode)}`}
             data-code-badge="1"
             data-testid={`inline-code-badge-${qid}`}
-            title={`编码：${c.name}（拖入编码：默认追加 · Alt 替换此码 · Shift 移除）`}
+            data-code-id={c.id}
+            title={`编码：${c.name}（拖入到此徽章：替换此码 · 拖到高亮正文：追加 · Shift 移除）`}
             style={{
               background: hexToSoftBg(c.color, 0.14),
               color: c.color,
@@ -355,8 +356,8 @@ function renderSegmentMark(
               if (!ctx.onDropCodeOnQuotation || !isCodeDragEvent(e)) return;
               e.preventDefault();
               e.stopPropagation();
-              const mode = resolveDropMode(e);
-              e.dataTransfer.dropEffect = mode === "append" ? "copy" : "move";
+              const mode: "replace" | "remove" = e.shiftKey ? "remove" : "replace";
+              e.dataTransfer.dropEffect = "move";
               if (
                 ctx.dragHoverTarget?.key !== badgeHoverKey ||
                 ctx.dragHoverTarget?.mode !== mode
@@ -373,7 +374,7 @@ function renderSegmentMark(
               if (!codeId) return;
               e.preventDefault();
               e.stopPropagation();
-              const mode = resolveDropMode(e);
+              const mode: "replace" | "remove" = e.shiftKey ? "remove" : "replace";
               ctx.setDragHoverTarget(null);
               ctx.onDropCodeOnQuotation(qid, codeId, mode, mode === "replace" ? c.id : undefined);
             }}

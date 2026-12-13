@@ -1156,11 +1156,141 @@ try {
   await page.getByTestId("import-dialog").waitFor({ state: "detached" });
   await page.waitForFunction(() => document.querySelector(".doc-title")?.textContent?.includes("Quick Note"));
 
+  // 36. Paragraph-level chip click/delete, badge drag-to-replace, and Dual-Mode Creative Coding Workbench
+  // (a) Paragraph-level (.inline-footer) chip opens CodePicker on click & removes cleanly via x
+  const quickSrcId = store.listSources(project.slug).find((s) => s.title.includes("Quick Note"))?.source_id;
+  assert.ok(quickSrcId, "Quick Note source should exist");
+  await page.locator("#turn-1").hover();
+  await page.locator("#turn-1 .t-op", { hasText: "编码" }).click();
+  await page.getByTestId("code-picker-popover").waitFor();
+  await page.getByTestId("code-picker-popover").getByText(code1.name).first().click();
+  await page.getByTestId("code-picker-save").click();
+  await page.getByTestId("code-picker-popover").waitFor({ state: "detached" });
+  const inlineChip = page.locator("#turn-1 .inline-footer .chip").first();
+  await inlineChip.waitFor();
+  await inlineChip.click();
+  await page.getByTestId("code-picker-popover").waitFor();
+  await page.keyboard.press("Escape");
+  await page.getByTestId("code-picker-popover").waitFor({ state: "detached" });
+  await page.locator("#turn-1 .inline-footer .chip .rm").first().click();
+  await page.waitForFunction(() => document.querySelectorAll("#turn-1 .inline-footer .chip").length === 0);
+
+  // (b) Dragging a code directly onto an existing inline code badge REPLACES that code (does NOT append)
+  await page.evaluate(() => {
+    const p = document.querySelector("#turn-1 .t-prose");
+    if (!p) throw new Error("Missing .t-prose in Quick Note");
+    const w = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
+    let n;
+    while ((n = w.nextNode())) {
+      if (n.textContent && n.textContent.includes("Imported via")) {
+        const idx = n.textContent.indexOf("Imported via");
+        const range = document.createRange();
+        range.setStart(n, idx);
+        range.setEnd(n, idx + 12);
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+        p.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+        return;
+      }
+    }
+    throw new Error("Missing 'Imported via' text in Quick Note");
+  });
+  await page.getByTestId("selection-bar").waitFor();
+  await page.getByTestId("code-row-" + code1.code_id).hover();
+  await page.getByTestId("code-apply-btn-" + code1.code_id).click();
+  const badgeOnQuick = page.locator(`#turn-1 .code-inline-badge[data-code-id="${code1.code_id}"]`).first();
+  await badgeOnQuick.waitFor();
+  await page.getByTestId(`code-row-${leafNode.code_id}`).dragTo(badgeOnQuick);
+  await page.waitForFunction(
+    ({ oldId, newId }) => {
+      const hasOld = document.querySelector(`#turn-1 .code-inline-badge[data-code-id="${oldId}"]`);
+      const hasNew = document.querySelector(`#turn-1 .code-inline-badge[data-code-id="${newId}"]`);
+      return !hasOld && Boolean(hasNew);
+    },
+    { oldId: code1.code_id, newId: leafNode.code_id },
+  );
+
+  // (c) Open Dual-Mode Creative Coding Workbench (Free Canvas + Side-by-Side Multi-Select Tree)
+  const whisperTray = page.getByTestId("whisper-tray");
+  if (await whisperTray.isVisible()) {
+    await whisperTray.click();
+  }
+  await page.getByTestId("mode-organize-btn").click();
+  await page.getByTestId("code-organize-workbench").waitFor();
+  await page.getByTestId("org-canvas-view").waitFor();
+
+  // Canvas drag overlap shows drop action popover (Set child / Merge / Place beside)
+  const cardA = page.getByTestId(`org-card-${leafNode.code_id}`);
+  const cardB = page.getByTestId(`org-card-${catNode.code_id}`);
+  await cardA.waitFor();
+  await cardB.waitFor();
+  await cardA.scrollIntoViewIfNeeded();
+  await cardB.scrollIntoViewIfNeeded();
+  const boxA = await cardA.boundingBox();
+  const boxB = await cardB.boundingBox();
+  assert.ok(boxA && boxB, "Canvas cards must have bounding boxes");
+  await page.mouse.move(boxA.x + boxA.width / 2, boxA.y + boxA.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(boxB.x + boxB.width / 2, boxB.y + boxB.height / 2, { steps: 10 });
+  await page.mouse.up();
+  await page.getByTestId("canvas-drop-popover").waitFor();
+  await page.getByTestId("canvas-drop-beside").click();
+  await page.getByTestId("canvas-drop-popover").waitFor({ state: "detached" });
+
+  // Switch to Mode 2: Multi-Select Tree + Side-by-Side Comparison
+  await page.getByTestId("organize-mode-split").click();
+  await page.getByTestId("org-split-view").waitFor();
+  const chk1 = page.getByTestId(`org-tree-chk-${code1.code_id}`);
+  const chk2 = page.getByTestId(`org-tree-chk-${leafNode.code_id}`);
+  if (!(await chk1.isChecked())) await chk1.check();
+  if (!(await chk2.isChecked())) await chk2.check();
+  await page.getByTestId(`org-detail-${code1.code_id}`).waitFor();
+  await page.getByTestId(`org-detail-${leafNode.code_id}`).waitFor();
+
+  // Batch "Group under new parent" + Undo
+  const prevParent1 = store.getCodebook(project.slug).codes.find((c) => c.code_id === code1.code_id)?.parent_id ?? null;
+  const prevParent2 = store.getCodebook(project.slug).codes.find((c) => c.code_id === leafNode.code_id)?.parent_id ?? null;
+  await page.getByTestId("org-group-parent-btn").click();
+  await page.getByTestId("org-group-parent-input").fill("归纳主题组");
+  await page.getByTestId("org-group-parent-submit").click();
+  await page.waitForFunction(() => document.body.textContent?.includes("归纳主题组"));
+  const groupedBook = store.getCodebook(project.slug).codes;
+  const newParent = groupedBook.find((c) => c.name === "归纳主题组");
+  assert.ok(newParent, "New parent code should be created");
+  assert.equal(
+    groupedBook.find((c) => c.code_id === code1.code_id)?.parent_id,
+    newParent.code_id,
+    "code1 should be reparented under new parent",
+  );
+  assert.equal(
+    groupedBook.find((c) => c.code_id === leafNode.code_id)?.parent_id,
+    newParent.code_id,
+    "leafNode should be reparented under new parent",
+  );
+  await page.getByTestId("org-undo-btn").click();
+  await page.waitForFunction(
+    () => !document.querySelector('[data-testid="org-toast"]')?.textContent?.includes("失败"),
+  );
+  // Wait briefly for undo API + refresh
+  await page.waitForTimeout(300);
+  const undoneBook = store.getCodebook(project.slug).codes;
+  assert.equal(
+    undoneBook.find((c) => c.code_id === code1.code_id)?.parent_id ?? null,
+    prevParent1,
+    "Undo should restore code1 previous parent",
+  );
+  assert.equal(
+    undoneBook.find((c) => c.code_id === leafNode.code_id)?.parent_id ?? null,
+    prevParent2,
+    "Undo should restore leafNode previous parent",
+  );
+
   assert.equal(consoleErrors.length, 0, `Console errors: ${consoleErrors.join("; ")}`);
   assert.equal(pageErrors.length, 0, `Page errors: ${pageErrors.join("; ")}`);
   assert.equal(dialogEvents.length, 0, `Browser dialogs triggered: ${dialogEvents.join("; ")}`);
 
-  console.log("WP4 + WP-B..G + Track F5 + v0.2.1..v0.3-LineA Playwright E2E: ALL 35 ASSERTION GROUPS PASSED (0 console/page/dialog errors).");
+  console.log("WP4 + WP-B..G + Track F5 + v0.2.1..v0.3-LineA+CreativeCoding Playwright E2E: ALL 36 ASSERTION GROUPS PASSED (0 console/page/dialog errors).");
 } finally {
   await browser.close();
   server.close();

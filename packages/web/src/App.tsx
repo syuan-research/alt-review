@@ -33,6 +33,7 @@ import { api, isImportConflictError } from "./api.js";
 import { extractDesktopFilePaths } from "./desktop.js";
 import { AnalysisSheet } from "./components/AnalysisSheet.js";
 import { CodeDetailPanel } from "./components/CodeDetailPanel.js";
+import { CodeOrganizeWorkbench } from "./components/CodeOrganizeWorkbench.js";
 import { DualTraceReader, type DualRightMode } from "./components/DualTraceReader.js";
 import { ExportHtmlModal } from "./components/ExportHtmlModal.js";
 import { ExportQdpxModal } from "./components/ExportQdpxModal.js";
@@ -127,7 +128,25 @@ export const App: React.FC = () => {
   const [rightFolded, setRightFolded] = useState(false);
   const [rightWidth, setRightWidth] = useState(314);
   const [rightTab, setRightTab] = useState<RightTab>("focus");
-  const [centerMode, setCenterMode] = useState<"reader" | "dual" | "sheet" | "memo" | "code">("reader");
+  const [centerMode, setCenterMode] = useState<"reader" | "dual" | "sheet" | "memo" | "code" | "organize">("reader");
+  const prevRailsBeforeOrganizeRef = useRef<{ left1: boolean; left2: boolean } | null>(null);
+  const switchCenterMode = useCallback(
+    (next: "reader" | "dual" | "sheet" | "memo" | "code" | "organize") => {
+      setCenterMode((prev) => {
+        if (next === "organize" && prev !== "organize") {
+          prevRailsBeforeOrganizeRef.current = { left1: left1Folded, left2: left2Folded };
+          setLeft1Folded(true);
+          setLeft2Folded(true);
+        } else if (prev === "organize" && next !== "organize" && prevRailsBeforeOrganizeRef.current) {
+          setLeft1Folded(prevRailsBeforeOrganizeRef.current.left1);
+          setLeft2Folded(prevRailsBeforeOrganizeRef.current.left2);
+          prevRailsBeforeOrganizeRef.current = null;
+        }
+        return next;
+      });
+    },
+    [left1Folded, left2Folded],
+  );
   const [dualInitialRightMode, setDualInitialRightMode] = useState<DualRightMode>("trace");
   const [activeMemoId, setActiveMemoId] = useState<string | null>(null);
   const [inspectedCodeId, setInspectedCodeId] = useState<string | null>(null);
@@ -2678,6 +2697,7 @@ export const App: React.FC = () => {
         onSyncChildrenColor={handleSyncChildrenColor}
         onOpenImportQdc={() => setImportQdcOpen(true)}
         onExportQdc={() => void handleExportQdc()}
+        onOpenOrganize={() => switchCenterMode("organize")}
       />
 
       {/* Center Reading Canvas (ZERO permanent top bar) */}
@@ -2705,7 +2725,9 @@ export const App: React.FC = () => {
                     ? "总表"
                     : centerMode === "memo"
                       ? "Memo"
-                      : "编码详情"}
+                      : centerMode === "organize"
+                        ? "整理台"
+                        : "编码详情"}
             </span>
             {aiEnabled && pendingStagingCountOnSource > 0 && (
               <span className="whisper-tray-dot" title={`${pendingStagingCountOnSource} 条待审 AI 建议`} />
@@ -2779,7 +2801,7 @@ export const App: React.FC = () => {
                 <button
                   type="button"
                   className={`w-pill${centerMode === "reader" ? " on" : ""}`}
-                  onClick={() => setCenterMode("reader")}
+                  onClick={() => switchCenterMode("reader")}
                   data-testid="mode-reader-btn"
                 >
                   阅读器
@@ -2789,7 +2811,7 @@ export const App: React.FC = () => {
                   className={`w-pill${centerMode === "dual" ? " on" : ""}`}
                   onClick={() => {
                     setDualInitialRightMode("trace");
-                    setCenterMode("dual");
+                    switchCenterMode("dual");
                   }}
                   data-testid="mode-dual-btn"
                   title="打开双轨模式（支持对比另一条轨迹，或切换为「并排写 Memo」）"
@@ -2799,7 +2821,7 @@ export const App: React.FC = () => {
                 <button
                   type="button"
                   className={`w-pill${centerMode === "sheet" ? " on" : ""}`}
-                  onClick={() => setCenterMode("sheet")}
+                  onClick={() => switchCenterMode("sheet")}
                   data-testid="mode-sheet-btn"
                   title="打开多视图分析总表（片段表 / 会话 Triage / 单 Code 聚焦）"
                 >
@@ -2808,11 +2830,20 @@ export const App: React.FC = () => {
                 <button
                   type="button"
                   className={`w-pill${centerMode === "memo" ? " on" : ""}`}
-                  onClick={() => setCenterMode("memo")}
+                  onClick={() => switchCenterMode("memo")}
                   data-testid="mode-memo-btn"
                   title="打开独立分析 Memo 工作区（TipTap 所见即所得 + Markdown 源码 + 证据芯片）"
                 >
                   Memo
+                </button>
+                <button
+                  type="button"
+                  className={`w-pill${centerMode === "organize" ? " on" : ""}`}
+                  onClick={() => switchCenterMode("organize")}
+                  data-testid="mode-organize-btn"
+                  title="打开编码整理台（Creative Coding：自由画布 + 多选对照归组/合并）"
+                >
+                  整理台
                 </button>
                 <span className="w-sep" />
               </>
@@ -3027,6 +3058,24 @@ export const App: React.FC = () => {
               void handleJumpFromSheet(srcId, { quotationId: qid, blockId })
             }
             onDataMutated={() => refreshLight(activeSlug, activeSourceId)}
+            onToast={showToast}
+          />
+        ) : centerMode === "organize" && activeSlug ? (
+          <CodeOrganizeWorkbench
+            key={activeSlug}
+            projectSlug={activeSlug}
+            codes={codes}
+            sources={summary?.sources ?? []}
+            dataVersion={dataVersion}
+            undoLabel={undoStack[undoStack.length - 1]?.label ?? null}
+            onUndo={handleUndo}
+            onPushUndo={pushUndo}
+            onDataMutated={() => refreshLight(activeSlug, activeSourceId)}
+            onJumpToQuotation={(srcId, qid, blockId) => {
+              switchCenterMode("reader");
+              void handleJumpFromSheet(srcId, { quotationId: qid, blockId });
+            }}
+            onBackToReader={() => switchCenterMode("reader")}
             onToast={showToast}
           />
         ) : centerMode === "code" && activeSlug && inspectedCodeId && codeMap.get(inspectedCodeId) ? (
