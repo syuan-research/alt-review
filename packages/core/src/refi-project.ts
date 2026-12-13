@@ -1,13 +1,13 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
+import { Readable } from "node:stream";
 import JSZip from "jszip";
 import { StoreError } from "./errors.js";
 import { quotedIds } from "./memos.js";
-import type { PdfPageLayout, PdfTextRun } from "./pdf-layout.js";
 import { resolveQuotationEvidence } from "./quotation-evidence.js";
-import { codeGuid, description, element, refiCodes, refiGuid, xmlText, XML_HEADER } from "./refi-codebook.js";
+import { codeGuid, codesByGuid, description, element, refiCodes, refiGuid, xmlText, XML_HEADER } from "./refi-codebook.js";
 import type { WorkspaceStore } from "./store.js";
-import type { NormalizedBlock } from "./types.js";
+import type { NormalizedBlock, SourceMeta } from "./types.js";
 
 export interface ExportQdpxOptions {
   source_ids?: string[];
@@ -15,10 +15,13 @@ export interface ExportQdpxOptions {
   line_endings?: "lf" | "crlf";
 }
 
-interface UnexportedQuotation {
+interface QuotationRef {
   quotation_id: string;
   source_id: string;
-  reason: "unresolved_anchor" | "no_text_selection" | "pdf_layout_unavailable" | "pdf_geometry_unavailable";
+}
+
+interface UnexportedQuotation extends QuotationRef {
+  reason: "unresolved_anchor" | "no_text_selection";
   missing_excerpts?: string[];
   skipped_block_ids?: string[];
 }
@@ -29,14 +32,29 @@ interface TextRange {
   end_offset: number;
 }
 
+type OriginalStatus = "ok" | "missing" | "version_mismatch";
+
 export interface QdpxExportReport {
   source_count: number;
   code_count: number;
-  note_count: number;
+  quotation_count: number;
+  coding_count: number;
+  memo_count: number;
   selection_count: number;
+  exported_coding_count: number;
+  note_count: number;
+  complete: QuotationRef[];
+  split_multi_span: Array<QuotationRef & { selection_count: number }>;
+  partial: UnexportedQuotation[];
+  unexported: UnexportedQuotation[];
+  memo_relinked: QuotationRef[];
   unexported_or_partial: UnexportedQuotation[];
-  source_warnings: Array<{ source_id: string; reason: "original_unavailable" | "layout_unavailable" }>;
-  approximate_pdf_selections: Array<{ quotation_id: string; page: number }>;
+  originals: Array<{ source_id: string; status: OriginalStatus }>;
+  source_warnings: Array<{ source_id: string; reason: "original_unavailable" | "original_version_mismatch" }>;
+  staging_count: number;
+  exemplar_count: number;
+  merged_code_count: number;
+  calibration_count: number;
 }
 
 function named(tag: string, guid: string, name: string, content = "") {
@@ -47,68 +65,127 @@ function noteRef(id: string) {
   return element("NoteRef", { targetGUID: id });
 }
 
-function getArchive(store: WorkspaceStore, project: string, id: string): Buffer | undefined {
-  try {
-    return fs.readFileSync(store.getArchivedSourceFile(project, id));
-  } catch (error) {
-    if (error instanceof StoreError && error.code === "NOT_FOUND") return undefined;
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-    throw error;
+function checkSize(name: string, bytes: number) {
+  if (bytes > 2_147_483_647) {
+    throw new StoreError("INVALID_INPUT", "REFI-QDA file exceeds 2,147,483,647 bytes: " + name);
   }
 }
 
-/** REFI addresses Unicode code points in the emitted file; Tracecraft spans address stored UTF-16. */
-function textProjection(blocks: readonly NormalizedBlock[], newline: string) {
+// Hash without retaining the archive in memory. Recheck during ZIP generation
+// so replacing a file after preflight cannot produce a valid, mismatched ZIP.
+async function verifiedOriginal(store: WorkspaceStore, project: string, source: SourceMeta, report: QdpxExportReport) {
+  const source_id = source.source_id;
+  let status: OriginalStatus = "missing";
+  try {
+    const path = store.getArchivedSourceFile(project, source_id);
+    checkSize(source.title, fs.statSync(path).size);
+    const expected = source.raw_ref?.sha256?.toLowerCase();
+    const hash = createHash("sha256");
+    for await (const chunk of fs.createReadStream(path)) hash.update(chunk);
+    if (hash.digest("hex") === expected) {
+      report.originals.push({ source_id, status: "ok" });
+      return async function* () {
+        const digest = createHash("sha256");
+        for await (const chunk of fs.createReadStream(path)) {
+          digest.update(chunk);
+          yield chunk as Buffer;
+        }
+        if (digest.digest("hex") !== expected) {
+          throw new StoreError("CONFLICT", "Original changed during export: " + source_id);
+        }
+      };
+    }
+    status = "version_mismatch";
+  } catch (error) {
+    if (!(error instanceof StoreError && error.code === "NOT_FOUND") &&
+        (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  report.originals.push({ source_id, status });
+  report.source_warnings.push({ source_id,
+    reason: status === "missing" ? "original_unavailable" : "original_version_mismatch" });
+  return undefined;
+}
+
+function codePointLength(text: string) {
   let length = 0;
+  for (const _ of text) length++;
+  return length;
+}
+
+/** REFI counts Unicode code points in the emitted file. Stored spans address UTF-16. */
+function textProjection(blocks: readonly NormalizedBlock[], newline: string, harness: string) {
+  const sliced = harness === "text" || harness === "markdown";
   const normalize = (text: string) => text.replace(/\r\n|\r|\n/g, newline);
-  const entries = new Map<string, { content: string; start: number }>();
+  const entries = new Map<string, { block: NormalizedBlock; index: number; start: number; skip: number }>();
   const chunks: string[] = [];
-  for (const block of blocks) {
+  let length = 0;
+  for (const [index, block] of blocks.entries()) {
     if (block.fields?.has_text_layer === false || !block.content) continue;
-    if (chunks.length && !/[\r\n]$/.test(chunks.at(-1)!) && !/^[\r\n]/.test(block.content)) {
+    if (!sliced && chunks.length && !/[\r\n]$/.test(chunks.at(-1)!) && !/^[\r\n]/.test(block.content)) {
       chunks.push(newline);
       length += newline.length;
     }
-    entries.set(block.block_id, { content: block.content, start: length });
-    const chunk = normalize(block.content);
+    // A length-based TXT split can fall between the CR and LF of one newline.
+    const skip = sliced && blocks[index - 1]?.content.endsWith("\r") && block.content.startsWith("\n") ? 1 : 0;
+    entries.set(block.block_id, { block, index, start: length, skip });
+    const chunk = normalize(block.content.slice(skip));
     chunks.push(chunk);
-    length += Array.from(chunk).length;
+    length += codePointLength(chunk);
   }
   return {
     content: chunks.join(""),
-    offset(blockId: string, offset: number) {
-      const entry = entries.get(blockId);
-      if (!entry) return undefined;
-      // If an anchor ends between CR and LF, there is only one logical line break.
-      return entry.start + Array.from(normalize(entry.content.slice(0, offset))).length;
+    selections(spans: TextRange[], blockRange: boolean) {
+      const places: Array<{ start: number; end: number }> = [];
+      const skipped: string[] = [];
+      let previous: TextRange | undefined;
+      for (const span of spans) {
+        const entry = entries.get(span.block_id);
+        if (!entry) {
+          skipped.push(span.block_id);
+          previous = undefined;
+          continue;
+        }
+        const offset = (n: number) => entry.start + codePointLength(normalize(entry.block.content.slice(entry.skip, n)));
+        const start = offset(span.start_offset);
+        const end = offset(span.end_offset);
+        if (end <= start) {
+          skipped.push(span.block_id);
+          previous = undefined;
+          continue;
+        }
+        const prev = previous && entries.get(previous.block_id);
+        const prevPage = prev?.block.fields?.page_number;
+        const consecutivePages = typeof prevPage === "number" && entry.block.fields?.page_number === prevPage + 1;
+        const adjacent = previous && prev && prev.index + 1 === entry.index &&
+          previous.end_offset === prev.block.content.length && span.start_offset === 0;
+        if (adjacent && (harness === "pdf" ? consecutivePages : blockRange)) {
+          places.at(-1)!.end = end;
+        } else {
+          places.push({ start, end });
+        }
+        previous = span;
+      }
+      return { places, skipped };
     },
   };
 }
 
-// The v1 sidecar's unrotated CropBox uses bottom-left points. Keep PDF-space
-// orientation here (including rotated pages), with outward integer bounds.
-function pdfSelectionBounds(page: PdfPageLayout, run: PdfTextRun) {
-  const clamp = (value: number, limit: number) => Math.max(0, Math.min(Math.floor(limit), value));
-  const firstX = clamp(Math.floor(run.x_pt), page.width_pt);
-  const firstY = clamp(Math.floor(run.y_pt), page.height_pt);
-  const secondX = clamp(Math.ceil(run.x_pt + run.width_pt), page.width_pt);
-  const secondY = clamp(Math.ceil(run.y_pt + run.height_pt), page.height_pt);
-  if (secondX <= firstX || secondY <= firstY) return undefined;
-  return { page: page.page_number - 1, firstX, firstY, secondX, secondY };
-}
-
-export async function exportQdpx(
-  store: WorkspaceStore, project: string, opts: ExportQdpxOptions = {},
-): Promise<{ bytes: Buffer; report: QdpxExportReport }> {
+async function projectQdpx(
+  store: WorkspaceStore, project: string, opts: ExportQdpxOptions, zip?: JSZip,
+): Promise<QdpxExportReport> {
   const config = store.getProject(project);
-  const zip = new JSZip();
   const newline = opts.line_endings === "crlf" ? "\r\n" : "\n";
   const researcher = refiGuid("researcher", config.slug);
+  const all = store.getCodebook(project).codes;
+  codesByGuid(all);
+  const allCodes = all.filter((code) => !code.merged_into);
   const report: QdpxExportReport = {
-    source_count: 0, code_count: 0, note_count: 0, selection_count: 0,
-    unexported_or_partial: [], source_warnings: [], approximate_pdf_selections: [],
+    source_count: 0, code_count: 0, quotation_count: 0, coding_count: 0, memo_count: 0,
+    selection_count: 0, exported_coding_count: 0, note_count: 0,
+    complete: [], split_multi_span: [], partial: [], unexported: [], memo_relinked: [],
+    unexported_or_partial: [], originals: [], source_warnings: [],
+    staging_count: 0, exemplar_count: 0, merged_code_count: all.length - allCodes.length, calibration_count: 0,
   };
-  const allCodes = store.getCodebook(project).codes.filter((code) => !code.merged_into);
   const selectedCodes = opts.code_ids && new Set(opts.code_ids);
   if (selectedCodes) {
     for (const id of selectedCodes) {
@@ -134,6 +211,14 @@ export async function exportQdpx(
 
   const selectedSources = opts.source_ids && new Set(opts.source_ids);
   const sources = store.listSourceMetas(project).filter((meta) => !selectedSources || selectedSources.has(meta.source_id));
+  const active = new Set(sources.map((source) => source.source_id));
+  for (const id of selectedSources ?? []) {
+    if (!active.has(id)) throw new StoreError("NOT_FOUND", "Active Source not found: " + id);
+  }
+  report.staging_count = store.listStagingItems(project).filter((item) => active.has(item.source_id)).length;
+  report.exemplar_count = store.listExemplars(project).filter((item) =>
+    active.has(item.source_id) && codeRefs.has(item.code_id)).length;
+  report.calibration_count = store.listCalibrationEvents(project).filter((item) => active.has(item.source_id)).length;
   const quotesBySource = new Map<string, ReturnType<WorkspaceStore["listQuotations"]>>();
   for (const quote of store.listQuotations(project)) {
     const quotes = quotesBySource.get(quote.source_id) ?? [];
@@ -156,16 +241,30 @@ export async function exportQdpx(
   const groups = new Map<string, string[]>();
   const sourceXml: string[] = [];
 
-  const addNote = (id: string, name: string, text: string) => {
-    const guid = refiGuid("note", id);
-    notes.set(guid, element("Note", { guid, name, creatingUser: researcher },
-      element("PlainTextContent", {}, xmlText(text))));
-    return noteRef(guid);
+  const file = (name: string, content: string | (() => AsyncGenerator<Buffer>)) => {
+    if (typeof content === "string") {
+      checkSize(name, Buffer.byteLength(content));
+      zip?.file("sources/" + name, content);
+    } else {
+      zip?.file("sources/" + name, Readable.from(content(), { objectMode: false }));
+    }
+    return "internal://" + name;
   };
 
-  const file = (name: string, content: string | Buffer) => {
-    zip.file("sources/" + name, content);
-    return "internal://" + name;
+  const freeNotes = new Set<string>();
+  const addNote = (
+    id: string, name: string, text: string, dates: { created_at: string; updated_at: string }, inline = false,
+  ) => {
+    const guid = refiGuid("note", id);
+    if (!notes.has(guid)) {
+      notes.set(guid, element("Note", {
+        guid, name, creatingUser: researcher, modifyingUser: researcher,
+        creationDateTime: dates.created_at, modifiedDateTime: dates.updated_at,
+        plainTextPath: inline ? undefined : file(refiGuid("note-file", id) + ".txt", text),
+      }, inline ? element("PlainTextContent", {}, xmlText(text)) : ""));
+      report.memo_count++;
+    }
+    return noteRef(guid);
   };
 
   for (const source of sources) {
@@ -175,26 +274,10 @@ export async function exportQdpx(
     const positions = new Map(blocks.map((block, index) => [block.block_id, index]));
     const byBlock = new Map(blocks.map((block) => [block.block_id, block]));
     const binary = source.harness === "pdf" || source.harness === "docx";
-    const archived = binary ? getArchive(store, project, id) : undefined;
-    if (binary && !archived) report.source_warnings.push({ source_id: id, reason: "original_unavailable" });
-    const pdf = source.harness === "pdf" && archived;
-    let pages: Map<string, PdfPageLayout> | undefined;
-    if (pdf) {
-      try {
-        const layout = store.getSourcePdfLayout(project, id);
-        if (createHash("sha256").update(pdf).digest("hex") !== layout.raw_sha256) {
-          throw new StoreError("CONFLICT", "Archived PDF no longer matches its layout.");
-        }
-        pages = new Map(layout.pages.map((page) => [page.block_id, page]));
-      } catch (error) {
-        if (!(error instanceof StoreError) || !["NOT_FOUND", "CONFLICT"].includes(error.code)) throw error;
-        report.source_warnings.push({ source_id: id, reason: "layout_unavailable" });
-      }
-    }
-    const projection = textProjection(blocks, newline);
+    const archived = binary ? await verifiedOriginal(store, project, source, report) : undefined;
+    const projection = textProjection(blocks, newline, source.harness);
     const attrs = { guid, name: source.title, creatingUser: researcher };
     const selections: string[] = [];
-    const textRepresentationSelections: string[] = [];
     const sourceCodings: string[] = [];
     const sourceNotes: string[] = [];
 
@@ -203,30 +286,48 @@ export async function exportQdpx(
       const refCodes = coding?.code_ids.flatMap((code) => codeRefs.get(code) ?? []) ?? [];
       if (selectedCodes && !refCodes.length) continue;
       const qid = quote.quotation_id;
-      const elementCodings = (selection: string) => refCodes.map((code) => element("Coding", {
-        guid: refiGuid("coding", selection + ":" + code), creatingUser: researcher,
-        creationDateTime: coding?.created_at,
-      }, element("CodeRef", { targetGUID: code }))).join("");
-      const annotationNotes = () => {
-        const segmentNote = coding?.memo ? addNote("segment:" + qid, "Segment Memo", coding.memo) : "";
-        const linked = (memoByQuote.get(qid) ?? []).filter((memo) => memo.scope === "free" ||
-          (memo.code_id && codeRefs.has(memo.code_id)));
-        return segmentNote + linked.map((memo) => {
+      report.quotation_count++;
+      if (coding) report.coding_count++;
+      const ref = { quotation_id: qid, source_id: id };
+      const elementCodings = (selection: string) => {
+        report.exported_coding_count += refCodes.length;
+        return refCodes.map((code) => element("Coding", {
+          guid: refiGuid("coding", selection + ":" + code), creatingUser: researcher,
+          creationDateTime: coding?.created_at,
+        }, element("CodeRef", { targetGUID: code }))).join("");
+      };
+      const annotationNotes = (onSelection: boolean) => {
+        const refs: string[] = [];
+        // A file-backed Note is a journal entry in QualCoder. Keep a selected
+        // Segment Memo inline because its Description already carries the comment.
+        if (coding?.memo) refs.push(addNote("segment:" + qid, "Segment Memo", coding.memo, coding, onSelection));
+        for (const memo of memoByQuote.get(qid) ?? []) {
+          if (memo.scope === "code" && (!memo.code_id || !codeRefs.has(memo.code_id))) continue;
           linkedMemos.add(memo.memo_id);
-          return addNote(memo.memo_id, memo.title, memo.markdown);
-        }).join("");
+          refs.push(addNote(memo.memo_id, memo.title, memo.markdown, memo));
+        }
+        return refs;
       };
       const { evidence } = resolveQuotationEvidence(quote, byBlock);
+      const omit = (issue: UnexportedQuotation, partial: boolean) => {
+        report.unexported_or_partial.push(issue);
+        (partial ? report.partial : report.unexported).push(issue);
+        const refs = annotationNotes(false);
+        if (refs.length) {
+          // Source-level NoteRefs are interpreted as positioned annotations by QualCoder.
+          for (const link of refs) freeNotes.add(link);
+          report.memo_relinked.push(ref);
+        }
+      };
       if (!evidence.matched) {
-        report.unexported_or_partial.push({ quotation_id: qid, source_id: id,
-          reason: "unresolved_anchor", missing_excerpts: evidence.missing_excerpts });
-        // Keep the memo and identify its evidence in the report even when no Selection is safe.
-        sourceNotes.push(annotationNotes());
+        omit({ ...ref, reason: "unresolved_anchor", missing_excerpts: evidence.missing_excerpts },
+          evidence.located_segments.length > 0);
         continue;
       }
       if (quote.target.kind === "whole_source") {
         sourceCodings.push(elementCodings(qid));
-        sourceNotes.push(annotationNotes());
+        sourceNotes.push(...annotationNotes(false));
+        report.complete.push(ref);
         continue;
       }
       const range = evidence.located_range;
@@ -236,79 +337,35 @@ export async function exportQdpx(
         ? blocks.slice(first, last + 1).map((block) => ({ block_id: block.block_id, start_offset: 0, end_offset: block.content.length }))
         : evidence.located_segments;
 
-      const appendTextSelections = (spans: TextRange[], into: string[], contiguous: boolean) => {
-        const textRanges = spans.flatMap((span) => {
-          const start = projection.offset(span.block_id, span.start_offset);
-          const end = projection.offset(span.block_id, span.end_offset);
-          return start !== undefined && end !== undefined && end > start ? [{ start, end }] : [];
-        });
-        const places = contiguous && textRanges.length ? [{
-          start: textRanges[0].start, end: textRanges.at(-1)!.end,
-        }] : textRanges;
-        if (!places.length) return false;
-        const refs = annotationNotes();
-        for (const [index, place] of places.entries()) {
-          const selection = refiGuid("text-selection", qid + ":" + index);
-          into.push(element("PlainTextSelection", { guid: selection, creatingUser: researcher,
-            startPosition: place.start, endPosition: place.end }, elementCodings(selection) + refs));
-          report.selection_count++;
-        }
-        return true;
-      };
-
-      if (pdf) {
-        const missingBlocks: string[] = [];
-        const boxes: Array<{ attrs: NonNullable<ReturnType<typeof pdfSelectionBounds>>; text: string; approximate: boolean }> = [];
-        for (const span of ranges) {
-          const page = pages?.get(span.block_id);
-          const block = byBlock.get(span.block_id)!;
-          const before = boxes.length;
-          for (const run of page?.runs ?? []) {
-            const start = Math.max(span.start_offset, run.start_offset);
-            const end = Math.min(span.end_offset, run.end_offset);
-            if (start >= end) continue;
-            const box = pdfSelectionBounds(page!, run);
-            if (!box) continue;
-            boxes.push({
-              attrs: box, text: block.content.slice(start, end),
-              approximate: start !== run.start_offset || end !== run.end_offset,
-            });
-          }
-          if (boxes.length === before) missingBlocks.push(span.block_id);
-        }
-        if (missingBlocks.length || !boxes.length) {
-          report.unexported_or_partial.push({ quotation_id: qid, source_id: id,
-            reason: pages ? "pdf_geometry_unavailable" : "pdf_layout_unavailable", skipped_block_ids: missingBlocks });
-        }
-        const refs = annotationNotes();
-        const missing = new Set(missingBlocks);
-        const textFallback = appendTextSelections(ranges.filter((span) => missing.has(span.block_id)),
-          textRepresentationSelections, false);
-        if (!boxes.length && !textFallback) sourceNotes.push(refs);
-        for (const [index, box] of boxes.entries()) {
-          const selection = refiGuid("selection", qid + ":" + index);
-          if (box.approximate) report.approximate_pdf_selections.push({ quotation_id: qid, page: box.attrs.page });
-          selections.push(element("PDFSelection", { guid: selection, creatingUser: researcher, ...box.attrs },
-            element("Representation", { guid: refiGuid("selection-text", selection) },
-              element("PlainTextContent", {}, xmlText(box.text))) + elementCodings(selection) + refs));
-          report.selection_count++;
-        }
-      } else if (!appendTextSelections(ranges, selections, Boolean(range))) {
-        report.unexported_or_partial.push({ quotation_id: qid, source_id: id, reason: "no_text_selection" });
-        sourceNotes.push(annotationNotes());
+      const { places, skipped } = projection.selections(ranges, Boolean(range));
+      if (!places.length || skipped.length) {
+        omit({ ...ref, reason: "no_text_selection", skipped_block_ids: skipped }, places.length > 0);
+        continue;
+      }
+      if (places.length > 1) report.split_multi_span.push({ ...ref, selection_count: places.length });
+      else report.complete.push(ref);
+      const refs = annotationNotes(true).join("");
+      for (const [index, place] of places.entries()) {
+        const selection = refiGuid("text-selection", qid + ":" + index);
+        selections.push(element("PlainTextSelection", {
+          guid: selection, creatingUser: researcher, creationDateTime: quote.created_at,
+          modifiedDateTime: quote.updated_at, startPosition: place.start, endPosition: place.end,
+        }, description(coding?.memo) + elementCodings(selection) + refs));
+        report.selection_count++;
       }
     }
 
     const annotations = sourceCodings.join("") + [...new Set(sourceNotes.filter(Boolean))].join("");
-    if (pdf) {
+    const plainText = () => file(refiGuid("source-text", id) + ".txt", projection.content);
+    if (source.harness === "pdf" && archived) {
       const representation = projection.content ? element("Representation", {
-        guid: refiGuid("pdf-text", id), name: source.title, plainTextPath: file(guid + ".txt", projection.content),
-      }, textRepresentationSelections.join("")) : "";
-      sourceXml.push(element("PDFSource", { ...attrs, path: file(guid + ".pdf", pdf) },
-        selections.join("") + representation + annotations));
+        guid: refiGuid("pdf-text", id), name: source.title, plainTextPath: plainText(),
+      }, selections.join("")) : "";
+      sourceXml.push(element("PDFSource", { ...attrs, path: file(guid + ".pdf", archived) },
+        representation + annotations));
     } else {
       sourceXml.push(element("TextSource", {
-        ...attrs, plainTextPath: file(guid + ".txt", projection.content),
+        ...attrs, plainTextPath: plainText(),
         richTextPath: source.harness === "docx" && archived ? file(guid + ".docx", archived) : undefined,
       }, selections.join("") + annotations));
     }
@@ -316,13 +373,12 @@ export async function exportQdpx(
     if (group) groups.set(group, [...(groups.get(group) ?? []), guid]);
   }
 
-  const freeNotes: string[] = [];
   for (const memo of memos) {
     if (memo.scope === "code" && memo.code_id && codeRefs.has(memo.code_id)) {
       const links = noteLinks.get(memo.code_id) ?? "";
-      noteLinks.set(memo.code_id, links + addNote(memo.memo_id, memo.title, memo.markdown));
+      noteLinks.set(memo.code_id, links + addNote(memo.memo_id, memo.title, memo.markdown, memo));
     } else if (memo.scope === "free" && !linkedMemos.has(memo.memo_id) && !selectedSources && !selectedCodes) {
-      freeNotes.push(addNote(memo.memo_id, memo.title, memo.markdown));
+      freeNotes.add(addNote(memo.memo_id, memo.title, memo.markdown, memo));
     }
   }
   report.source_count = sourceXml.length;
@@ -337,7 +393,27 @@ export async function exportQdpx(
     (groups.size ? element("Sets", {}, [...groups].map(([group, ids]) =>
       named("Set", refiGuid("source-group", config.slug + ":" + group), group,
         ids.map((targetGUID) => element("MemberSource", { targetGUID })).join(""))).join("")) : "") +
-    description(config.description) + freeNotes.join(""));
-  zip.file("project.qde", xml);
-  return { bytes: await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" }), report };
+    description(config.description) + [...freeNotes].join(""));
+  checkSize("project.qde", Buffer.byteLength(xml));
+  zip?.file("project.qde", xml);
+  return report;
+}
+
+export function previewQdpx(store: WorkspaceStore, project: string, opts: ExportQdpxOptions = {}) {
+  return projectQdpx(store, project, opts);
+}
+
+export async function prepareQdpx(store: WorkspaceStore, project: string, opts: ExportQdpxOptions = {}) {
+  const zip = new JSZip();
+  const report = await projectQdpx(store, project, opts, zip);
+  return {
+    report,
+    stream: () => zip.generateNodeStream({ streamFiles: true, compression: "DEFLATE" }),
+    bytes: () => zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" }),
+  };
+}
+
+export async function exportQdpx(store: WorkspaceStore, project: string, opts: ExportQdpxOptions = {}) {
+  const prepared = await prepareQdpx(store, project, opts);
+  return { bytes: await prepared.bytes(), report: prepared.report };
 }

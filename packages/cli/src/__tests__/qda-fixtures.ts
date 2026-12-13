@@ -33,7 +33,7 @@ export async function interview(firstAnswer = "First speaker explains the fieldw
   return zip.generateAsync({ type: "nodebuffer" });
 }
 
-export function syntheticPdf({ shift = 0, empty = false, padding = 0, rotateSecond = false } = {}): Buffer {
+export function syntheticPdf({ shift = 0, empty = false, padding = 0, rotateSecond = false, blankMiddle = false } = {}): Buffer {
   const line = (x: number, y: number, value: string) => `1 0 0 1 ${x + shift} ${y} Tm (${value}) Tj\n`;
   const pageA = line(150, 750, "Fieldwork report with a full-width heading") + line(45, 720, "Left column first") + line(320, 720, "Right column first") +
     line(45, 700, "Left column second") + line(320, 700, "Right column second") + line(160, 40, "Fieldwork report footer across the columns");
@@ -42,11 +42,13 @@ export function syntheticPdf({ shift = 0, empty = false, padding = 0, rotateSeco
   const drawing = (content: string) => stream(empty ? "" : "BT /F1 12 Tf\n" + content + "ET");
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",
-    "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+    blankMiddle ? "<< /Type /Pages /Kids [3 0 R 8 0 R 4 0 R] /Count 3 >>" :
+      "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
     ...[6, 7].map((ref) => `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792]
       ${rotateSecond && ref === 7 ? "/Rotate 90" : ""} /Resources << /Font << /F1 5 0 R >> >> /Contents ${ref} 0 R >>`),
     "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
     drawing(pageA), drawing(pageB),
+    ...(blankMiddle ? ["<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>"] : []),
     ...(padding ? [stream(" ".repeat(padding))] : []),
   ];
   let body = "%PDF-1.4\n";

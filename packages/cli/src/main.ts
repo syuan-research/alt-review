@@ -3,10 +3,11 @@ import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pipeline } from "node:stream/promises";
 import { parseArgs } from "node:util";
 import { checkSourceUpdates, importPathIntoStore } from "@tracecraft/adapters";
 import {
-  atomicWriteTextSync, exportProjectHtml, exportQdc, exportQdpx, resolveDefaultIndexPath, WorkspaceStore, type OpenFields, type StagingTarget,
+  atomicWriteTextSync, exportProjectHtml, exportQdc, prepareQdpx, qdcFields, resolveDefaultIndexPath, WorkspaceStore, type OpenFields, type StagingTarget,
 } from "@tracecraft/core";
 import {
   choice, cliTarget, codeIds, errorPayload, evalMethods, exemplarRoles, findCriterion, InputError, integer,
@@ -62,6 +63,9 @@ const options = {
   "before-block": { type: "string" },
   "coding-policy": { type: "string" },
   out: { type: "string" },
+  "dry-run": { type: "boolean" },
+  "overwrite-fields": { type: "string", multiple: true },
+  "is-codable": { type: "string" },
   "line-endings": { type: "string" },
   "no-memos": { type: "boolean" },
   "no-exemplars": { type: "boolean" },
@@ -105,7 +109,7 @@ const usage = {
     "search <query> [--project <slug>] [--role all|user|assistant|tool|system] [--limit <n>]",
     "show <source-id> [--turns 3..6] [--before <turns>] [--after <turns>] [--include-tools] [--include-thinking] [--include-meta]",
     "outline <source-id>",
-    "code list | add <name> | rename <id> [name] [--clear-review] | move <id> <parent-id|root> | merge <from-id> <to-id> | split <id> <name>... [--as-children]",
+    "code list | add <name> | rename <id> [name] [--clear-review] [--is-codable true|false] | move <id> <parent-id|root> | merge <from-id> <to-id> | split <id> <name>... [--as-children]",
     "code stats | merge-preview <from-id> <to-id> | undo <op-id> | judge-slice <code-id>",
     "criteria list | add <title> | edit <criterion-id> [--title <text>] [--description <text>] [--eval-method code|llm_judge] [--code <id|none>] | delete <criterion-id> | grade <criterion-id> <source-id> <pass|fail|clear> [--note <text>]",
     "annotate <source-id> [--target source|turns:3..6|blocks:4..6|span:<block-id>:<quote> | --quotation <id>] [--codes <id,...>] [--memo <text>] [--field k=v]",
@@ -113,7 +117,7 @@ const usage = {
     "quotation show <quotation-id> [--project <slug>] [--blind] [--context <N>]",
     "quotation split <project> <quotation-id> (--offset <n> | --before-block <block-id>) [--coding-policy duplicate|keep_left|keep_right]",
     "export-qdc <project> --out <file.qdc>",
-    "import-qdc <project> <file.qdc>",
+    "import-qdc <project> <file.qdc> [--dry-run] [--overwrite-fields name,color,...]",
     "export-qdpx <project> --out <file.qdpx> [--sources id1,id2] [--codes c1,c2] [--line-endings lf|crlf]",
     "export-html <project> --out <file.html> [--sources id1,id2] [--codes c1,c2] [--no-memos] [--no-exemplars] [--title <text>]",
     "memo list [--scope code|free] [--code <id>] | show <memo-id> | links <memo-id> | search <query> [--limit <n>] | delete <memo-id>",
@@ -296,6 +300,8 @@ async function command(store: WorkspaceStore, args: Args): Promise<unknown> {
           return store.renameCode(slug, required(first, "Code ID"), {
             ...codeOptions(),
             ...(second !== undefined ? { name: required(second, "Code name") } : {}),
+            is_codable: v["is-codable"] === undefined ? undefined :
+              choice(v["is-codable"], ["true", "false"], "Codability") === "true",
             ...(v["clear-review"] ? { needs_review: false } : {}),
           });
         case "move": {
@@ -397,7 +403,10 @@ async function command(store: WorkspaceStore, args: Args): Promise<unknown> {
     case "import-qdc": {
       const slug = projectSlug(store, required(action, "Project slug"));
       const file = path.resolve(required(first, "QDC file"));
-      return store.importQdc(slug, fs.readFileSync(file, "utf8"));
+      return store.importQdc(slug, fs.readFileSync(file, "utf8"), {
+        dry_run: v["dry-run"],
+        overwrite_fields: splitCsv(v["overwrite-fields"])?.map((field) => choice(field, qdcFields, "QDC field")),
+      });
     }
     case "export-qdc": {
       const slug = projectSlug(store, required(action, "Project slug"));
@@ -408,11 +417,17 @@ async function command(store: WorkspaceStore, args: Args): Promise<unknown> {
     case "export-qdpx": {
       const slug = projectSlug(store, required(action, "Project slug"));
       const out = path.resolve(required(v.out, "Output path"));
-      const { bytes, report } = await exportQdpx(store, slug, {
+      const { stream, report } = await prepareQdpx(store, slug, {
         source_ids: splitCsv(v.sources), code_ids: splitCsv(v.codes),
         line_endings: v["line-endings"] === undefined ? undefined : choice(v["line-endings"], ["lf", "crlf"], "Line endings"),
       });
-      fs.writeFileSync(out, bytes);
+      const temp = out + "." + randomBytes(8).toString("hex") + ".tmp";
+      try {
+        await pipeline(stream(), fs.createWriteStream(temp, { flags: "wx" }));
+        fs.renameSync(temp, out);
+      } finally {
+        fs.rmSync(temp, { force: true });
+      }
       return { path: out, ...report };
     }
     case "export-html": {

@@ -23,8 +23,20 @@ function normalizedGuid(guid: string) {
 }
 
 export function codeGuid(code: CodeNode): string {
-  return (code.refi_guid && normalizedGuid(code.refi_guid) ? code.refi_guid : undefined)
-    ?? refiGuid("code", code.code_id);
+  return normalizedGuid(code.refi_guid ?? "") ?? refiGuid("code", code.code_id);
+}
+
+export function codesByGuid(codes: readonly CodeNode[]) {
+  const result = new Map<string, CodeNode>();
+  for (const code of codes) {
+    const guid = codeGuid(code);
+    const previous = result.get(guid);
+    if (previous) {
+      throw new StoreError("CONFLICT", "Duplicate REFI GUID " + guid + " for " + previous.code_id + " and " + code.code_id);
+    }
+    result.set(guid, code);
+  }
+  return result;
 }
 
 function colorHex(color?: string): string | undefined {
@@ -72,7 +84,9 @@ export function refiCodes(codes: readonly CodeNode[], notes: ReadonlyMap<string,
 
 export function exportQdc(store: WorkspaceStore, project: string): string {
   store.getProject(project);
-  const codes = store.getCodebook(project).codes.filter((code) => !code.merged_into);
+  const all = store.getCodebook(project).codes;
+  codesByGuid(all);
+  const codes = all.filter((code) => !code.merged_into);
   if (!codes.length) throw new StoreError("INVALID_INPUT", "REFI-QDA requires at least one active Code in a codebook.");
   return XML_HEADER + element("CodeBook", { xmlns: CODEBOOK_NAMESPACE, origin: "Tracecraft" }, refiCodes(codes)) + "\n";
 }
@@ -86,7 +100,8 @@ export interface RefiCode {
   definition?: string;
 }
 
-export function readQdc(xml: string): RefiCode[] {
+export function readQdc(xml: string) {
+  let omitted_sets_count = 0;
   const parser = new SaxesParser({ xmlns: true });
   const stack: Array<{ tag: SaxesTagNS; code?: RefiCode; descriptionFor?: RefiCode }> = [];
   const seen = new Set<string>();
@@ -102,6 +117,7 @@ export function readQdc(xml: string): RefiCode[] {
     const frame: (typeof stack)[number] = { tag };
     stack.push(frame);
     if (tag.uri !== CODEBOOK_NAMESPACE) return;
+    if (tag.local === "Set" && parent?.tag.local === "Sets") omitted_sets_count++;
     if (tag.local === "Description" && parent?.code) {
       frame.descriptionFor = parent.code;
       parent.code.definition = "";
@@ -131,47 +147,93 @@ export function readQdc(xml: string): RefiCode[] {
   parser.on("closetag", () => { stack.pop(); });
   parser.write(xml).close();
   if (!codes.length) invalid("no Codes.");
-  return codes;
+  return { codes, omitted_sets_count };
 }
 
-/** Keep local code identities, hierarchy and research settings when exchanging revisions. */
+export const qdcFields = ["name", "parent_id", "is_codable", "definition", "color"] as const;
+type QdcField = (typeof qdcFields)[number];
+export interface ImportQdcOptions {
+  dry_run?: boolean;
+  overwrite_fields?: readonly QdcField[];
+}
+
+export interface QdcImportReport {
+  added: number;
+  updated: number;
+  skipped: number;
+  omitted_sets_count: number;
+  conflicts: Array<{
+    guid: string;
+    code_id: string;
+    field: QdcField;
+    local: string | boolean | null;
+    incoming: string | boolean | null;
+  }>;
+}
+
 export function mergeRefiCodes(
-  codes: CodeNode[], imported: readonly RefiCode[], makeId: () => string, defaultColor: string, now: string,
-): { added: number; updated: number; skipped: number } {
-  const byGuid = new Map(codes.map((code) => [normalizedGuid(codeGuid(code)), code]));
-  const result = { added: 0, updated: 0, skipped: 0 };
-  for (const incoming of imported) {
+  codes: CodeNode[], imported: ReturnType<typeof readQdc>, makeId: () => string, defaultColor: string, now: string,
+  options: ImportQdcOptions,
+): QdcImportReport {
+  const byGuid = codesByGuid(codes);
+  const byId = new Map(codes.map((code) => [code.code_id, code]));
+  const overwrite = new Set(options.overwrite_fields);
+  const result: QdcImportReport = {
+    added: 0, updated: 0, skipped: 0, conflicts: [], omitted_sets_count: imported.omitted_sets_count,
+  };
+  for (const incoming of imported.codes) {
     const existing = byGuid.get(incoming.guid);
-    if (existing) {
-      const updates = {
-        color: incoming.color ?? existing.color,
-        definition: incoming.definition ?? existing.definition,
-      };
-      if (!existing.merged_into &&
-          (updates.color !== existing.color || updates.definition !== existing.definition)) {
-        Object.assign(existing, updates, { updated_at: now });
-        result.updated++;
-      } else {
-        result.skipped++;
-      }
+    if (existing?.merged_into) {
+      result.skipped++;
       continue;
     }
     let parent = incoming.parent_guid ? byGuid.get(incoming.parent_guid) : undefined;
     const visited = new Set<string>();
     while (parent?.merged_into && !visited.has(parent.code_id)) {
       visited.add(parent.code_id);
-      const targetId: string = parent.merged_into;
-      parent = codes.find((code) => code.code_id === targetId);
+      parent = byId.get(parent.merged_into);
     }
-    const node: CodeNode = {
-      code_id: makeId(), refi_guid: incoming.guid, is_codable: incoming.is_codable,
-      name: incoming.name, parent_id: parent && !parent.merged_into ? parent.code_id : null,
-      color: incoming.color ?? parent?.color ?? defaultColor, definition: incoming.definition ?? "",
-      templates: [], created_at: now, updated_at: now,
-    };
-    codes.push(node);
-    byGuid.set(incoming.guid, node);
-    result.added++;
+    const parent_id = parent && !parent.merged_into ? parent.code_id : null;
+    if (!existing) {
+      const node: CodeNode = {
+        code_id: makeId(), refi_guid: incoming.guid, is_codable: incoming.is_codable,
+        name: incoming.name, parent_id, color: incoming.color ?? parent?.color ?? defaultColor,
+        definition: incoming.definition ?? "", templates: [], created_at: now, updated_at: now,
+      };
+      codes.push(node);
+      byGuid.set(incoming.guid, node);
+      byId.set(node.code_id, node);
+      result.added++;
+      continue;
+    }
+    let changed = false;
+    for (const field of qdcFields) {
+      const value = field === "parent_id" ? parent_id : incoming[field];
+      // Older local Codes implicitly support direct coding.
+      const local = field === "is_codable" ? existing.is_codable ?? true : existing[field];
+      if (value === undefined || value === local ||
+          (field === "color" && colorHex(existing.color) === value)) continue;
+      if (local != null && (typeof local !== "string" || local.trim() !== "")) {
+        result.conflicts.push({ guid: incoming.guid, code_id: existing.code_id, field, local, incoming: value });
+        if (!overwrite.has(field)) continue;
+      }
+      Object.assign(existing, { [field]: value });
+      changed = true;
+    }
+    if (changed) {
+      existing.updated_at = now;
+      result.updated++;
+    } else {
+      result.skipped++;
+    }
+  }
+  // A partial hierarchy update can introduce a cycle even when both input trees were valid.
+  for (const code of codes) {
+    const seen = new Set<string>();
+    for (let id = code.parent_id; id; id = byId.get(id)?.parent_id ?? null) {
+      if (seen.has(id)) throw new StoreError("CONFLICT", "QDC would create a parent cycle at Code " + id);
+      seen.add(id);
+    }
   }
   return result;
 }

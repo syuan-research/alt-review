@@ -1,4 +1,4 @@
-import { mergeRefiCodes, readQdc } from "./refi-codebook.js";
+import { codeGuid, codesByGuid, mergeRefiCodes, readQdc, type ImportQdcOptions } from "./refi-codebook.js";
 import { resolveQuotationEvidence } from "./quotation-evidence.js";
 import type { PdfLayout } from "./pdf-layout.js";
 import { hashSourceBlocks } from "./source-content.js";
@@ -210,6 +210,14 @@ function assertSafeSlug(slug: string): void {
 function assertSafeSourceId(sourceId: string): void {
   if (!sourceId || !/^[a-zA-Z0-9_-]+$/.test(sourceId)) {
     throw new StoreError("INVALID_INPUT", `Invalid source ID: "${sourceId}"`);
+  }
+}
+
+function assertCodable(codes: readonly CodeNode[], ids: readonly string[]): void {
+  const category = codes.find((code) => code.is_codable === false && ids.includes(code.code_id));
+  if (category) {
+    throw new StoreError("INVALID_INPUT", "Cannot assign a Coding to non-codable category " +
+      category.name + " (" + category.code_id + "). Choose a child Code or enable direct coding.");
   }
 }
 
@@ -1545,13 +1553,13 @@ export class WorkspaceStore {
     atomicWriteTextSync(this.codebookYamlPath(projectSlug), YAML.stringify(cb));
   }
 
-  async importQdc(projectSlug: string, xml: string) {
+  async importQdc(projectSlug: string, xml: string, options: ImportQdcOptions = {}) {
     this.assertProjectExists(projectSlug);
     const imported = readQdc(xml);
     return this.writeQueue.enqueue(this.projectLock(projectSlug), () => {
       const codebook = this.getCodebook(projectSlug);
-      const result = mergeRefiCodes(codebook.codes, imported, () => makeId("code"), DEFAULT_CODE_PALETTE[0], nowIso());
-      if (result.added || result.updated) this.saveCodebookSync(projectSlug, codebook);
+      const result = mergeRefiCodes(codebook.codes, imported, () => makeId("code"), DEFAULT_CODE_PALETTE[0], nowIso(), options);
+      if (!options.dry_run && (result.added || result.updated)) this.saveCodebookSync(projectSlug, codebook);
       return result;
     });
   }
@@ -1612,6 +1620,7 @@ export class WorkspaceStore {
       color?: string;
       eval_method?: EvalMethod | null;
       needs_review?: boolean;
+      is_codable?: boolean;
     },
   ): Promise<CodeNode> {
     this.assertProjectExists(projectSlug);
@@ -1628,9 +1637,10 @@ export class WorkspaceStore {
       if (patch.templates !== undefined) node.templates = patch.templates;
       if (patch.color !== undefined) node.color = patch.color;
       if (patch.eval_method !== undefined) node.eval_method = patch.eval_method;
+      if (patch.is_codable !== undefined) node.is_codable = patch.is_codable;
       if (patch.needs_review !== undefined) node.needs_review = patch.needs_review;
       const onlyClearingReview =
-        patch.needs_review === false &&
+        patch.needs_review === false && patch.is_codable === undefined &&
         patch.name === undefined &&
         patch.definition === undefined &&
         patch.templates === undefined &&
@@ -1749,6 +1759,7 @@ export class WorkspaceStore {
       if (!from || !to) {
         throw new StoreError("NOT_FOUND", "Both from_code_id and to_code_id must exist and be active.");
       }
+      assertCodable([to], [to.code_id]);
       if (from.code_id === to.code_id) {
         throw new StoreError("INVALID_INPUT", "Cannot merge a code into itself.");
       }
@@ -1836,7 +1847,13 @@ export class WorkspaceStore {
         [file, JSON.stringify({ ...op, undone_at: now }, null, 2) + "\n"],
         [this.codebookYamlPath(projectSlug), YAML.stringify({ ...cb, codes, updated_at: now })],
       ]);
-      if (op.codings.length) files.set(this.codingsPath(projectSlug), jsonlText(undoRows(this.listCodings(projectSlug), op.codings, "coding_id")));
+      if (op.codings.length) {
+        const restored = undoRows(this.listCodings(projectSlug), op.codings, "coding_id");
+        for (const { before, after } of op.codings) {
+          if (before) assertCodable(codes, before.code_ids.filter((id) => !after?.code_ids.includes(id)));
+        }
+        files.set(this.codingsPath(projectSlug), jsonlText(restored));
+      }
       if (op.criteria.length) files.set(this.criteriaYamlPath(projectSlug), YAML.stringify({
         ...criteria, updated_at: now, criteria: undoRows(criteria.criteria, op.criteria, "criterion_id"),
       }));
@@ -2078,6 +2095,7 @@ export class WorkspaceStore {
       } : null;
       const files = new Map([[this.quotationsPath(projectSlug), jsonlText(quotations)]]);
       if (rightCoding) {
+        assertCodable(this.getCodebook(projectSlug).codes, rightCoding.code_ids);
         if (leftCoding) codings.splice(codingIndex + 1, 0, rightCoding);
         else codings[codingIndex] = rightCoding;
         files.set(this.codingsPath(projectSlug), jsonlText(codings));
@@ -2192,6 +2210,7 @@ export class WorkspaceStore {
       const codings = allCodings.filter((c) => c.quotation_id !== rightId);
       if (record.coding) {
         const restored = record.coding;
+        assertCodable(this.getCodebook(projectSlug).codes, restored.code_ids);
         const existingIdx = codings.findIndex(
           (c) => c.coding_id === restored.coding_id || c.quotation_id === restored.quotation_id,
         );
@@ -2223,6 +2242,7 @@ export class WorkspaceStore {
   }
 
   private writeCodingSync(projectSlug: string, req: UpsertCodingRequest, appendCodes = false) {
+    assertCodable(this.getCodebook(projectSlug).codes, req.code_ids);
     const quotations = readJsonlSync<Quotation>(this.quotationsPath(projectSlug)).items;
     const codings = readJsonlSync<Coding>(this.codingsPath(projectSlug)).items;
     const now = nowIso();
@@ -2552,6 +2572,7 @@ export class WorkspaceStore {
   async restoreCoding(projectSlug: string, req: RestoreCodingRequest): Promise<Coding> {
     this.assertProjectExists(projectSlug);
     return this.writeQueue.enqueue(this.projectLock(projectSlug), () => {
+      assertCodable(this.getCodebook(projectSlug).codes, req.coding.code_ids);
       if (req.quotation) {
         const quotations = readJsonlSync<Quotation>(this.quotationsPath(projectSlug)).items;
         if (!quotations.some((q) => q.quotation_id === req.quotation!.quotation_id)) {
@@ -2714,12 +2735,16 @@ export class WorkspaceStore {
     return item;
   }
 
+  listCalibrationEvents(projectSlug: string): CalibrationEvent[] {
+    return readJsonlSync<CalibrationEvent>(this.calibrationPath(projectSlug)).items;
+  }
+
   listStagingItems(
     projectSlug: string,
     opts: { source_id?: string; status?: ResolvedStagingItem["status"]; include_trashed?: boolean } = {},
   ): ResolvedStagingItem[] {
     const staging = readJsonlSync<StagingItem>(this.stagingPath(projectSlug)).items;
-    const cal = readJsonlSync<CalibrationEvent>(this.calibrationPath(projectSlug)).items;
+    const cal = this.listCalibrationEvents(projectSlug);
     let resolved = resolveStagingItems(staging, cal);
     if (opts.source_id) resolved = resolved.filter((r) => r.source_id === opts.source_id);
     else if (!opts.include_trashed) {
@@ -2822,8 +2847,10 @@ export class WorkspaceStore {
           : confirmedCodeId
             ? [confirmedCodeId]
             : [];
+        const codes = this.getCodebook(projectSlug).codes;
+        assertCodable(codes, incomingCodesRaw);
         const activeCodeIds = new Set(
-          this.getCodebook(projectSlug).codes.filter((c) => !c.merged_into).map((c) => c.code_id),
+          codes.filter((c) => !c.merged_into).map((c) => c.code_id),
         );
         for (const cid of incomingCodesRaw) {
           if (!activeCodeIds.has(cid)) {
@@ -3697,42 +3724,55 @@ export class WorkspaceStore {
         return true;
       });
 
-      // Collect all needed code_ids (plus their ancestor chains) and merge missing codes into live codebook
+      const selectedExemplars = snapState.exemplars.filter((item) =>
+        (!allowedSourceIds || allowedSourceIds.has(item.source_id)) &&
+        (!allowedCodeIds || allowedCodeIds.has(item.code_id)));
       const neededCodeIds = new Set<string>();
-      for (const c of selectedCodings) {
-        for (const cid of c.code_ids) {
-          if (allowedCodeIds && !allowedCodeIds.has(cid)) continue;
-          let cur: string | null | undefined = cid;
-          while (cur && !neededCodeIds.has(cur)) {
-            neededCodeIds.add(cur);
-            cur = snapCodeById.get(cur)?.parent_id;
-          }
+      const includeCode = (id: string) => {
+        for (let cur: string | null = id; cur && !neededCodeIds.has(cur); cur = snapCodeById.get(cur)?.parent_id ?? null) {
+          neededCodeIds.add(cur);
         }
+      };
+      for (const id of allowedCodeIds ?? []) includeCode(id);
+      for (const coding of selectedCodings) {
+        for (const id of coding.code_ids) if (!allowedCodeIds || allowedCodeIds.has(id)) includeCode(id);
       }
-      if (allowedCodeIds) {
-        for (const cid of allowedCodeIds) {
-          let cur: string | null | undefined = cid;
-          while (cur && !neededCodeIds.has(cur)) {
-            neededCodeIds.add(cur);
-            cur = snapCodeById.get(cur)?.parent_id;
-          }
-        }
+      for (const item of selectedExemplars) includeCode(item.code_id);
+      if (!allowedCodeIds && !allowedSourceIds) {
+        for (const memo of snapState.memos) if (memo.code_id) includeCode(memo.code_id);
       }
 
+      // Resolve all identities before copying children: snapshot order need not be parent-first.
       const liveCb = this.getCodebook(projectSlug);
-      const liveCodeIds = new Set(liveCb.codes.map((c) => c.code_id));
-      let importedCodes = 0;
-      for (const cid of neededCodeIds) {
-        if (liveCodeIds.has(cid)) continue;
-        const snapCode = snapCodeById.get(cid);
-        if (snapCode) {
-          liveCb.codes.push({ ...snapCode });
-          liveCodeIds.add(cid);
-          importedCodes++;
+      const byGuid = codesByGuid(liveCb.codes);
+      const liveById = new Map(liveCb.codes.map((code) => [code.code_id, code]));
+      const mapped = new Map<string, string>();
+      const additions: CodeNode[] = [];
+      for (const id of neededCodeIds) {
+        const code = snapCodeById.get(id);
+        if (!code) continue;
+        let match = liveById.get(id) ?? byGuid.get(codeGuid(code));
+        if (!match) {
+          match = { ...code };
+          additions.push(match);
+          byGuid.set(codeGuid(match), match);
+          liveById.set(id, match);
         }
+        const visited = new Set<string>();
+        while (match.merged_into && !visited.has(match.code_id)) {
+          visited.add(match.code_id);
+          const next = liveById.get(match.merged_into);
+          if (!next) break;
+          match = next;
+        }
+        mapped.set(id, match.code_id);
       }
-      if (importedCodes > 0) {
-        this.saveCodebookSync(projectSlug, liveCb);
+      const localId = (id: string) => mapped.get(id) ?? id;
+      const localScope = allowedCodeIds && new Set([...allowedCodeIds].map(localId));
+      for (const node of additions) {
+        if (node.parent_id) node.parent_id = localId(node.parent_id);
+        if (node.merged_into) node.merged_into = localId(node.merged_into);
+        liveCb.codes.push(node);
       }
 
       const liveQuotations = readJsonlSync<Quotation>(this.quotationsPath(projectSlug)).items;
@@ -3743,33 +3783,35 @@ export class WorkspaceStore {
       let overwrittenCodings = 0;
       let skippedIdentical = 0;
       let skippedConflicts = 0;
-      let stagedConflicts = 0;
+      const conflicts: StagingItem[] = [];
+      const quoteIds = new Map<string, string>();
       let quotationsDirty = false;
+      const resolveQuote = (quote: Quotation) => {
+        let current = liveQuotations.find((q) => q.quotation_id === quote.quotation_id) ??
+          liveQuotations.find((q) => q.source_id === quote.source_id && targetsEqual(q.target, quote.target));
+        if (!current) {
+          current = { ...quote };
+          liveQuotations.push(current);
+          quotationsDirty = true;
+        }
+        quoteIds.set(quote.quotation_id, current.quotation_id);
+        return current;
+      };
       let codingsDirty = false;
 
       for (const snapCod of selectedCodings) {
         const snapQuot = snapQuotById.get(snapCod.quotation_id);
         if (!snapQuot) continue;
 
-        const filteredCodeIds = allowedCodeIds
-          ? snapCod.code_ids.filter((id) => allowedCodeIds!.has(id))
-          : [...snapCod.code_ids];
+        const filteredCodeIds = [...new Set(snapCod.code_ids
+          .filter((id) => !allowedCodeIds || allowedCodeIds.has(id)).map(localId))];
 
-        let liveQuot =
-          liveQuotations.find((q) => q.quotation_id === snapQuot.quotation_id) ??
-          liveQuotations.find(
-            (q) => q.source_id === snapQuot.source_id && targetsEqual(q.target, snapQuot.target),
-          );
-        if (!liveQuot) {
-          liveQuot = { ...snapQuot };
-          liveQuotations.push(liveQuot);
-          quotationsDirty = true;
-        }
-
+        const liveQuot = resolveQuote(snapQuot);
         const existingCod = liveCodings.find(
-          (c) => c.source_id === snapCod.source_id && c.quotation_id === liveQuot!.quotation_id,
+          (c) => c.source_id === snapCod.source_id && c.quotation_id === liveQuot.quotation_id,
         );
         if (!existingCod) {
+          assertCodable(liveCb.codes, filteredCodeIds);
           liveCodings.push({
             ...snapCod,
             quotation_id: liveQuot.quotation_id,
@@ -3783,11 +3825,11 @@ export class WorkspaceStore {
 
         // When importing a scoped `--codes` subset, compare and merge only within that scope
         // so existing codes outside the selected subset are never treated as conflicts or dropped.
-        const existingInScope = allowedCodeIds
-          ? existingCod.code_ids.filter((id) => allowedCodeIds!.has(id))
+        const existingInScope = localScope
+          ? existingCod.code_ids.filter((id) => localScope.has(id))
           : existingCod.code_ids;
-        const existingOutOfScope = allowedCodeIds
-          ? existingCod.code_ids.filter((id) => !allowedCodeIds!.has(id))
+        const existingOutOfScope = localScope
+          ? existingCod.code_ids.filter((id) => !localScope.has(id))
           : [];
         const mergedCodeIds = Array.from(new Set([...existingOutOfScope, ...filteredCodeIds]));
         const targetMemo = allowedCodeIds && existingCod.memo ? existingCod.memo : snapCod.memo;
@@ -3804,6 +3846,7 @@ export class WorkspaceStore {
           continue;
         }
         if (policy === "overwrite") {
+          assertCodable(liveCb.codes, filteredCodeIds);
           if (!targetSame) {
             liveQuot.target = snapQuot.target;
             liveQuot.updated_at = now;
@@ -3842,22 +3885,64 @@ export class WorkspaceStore {
               : {}),
           },
         };
-        appendJsonlLineSync(this.stagingPath(projectSlug), stagingItem);
-        stagedConflicts++;
+        conflicts.push(stagingItem);
       }
 
-      if (quotationsDirty) writeJsonlAtomicSync(this.quotationsPath(projectSlug), liveQuotations);
-      if (codingsDirty) writeJsonlAtomicSync(this.codingsPath(projectSlug), liveCodings);
+      const files = new Map<string, string>();
+      const exemplars = this.readExemplars(projectSlug);
+      const initialCount = exemplars.length;
+      for (const item of selectedExemplars) {
+        const code_id = localId(item.code_id);
+        const quote = snapQuotById.get(item.quotation_id);
+        if (!quote) continue;
+        if (exemplars.some((e) => e.exemplar_id === item.exemplar_id)) continue;
+        const { quotation_id } = resolveQuote(quote);
+        if (exemplars.some((e) => e.code_id === code_id && e.quotation_id === quotation_id)) continue;
+        exemplars.push({ ...item, code_id, quotation_id });
+      }
+      const importedExemplars = exemplars.length - initialCount;
+      if (importedExemplars) files.set(this.exemplarsPath(projectSlug), jsonlText(exemplars));
+      const existingMemos = new Set(this.listMemos(projectSlug).map((memo) => memo.memo_id));
+      let importedMemos = 0;
+      for (const memo of snapState.memos) {
+        if (existingMemos.has(memo.memo_id)) continue;
+        if (memo.code_id && !neededCodeIds.has(memo.code_id)) continue;
+        const references = quotedIds(memo.markdown);
+        // A Free Memo may be the only remaining reference after a Coding was removed.
+        if (!allowedCodeIds) {
+          for (const id of references) {
+            const quote = snapQuotById.get(id);
+            if (quote && (!allowedSourceIds || allowedSourceIds.has(quote.source_id))) resolveQuote(quote);
+          }
+        }
+        const linked = references.some((id) => quoteIds.has(id));
+        if (!memo.code_id && (allowedCodeIds || allowedSourceIds) && !linked) continue;
+        const markdown = memo.markdown.replace(/\[\[quote:([a-zA-Z0-9_-]+)\]\]/g,
+          (original, id: string) => quoteIds.has(id) ? "[[quote:" + quoteIds.get(id) + "]]" : original);
+        files.set(this.memoPath(projectSlug, memo.memo_id), serializeMemo({
+          ...memo, code_id: memo.code_id ? localId(memo.code_id) : null, markdown,
+        }));
+        importedMemos++;
+      }
+      if (additions.length) files.set(this.codebookYamlPath(projectSlug), YAML.stringify({ ...liveCb, updated_at: now }));
+      if (quotationsDirty) files.set(this.quotationsPath(projectSlug), jsonlText(liveQuotations));
+      if (codingsDirty) files.set(this.codingsPath(projectSlug), jsonlText(liveCodings));
+      writeFileBatchSync(files, () => this.index.runInTransaction(() => {
+        if (importedMemos) this.index.replaceProjectMemos(projectSlug, this.listMemos(projectSlug), true);
+        if (conflicts.length) fs.appendFileSync(this.stagingPath(projectSlug), jsonlText(conflicts));
+      }));
 
       return {
         snapshot,
         backup,
-        imported_codes: importedCodes,
+        imported_codes: additions.length,
+        imported_memos: importedMemos,
+        imported_exemplars: importedExemplars,
         imported_codings: importedCodings,
         overwritten_codings: overwrittenCodings,
         skipped_identical: skippedIdentical,
         skipped_conflicts: skippedConflicts,
-        staged_conflicts: stagedConflicts,
+        staged_conflicts: conflicts.length,
       };
     });
   }

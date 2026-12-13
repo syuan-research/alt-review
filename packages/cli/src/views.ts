@@ -77,6 +77,7 @@ export function showQuotation(
     ({ block_id, turn_idx, kind, role, content });
   const resolved = resolveQuotationEvidence(quote, new Map(blocks.map((block) => [block.block_id, block])));
   const span = (target: TextSpanTarget, anchor: ReanchorResult) => {
+    if (opts.blind && !anchor.matched) return { matched: false } as const;
     const index = positions.get(target.block_id);
     const block = index === undefined ? undefined : blocks[index];
     return {
@@ -95,10 +96,12 @@ export function showQuotation(
     start = positions.get(target.start_block_id) ?? -1;
     end = positions.get(target.end_block_id) ?? -1;
   }
-  const segments = target.kind === "text_span" ? [span(target, resolved.anchor)] :
+  const segments = target.kind === "text_span" ? [span(target, {
+    ...resolved.anchor, matched: resolved.evidence.located_segments.length > 0,
+  })] :
     target.kind === "multi_span" ? target.segments.map((item, i) => span(item, resolved.segment_anchors![i])) :
-    start >= 0 && end >= start ? blocks.slice(start, end + 1).map(rawBlock) : [];
-  const selectedTurns = new Set(segments.flatMap(({ turn_idx }) => turn_idx === null ? [] : [turn_idx]));
+    start >= 0 && end >= start ? blocks.slice(start, end + 1).map((block) => ({ ...rawBlock(block), matched: true })) : [];
+  const selectedTurns = new Set(segments.flatMap((part) => "turn_idx" in part && part.turn_idx != null ? [part.turn_idx] : []));
   const allTurns = [...new Set(blocks.map(({ turn_idx }) => turn_idx))];
   const first = allTurns.findIndex((turn) => selectedTurns.has(turn));
   const last = allTurns.findLastIndex((turn) => selectedTurns.has(turn));
@@ -116,7 +119,7 @@ export function showQuotation(
         : { kind: target.kind }
       : target,
     segments,
-    matched: resolved.evidence.matched && segments.length > 0,
+    matched: resolved.evidence.matched,
     ...(context ? { context: {
       before: blocks.filter((block) => context.before.has(block.turn_idx)).map(rawBlock),
       after: blocks.filter((block) => context.after.has(block.turn_idx)).map(rawBlock),

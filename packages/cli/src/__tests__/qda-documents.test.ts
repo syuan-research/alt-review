@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
+import nodeFs from "node:fs";
 import fs from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
@@ -8,9 +9,16 @@ import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { buildTextSpanAnchor, WorkspaceStore, type NormalizedBlock } from "@tracecraft/core";
 import JSZip from "jszip";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { interview, syntheticPdf } from "./qda-fixtures.js";
 import { createTracecraftServer } from "../server.js";
+
+async function verifyExchange(file: string) {
+  if (!process.env.TRACECRAFT_REFI_XSD_DIR && !process.env.TRACECRAFT_QUALCODER_REFI) return;
+  const verifier = fileURLToPath(new URL("./verify-refi.py", import.meta.url));
+  const { stdout } = await promisify(execFile)("python", ["-X", "utf8", verifier, file]);
+  console.log(stdout.trim());
+}
 
 const cli = fileURLToPath(new URL("../../dist/main.js", import.meta.url));
 
@@ -179,6 +187,8 @@ it("reads two PDF columns and cross-page evidence, preserves layout revisions, a
   });
   const literalQuote = store.getSourceDetail("study", changedLiteral.meta.source_id).quotations
     .find((quote) => quote.target.kind === "text_span" && quote.target.exact === "A|B");
+  expect((await command("quotation", "show", literalQuote!.quotation_id, "--blind")).segments)
+    .toEqual([{ matched: false }]);
   expect(literalQuote?.evidence).toMatchObject({ matched: false, missing_excerpts: ["A|B"] });
   expect(await fs.readFile(path.join(store.dataRoot, "projects", "study", "sources", nextId, "pdf-layout.json"), "utf8"))
     .toContain(sha(shifted));
@@ -210,30 +220,50 @@ it("exchanges a nested, bilingual QDC codebook and safely merges repeat imports 
     '<q:Code guid="{' + categoryGuid.toUpperCase() + '}" name="分類 &amp; category" isCodable="false" color="#abc">' +
     '<q:Code guid="' + childGuid + '" name="訪談 Evidence" isCodable="true" color="#a0b1c2">' +
     '<q:Description>中英文 &lt;definition&gt;</q:Description></q:Code></q:Code></q:Codes></q:CodeBook>';
-  expect(await responseJson(await request("import-qdc", { xml: seed }))).toEqual({ added: 2, updated: 0, skipped: 0 });
+  expect(await responseJson(await request("import-qdc", { xml: seed }))).toMatchObject({ added: 2, updated: 0, skipped: 0 });
   const [category, child] = store.getCodebook("study").codes;
   const historical = await store.addCode("study", { name: "Archived label", parent_id: category.code_id });
   await store.mergeCode("study", { from_code_id: historical.code_id, to_code_id: child.code_id });
   const leaf = await store.addCode("study", { name: "第三層 / Leaf", parent_id: child.code_id, color: "#123456" });
   const out = path.join(root, "book.qdc");
   await command("export-qdc", "study", "--out", out);
+  await verifyExchange(out);
   const xml = await fs.readFile(out, "utf8");
   expect(xml).not.toContain("Archived label");
   expect(xml).toContain('guid="' + categoryGuid + '"');
   expect(await (await request("export-qdc", {})).text()).toBe(xml);
   await store.initProject("Roundtrip");
-  expect(await command("import-qdc", "roundtrip", out)).toEqual({ added: 3, updated: 0, skipped: 0 });
+  expect(await command("import-qdc", "roundtrip", out)).toMatchObject({ added: 3, updated: 0, skipped: 0 });
   const codes = store.getCodebook("roundtrip").codes;
   expect(codes).toMatchObject([
     { name: "分類 & category", is_codable: false, color: "#aabbcc", refi_guid: categoryGuid },
     { name: "訪談 Evidence", definition: "中英文 <definition>", color: "#a0b1c2", parent_id: codes[0].code_id },
     { name: leaf.name, parent_id: codes[1].code_id, color: "#123456" },
   ]);
-  expect(await command("import-qdc", "roundtrip", out)).toEqual({ added: 0, updated: 0, skipped: 3 });
+  expect(await command("import-qdc", "roundtrip", out)).toMatchObject({ added: 0, updated: 0, skipped: 3 });
   expect(store.getCodebook("roundtrip").codes).toEqual(codes);
-  const updated = await responseJson(await request("import-qdc", { xml: seed.replace("#a0b1c2", "#112233") }));
-  expect(updated).toEqual({ added: 0, updated: 1, skipped: 1 });
-  expect(store.getCodebook("study").codes.find((code) => code.code_id === child.code_id)?.color).toBe("#112233");
+  const changes = seed.replace("#a0b1c2", "#112233").replace("訪談 Evidence", "Revised")
+    .replace("中英文", "Changed").replace('isCodable="false"', 'isCodable="true"')
+    .replace("</q:CodeBook>", '<q:Sets><q:Set name="Group" guid="eeb3ffb9-fab4-4bda-8b24-703f66e436bf"/></q:Sets></q:CodeBook>');
+  await store.renameCode("study", child.code_id, { definition: "" });
+  const localParent = await store.addCode("study", { name: "Local category" });
+  await store.moveCode("study", child.code_id, localParent.code_id);
+  const preview = await responseJson(await request("import-qdc", { xml: changes, dry_run: true }));
+  expect(preview).toMatchObject({ added: 0, updated: 1, skipped: 1, omitted_sets_count: 1 });
+  expect(preview.conflicts).toContainEqual({
+    code_id: child.code_id, guid: childGuid, field: "color", local: "#a0b1c2", incoming: "#112233",
+  });
+  expect(preview.conflicts.map((conflict: { field: string }) => conflict.field)).toEqual(["is_codable", "name", "parent_id", "color"]);
+  expect(store.getCodebook("study").codes[1].definition).toBe("");
+  await fs.writeFile(out, changes);
+  expect(await command("import-qdc", "study", out, "--dry-run")).toEqual(preview);
+  expect(await store.importQdc("study", changes)).toEqual(preview);
+  expect(store.getCodebook("study").codes[1]).toMatchObject({
+    color: "#a0b1c2", name: child.name, definition: "Changed <definition>", parent_id: localParent.code_id,
+  });
+  await responseJson(await request("import-qdc", { xml: changes, overwrite_fields: ["color"] }));
+  expect(store.getCodebook("study").codes[1]).toMatchObject({ color: "#112233", name: child.name });
+  expect(store.getCodebook("study").codes[0].is_codable).toBe(false);
 }), 30000);
 
 it("exports a mixed QDPX project with resolvable reference paths, exact text and PDF evidence", async () => workspace(async ({
@@ -247,6 +277,8 @@ it("exports a mixed QDPX project with resolvable reference paths, exact text and
   const md = await create("notes.md", "# 田野筆記 📝\r\n\r\n第一段 apples\r\nkeep\r\n\r\n## Follow-up\r\n\r\n第二段 oranges");
   const docx = await create("interview.docx", await interview());
   const pdf = await create("report.pdf", syntheticPdf({ rotateSecond: true }));
+  const txt = "文".repeat(799) + "🌱" + "字".repeat(67) + "末尾";
+  const plain = await create("plain.txt", txt);
   const trashed = await create("trash.txt", "Omit this material");
   await store.trashSource("study", trashed);
   await store.updateSourceState("study", docx, { fields: { group: "Interview material" } });
@@ -256,6 +288,8 @@ it("exports a mixed QDPX project with resolvable reference paths, exact text and
   const other = await store.addCode("study", { name: "Outside filter" });
   const saveCoding = (id: string, target: Parameters<WorkspaceStore["upsertCoding"]>[1]["target"], memo = "") =>
     store.upsertCoding("study", { source_id: id, target, code_ids: [code.code_id], memo });
+  const tail = store.getSourceBlocks("study", plain).at(-1)!;
+  await saveCoding(plain, span(tail, "末尾"));
   const mdBlocks = store.getSourceBlocks("study", md);
   const cross = await saveCoding(md, { kind: "multi_span", segments: [
     span(mdBlocks[0], "第一段 apples\r\nkeep"), span(mdBlocks[1], "第二段 oranges"),
@@ -264,6 +298,10 @@ it("exports a mixed QDPX project with resolvable reference paths, exact text and
   await saveCoding(docx, span(table, "Recorded observation"));
   const [page1, page2] = store.getSourceBlocks("study", pdf);
   await saveCoding(pdf, { kind: "multi_span", segments: [span(page1, "Right column second"), span(page2, "field notes")] });
+  await saveCoding(pdf, span(page1, "Left column first\nLeft column second\nRight column first\nRight column second"), "PDF comment");
+  await saveCoding(pdf, { kind: "multi_span", segments: [
+    span(page1, "footer across the columns"), span(page2, "Second page"),
+  ] });
   await store.createMemo("study", { title: "Free Memo", scope: "free", markdown: "Study-wide memo." });
   await store.createMemo("study", {
     title: "Code Memo", scope: "code", code_id: code.code_id,
@@ -272,7 +310,7 @@ it("exports a mixed QDPX project with resolvable reference paths, exact text and
 
   const prior = await create("revision.txt", "Removed landmark." + " ".repeat(790) + "\n\nSurviving evidence.");
   const [removed, survived] = store.getSourceBlocks("study", prior);
-  await saveCoding(prior, { kind: "multi_span", segments: [span(removed, "Removed landmark"), span(survived, "Surviving evidence")] });
+  await saveCoding(prior, { kind: "multi_span", segments: [span(removed, "Removed landmark"), span(survived, "Surviving evidence")] }, "Pending review");
   const revision = await store.forkMigrateSourceBlocks("study", prior, {
     blocks: [{ ...survived, content: "Surviving evidence." }],
   });
@@ -280,10 +318,20 @@ it("exports a mixed QDPX project with resolvable reference paths, exact text and
   expect(partial.evidence?.matched).toBe(false);
   const blind = await command("quotation", "show", partial.quotation_id, "--blind");
   expect(blind.matched).toBe(false);
+  expect(blind.segments).toMatchObject([{ matched: true, content: "Surviving evidence" }]);
   expect(JSON.stringify(blind)).not.toMatch(/Removed landmark|missing_excerpts|coding|memo|migration_/i);
 
   const out = path.join(root, "study.qdpx");
   const report = await command("export-qdpx", "study", "--out", out, "--line-endings", "crlf");
+  await verifyExchange(out);
+  expect(report).toMatchObject({
+    quotation_count: 7, coding_count: 7, memo_count: 5, note_count: 5,
+    selection_count: 8, exported_coding_count: 8,
+    partial: [{ quotation_id: partial.quotation_id }], memo_relinked: [{ quotation_id: partial.quotation_id }],
+    unexported: [], staging_count: 0, calibration_count: 0, exemplar_count: 0, merged_code_count: 0,
+  });
+  expect(report.split_multi_span).toHaveLength(2);
+  expect(report.complete).toHaveLength(4);
   expect(report.unexported_or_partial).toContainEqual(expect.objectContaining({
     quotation_id: partial.quotation_id, reason: "unresolved_anchor", missing_excerpts: ["Removed landmark"],
   }));
@@ -303,19 +351,38 @@ it("exports a mixed QDPX project with resolvable reference paths, exact text and
   const selectionTexts = [...first[2].matchAll(/startPosition="(\d+)" endPosition="(\d+)"/g)]
     .map(([, start, end]) => text.slice(Number(start), Number(end)).join(""));
   expect(selectionTexts).toEqual(["第一段 apples\r\nkeep", "第二段 oranges"]);
-  const layout = store.getSourcePdfLayout("study", pdf);
-  const pdfSelections = [...xml.matchAll(/page="(\d+)" firstX="(\d+)" firstY="(\d+)" secondX="(\d+)" secondY="(\d+)"/g)];
-  expect(pdfSelections.map((match) => Number(match[1]))).toEqual([0, 1]);
-  for (const [, page, x1, y1, x2, y2] of pdfSelections) {
-    const expected = layout.pages[Number(page)];
-    expect(Number(x1)).toBeLessThan(Number(x2));
-    expect(Number(y1)).toBeLessThan(Number(y2));
-    expect(Number(x2)).toBeLessThanOrEqual(expected.width_pt);
-    expect(Number(y2)).toBeLessThanOrEqual(expected.height_pt);
+  const representation = xml.match(/<PDFSource\b[^>]*><Representation\b([^>]+)>(.*?)<\/Representation>/s)!;
+  expect(xml).not.toContain("<PDFSelection");
+  const pdfText = [...await zip.file("sources/" + representation[1].match(/plainTextPath="internal:\/\/([^"]+)"/)![1])!.async("string")];
+  const selections = [...representation[2].matchAll(/startPosition="(\d+)" endPosition="(\d+)"/g)]
+    .map(([, start, end]) => pdfText.slice(+start, +end).join(""));
+  expect(selections).toEqual(["Right column second", "field notes",
+    "Left column first\r\nLeft column second\r\nRight column first\r\nRight column second",
+    "footer across the columns\r\nSecond page"]);
+  expect(xml.match(/<Description>Segment analysis<\/Description>/g)).toHaveLength(2);
+  const notes = [...xml.matchAll(/<Note\b([^>]+)>/g)].map((match) => match[1]);
+  expect(notes).toHaveLength(5);
+  for (const note of notes) {
+    expect(note).toMatch(/creationDateTime="[^"]+" modifiedDateTime="[^"]+"/);
+    if (!note.includes('name="Segment Memo"')) expect(note).toContain('plainTextPath="internal://');
   }
-  expect(layout.pages[1].rotation).toBe(90);
-  expect(report.approximate_pdf_selections).toContainEqual(expect.objectContaining({ page: 1 }));
+  const segment = notes.find((note) => note.includes(cross.coding.created_at) && note.includes('name="Segment Memo"'))!;
+  expect(segment).toContain('modifiedDateTime="' + cross.coding.updated_at + '"');
+  const docFiles = xml.match(/plainTextPath="internal:\/\/([^"]+)\.txt" richTextPath="internal:\/\/([^"]+)\.docx"/)!;
+  expect(docFiles[1]).not.toBe(docFiles[2]);
+  const plainSource = xml.match(/name="plain"[^>]*plainTextPath="internal:\/\/([^"]+)"[^>]*><PlainTextSelection[^>]+startPosition="(\d+)" endPosition="(\d+)"/)!;
+  const plainText = await zip.file("sources/" + plainSource[1])!.async("string");
+  expect(plainText).toBe(txt);
+  expect([...plainText]).toHaveLength(869);
+  expect([...plainText].slice(+plainSource[2], +plainSource[3]).join("")).toBe("末尾");
 
+  const preview = await responseJson(await request("export-qdpx", { response: "report", line_endings: "crlf" }));
+  expect({ path: out, ...preview }).toEqual(report);
+  for (const missing of [trashed, "src_deadbeef"]) {
+    const response = await request("export-qdpx", { source_ids: [md, missing] });
+    expect(response.status).toBe(404);
+    expect(await response.json()).toMatchObject({ code: "NOT_FOUND" });
+  }
   const body = await responseJson(await request("export-qdpx", { sources: [md], codes: [code.code_id], response: "json" }));
   expect(body.report).toMatchObject({ source_count: 1, code_count: 2, selection_count: 2 });
   const filtered = await JSZip.loadAsync(Buffer.from(body.content_base64, "base64"));
@@ -327,5 +394,160 @@ it("exports a mixed QDPX project with resolvable reference paths, exact text and
   expect(lf).toContain("apples\nkeep");
   const binary = await request("export-qdpx", {});
   expect(binary.headers.get("content-type")).toBe("application/zip");
-  expect((await JSZip.loadAsync(await binary.arrayBuffer())).file("project.qde")).not.toBeNull();
+  const downloaded = Buffer.from(await binary.arrayBuffer());
+  expect((await JSZip.loadAsync(downloaded)).file("project.qde")).not.toBeNull();
+  await fs.writeFile(out, downloaded);
+  await verifyExchange(out);
+
+  await fs.unlink(path.join(store.dataRoot, "projects", "study", "sources", pdf, "pdf-layout.json"));
+  const withoutLayout = await responseJson(await request("export-qdpx", { sources: [pdf], response: "report" }));
+  expect(withoutLayout).toMatchObject({ originals: [{ status: "ok" }], selection_count: 4 });
+  // Simulate the file metadata at the REFI size boundary without allocating 2 GiB.
+  const archivePath = store.getArchivedSourceFile("study", pdf);
+  const stat = nodeFs.statSync;
+  const oversized = vi.spyOn(nodeFs, "statSync").mockImplementation((file, options) => {
+    const info = stat(file, options);
+    if (file === archivePath && info) info.size = 2_147_483_648;
+    return info;
+  });
+  try {
+    const rejected = await request("export-qdpx", { sources: [pdf], response: "report" });
+    expect(rejected.status).toBe(400);
+    expect((await rejected.json()).error).toContain("2,147,483,647");
+  } finally {
+    oversized.mockRestore();
+  }
+  for (const id of [pdf, docx]) await fs.writeFile(store.getArchivedSourceFile("study", id), "wrong revision");
+  const mismatch = await responseJson(await request("export-qdpx", { sources: [pdf, docx], response: "json" }));
+  expect(mismatch.report.originals).toMatchObject([{ status: "version_mismatch" }, { status: "version_mismatch" }]);
+  expect(mismatch.report.source_warnings).toMatchObject([
+    { reason: "original_version_mismatch" }, { reason: "original_version_mismatch" },
+  ]);
+  const textOnly = await JSZip.loadAsync(Buffer.from(mismatch.content_base64, "base64"));
+  expect(Object.keys(textOnly.files).filter((name) => /\.(pdf|docx)$/.test(name))).toEqual([]);
+  expect(mismatch.report.selection_count).toBe(5);
+  await fs.unlink(archivePath);
+  expect(await responseJson(await request("export-qdpx", { sources: [pdf], response: "report" })))
+    .toMatchObject({ originals: [{ source_id: pdf, status: "missing" }], selection_count: 4 });
+}), 30000);
+
+it("keeps text on opposite sides of a scanned page in separate selections", async () => workspace(async ({
+  root, store, request,
+}) => {
+  const file = path.join(root, "scan.pdf");
+  await fs.writeFile(file, syntheticPdf({ blankMiddle: true }));
+  const { meta } = await responseJson(await request("import", { path: file }));
+  const [first, blank, last] = store.getSourceBlocks("study", meta.source_id);
+  expect(blank.fields?.has_text_layer).toBe(false);
+  const code = await store.addCode("study", { name: "Paragraph" });
+  const { quotation } = await store.upsertCoding("study", {
+    source_id: meta.source_id, code_ids: [code.code_id], target: { kind: "multi_span", segments: [
+      span(first, "across the columns"), span(last, "Second page"),
+    ] },
+  });
+  const result = await responseJson(await request("export-qdpx", { response: "json" }));
+  expect(result.report).toMatchObject({
+    quotation_count: 1, coding_count: 1, selection_count: 2, exported_coding_count: 2,
+    split_multi_span: [{ quotation_id: quotation.quotation_id, selection_count: 2 }],
+  });
+  const zip = await JSZip.loadAsync(Buffer.from(result.content_base64, "base64"));
+  expect((await zip.file("project.qde")!.async("string")).match(/<PlainTextSelection /g)).toHaveLength(2);
+}), 30000);
+
+it("reuses local QDC identities for Snapshot children, Codings, Memos and Exemplars", async () => workspace(async ({
+  store, request, root,
+}) => {
+  const file = path.join(root, "identity.txt");
+  await fs.writeFile(file, "Shared source");
+  const { meta } = await responseJson(await request("import", { path: file }));
+  const empty = await store.saveSnapshot("study", { name: "Before coding" });
+  const parent = await store.addCode("study", { name: "Topic" });
+  const child = await store.addCode("study", { name: "Detail", parent_id: parent.code_id });
+  const xml = await (await request("export-qdc", {})).text();
+  const leaf = await store.addCode("study", { name: "Example", parent_id: child.code_id });
+  const { quotation } = await store.upsertCoding("study", {
+    source_id: meta.source_id, target: { kind: "whole_source" }, code_ids: [child.code_id, leaf.code_id],
+  });
+  const memo = await store.createMemo("study", { scope: "code", code_id: child.code_id, title: "Definition",
+    markdown: "[[quote:" + quotation.quotation_id + "]]" });
+  await store.upsertExemplar("study", { code_id: child.code_id, quotation_id: quotation.quotation_id, role: "typical" });
+  const saved = await store.saveSnapshot("study", { name: "Coded" });
+  await store.restoreSnapshot("study", empty.snapshot_id);
+  await store.importQdc("study", xml);
+  const [, local] = store.getCodebook("study").codes;
+  expect(local.code_id).not.toBe(child.code_id);
+  const opts = { snapshot_id: saved.snapshot_id, code_ids: [parent.code_id] };
+  await store.renameCode("study", local.code_id, { is_codable: false });
+  await expect(store.importFromSnapshot("study", opts)).rejects.toThrow("non-codable");
+  expect(store.getCodebook("study").codes).toHaveLength(2);
+  expect(store.listQuotations("study")).toHaveLength(0);
+  await store.renameCode("study", local.code_id, { is_codable: true });
+  expect(await store.importFromSnapshot("study", opts)).toMatchObject({
+    imported_codes: 1, imported_codings: 1, imported_memos: 1, imported_exemplars: 1,
+  });
+  expect(store.getCodebook("study").codes[2].parent_id).toBe(local.code_id);
+  expect(store.listCodings("study")[0].code_ids).toEqual([local.code_id, leaf.code_id]);
+  expect(store.getMemo("study", memo.memo_id).code_id).toBe(local.code_id);
+  expect(store.listExemplars("study")[0].code_id).toBe(local.code_id);
+  expect(await store.importFromSnapshot("study", opts)).toMatchObject({
+    imported_codes: 0, imported_codings: 0, imported_memos: 0, imported_exemplars: 0, skipped_identical: 1,
+  });
+  // Simulate a legacy duplicate between active and archived Codes.
+  const book = path.join(store.dataRoot, "projects", "study", "codebook.yaml");
+  await store.mergeCode("study", { from_code_id: leaf.code_id, to_code_id: local.code_id });
+  const yaml = await fs.readFile(book, "utf8");
+  await fs.writeFile(book, yaml.replace("code_id: " + leaf.code_id, "code_id: " + leaf.code_id + "\n    refi_guid: " + local.refi_guid));
+  for (const route of ["export-qdc", "export-qdpx"]) {
+    const response = await request(route, {});
+    expect(response.status).toBe(409);
+    expect((await response.json()).error).toContain("Duplicate REFI GUID");
+  }
+}), 30000);
+
+it("rejects direct category assignment before changing evidence or accepting proposals", async () => workspace(async ({
+  store, request, root, command,
+}) => {
+  const file = path.join(root, "category.txt");
+  await fs.writeFile(file, "First answer and second answer.");
+  const { meta } = await responseJson(await request("import", { path: file }));
+  const source_id = meta.source_id;
+  const [block] = store.getSourceBlocks("study", source_id);
+  const category = await store.addCode("study", { name: "Topic" });
+  const child = await store.addCode("study", { name: "Child", parent_id: category.code_id });
+  const { quotation, coding } = await store.upsertCoding("study", {
+    source_id, target: span(block, "First answer"), code_ids: [category.code_id],
+  });
+  const saved = await store.saveSnapshot("study", { name: "Before classification" });
+  await store.upsertCoding("study", { source_id, quotation_id: quotation.quotation_id, code_ids: [child.code_id] });
+  await store.updateQuotationTarget("study", quotation.quotation_id, span(block, "second answer"));
+  await store.renameCode("study", category.code_id, { is_codable: false, definition: "Parent only" });
+  await store.createMemo("study", { scope: "code", code_id: category.code_id, title: "Category", markdown: "Context" });
+  const assignment = { source_id, target: { kind: "whole_source" }, code_ids: [category.code_id] };
+  expect((await request("codings", assignment)).status).toBe(400);
+  await expect(command("annotate", source_id, "--target", "source", "--codes", category.code_id))
+    .rejects.toMatchObject({ stderr: expect.stringContaining("non-codable") });
+  await expect(store.restoreCoding("study", { coding })).rejects.toThrow("non-codable");
+  await expect(store.mergeCode("study", { from_code_id: child.code_id, to_code_id: category.code_id }))
+    .rejects.toThrow("non-codable");
+  const proposal = store.addStagingItem({
+    project_slug: "study", source_id, kind: "code_suggestion", suggested_code_id: category.code_id,
+    agent: "trial", rationale: "Example", force: true, target: { inline_target: { kind: "whole_source" } },
+  });
+  await expect(store.decideStagingItem("study", proposal.staging_id, { action: "approve" })).rejects.toThrow("non-codable");
+  await expect(store.decideStagingItem("study", proposal.staging_id, {
+    action: "reassign", confirmed_code_id: category.code_id,
+  })).rejects.toThrow("non-codable");
+  await expect(store.importFromSnapshot("study", { snapshot_id: saved.snapshot_id, conflict_policy: "overwrite" }))
+    .rejects.toThrow("non-codable");
+  await store.importFromSnapshot("study", { snapshot_id: saved.snapshot_id });
+  const conflict = store.listStagingItems("study").find((item) => item.kind === "merge_conflict")!;
+  await expect(store.decideStagingItem("study", conflict.staging_id, { action: "approve" })).rejects.toThrow("non-codable");
+  expect(store.listQuotations("study")).toMatchObject([{ target: { exact: "second answer" } }]);
+  expect(store.listCodings("study")).toMatchObject([{ code_ids: [child.code_id] }]);
+  expect(store.listCalibrationEvents("study")).toEqual([]);
+  await command("code", "rename", category.code_id, "--is-codable", "true");
+  await store.decideStagingItem("study", conflict.staging_id, { action: "approve" });
+  expect(store.listCodings("study")[0].code_ids).toEqual([category.code_id]);
+  expect(await responseJson(await request("export-qdpx", { response: "report" })))
+    .toMatchObject({ staging_count: 2, calibration_count: 1 });
 }), 30000);

@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
+import { pipeline } from "node:stream/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -16,7 +17,7 @@ import {
   scanFolderForImportables,
   type DiscoveredSession,
 } from "@tracecraft/adapters";
-import { exportProjectHtml, exportQdc, exportQdpx, StoreError, type Coding, type OpenFields, type Quotation, type WorkspaceStore } from "@tracecraft/core";
+import { exportProjectHtml, exportQdc, prepareQdpx, previewQdpx, qdcFields, StoreError, type Coding, type OpenFields, type Quotation, type WorkspaceStore } from "@tracecraft/core";
 import {
   choice, codeIds, errorPayload, evalMethods, exemplarRoles, findCriterion, InputError, integer, memoScopes,
   object, projectSlug, quotation, required, reviewStates, sourceBlocks, sourceUpdatePolicies, splitQuotationInput, stagingStates,
@@ -223,7 +224,13 @@ async function api(
 
   if (resource === "import-qdc" && !id && method === "POST") {
     const input = await body(req);
-    json(res, 200, await store.importQdc(project, required(input.xml, "QDC XML")));
+    if (input.dry_run !== undefined && typeof input.dry_run !== "boolean") {
+      throw new InputError("dry_run must be a boolean.");
+    }
+    json(res, 200, await store.importQdc(project, required(input.xml, "QDC XML"), {
+      dry_run: input.dry_run,
+      overwrite_fields: texts(input.overwrite_fields, "Overwrite fields")?.map((field) => choice(field, qdcFields, "QDC field")),
+    }));
     return;
   }
   if (resource === "export-qdc" && !id && method === "POST") {
@@ -238,18 +245,24 @@ async function api(
   if (resource === "export-qdpx" && !id && method === "POST") {
     const input = hasBody(req) ? await body(req) : {};
     const encoding = input.line_endings === undefined ? undefined : choice(input.line_endings, ["lf", "crlf"], "Line endings");
-    const response = input.response === undefined ? "file" : choice(input.response, ["file", "json"], "Response");
-    const { bytes, report } = await exportQdpx(store, project, {
-      source_ids: texts(input.sources, "Sources"), code_ids: texts(input.codes, "Codes"), line_endings: encoding,
-    });
+    const response = input.response === undefined ? "file" : choice(input.response, ["file", "report", "json"], "Response");
+    const options = {
+      source_ids: texts(input.source_ids ?? input.sources, "Sources"),
+      code_ids: texts(input.code_ids ?? input.codes, "Codes"), line_endings: encoding,
+    };
+    if (response === "report") {
+      json(res, 200, await previewQdpx(store, project, options));
+      return;
+    }
+    const prepared = await prepareQdpx(store, project, options);
     if (response === "json") {
-      json(res, 200, { report, content_base64: bytes.toString("base64") });
+      json(res, 200, { report: prepared.report, content_base64: (await prepared.bytes()).toString("base64") });
     } else {
       res.writeHead(200, {
-        "Content-Type": "application/zip", "Cache-Control": "no-store", "Content-Length": bytes.length,
+        "Content-Type": "application/zip", "Cache-Control": "no-store",
         "Content-Disposition": 'attachment; filename="project.qdpx"',
       });
-      res.end(bytes);
+      await pipeline(prepared.stream(), res);
     }
     return;
   }
@@ -707,7 +720,11 @@ async function api(
       if (input.needs_review !== undefined && typeof input.needs_review !== "boolean") {
         throw new InputError("needs_review must be a boolean.");
       }
+      if (input.is_codable !== undefined && typeof input.is_codable !== "boolean") {
+        throw new InputError("is_codable must be a boolean.");
+      }
       json(res, 200, await store.renameCode(project, id, {
+        is_codable: input.is_codable,
         ...codeOptions(input),
         name: text(input.name),
         needs_review: input.needs_review,

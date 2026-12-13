@@ -356,6 +356,8 @@ export interface ImportSnapshotResult {
   snapshot: SnapshotMeta;
   backup: SnapshotMeta;
   imported_codes: number;
+  imported_memos: number;
+  imported_exemplars: number;
   imported_codings: number;
   overwritten_codings: number;
   skipped_identical: number;
