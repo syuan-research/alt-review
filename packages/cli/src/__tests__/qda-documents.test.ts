@@ -7,6 +7,8 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
+import { decodePdf, ensurePdfLayout } from "@tracecraft/adapters";
+import { selectionTarget, targetState, projectedRanges, displayRanges } from "@tracecraft/core/evidence";
 import { buildTextSpanAnchor, WorkspaceStore, type NormalizedBlock } from "@tracecraft/core";
 import JSZip from "jszip";
 import { expect, it, vi } from "vitest";
@@ -25,6 +27,7 @@ const cli = fileURLToPath(new URL("../../dist/main.js", import.meta.url));
 async function workspace(run: (context: {
   root: string;
   store: WorkspaceStore;
+  url: string;
   request: (route: string, data?: object) => Promise<Response>;
   command: (...args: string[]) => Promise<any>;
 }) => Promise<void>) {
@@ -32,7 +35,7 @@ async function workspace(run: (context: {
   const dataRoot = path.join(root, "data");
   const indexPath = path.join(root, "index.sqlite");
   const store = new WorkspaceStore({ dataRoot, indexPath });
-  const server = createTracecraftServer(store);
+  const server = createTracecraftServer(store, root);
   try {
     await store.initProject("Study");
     await new Promise<void>((resolve, reject) => {
@@ -49,7 +52,7 @@ async function workspace(run: (context: {
       ], { env: Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(onedrive|tracecraft_)/i.test(key))) });
       return JSON.parse(stdout);
     };
-    await run({ root, store, request, command });
+    await run({ root, store, request, command, url });
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     store.close();
@@ -551,3 +554,206 @@ it("rejects direct category assignment before changing evidence or accepting pro
   expect(await responseJson(await request("export-qdpx", { response: "report" })))
     .toMatchObject({ staging_count: 2, calibration_count: 1 });
 }), 30000);
+
+it("maps explicit projection seams and retains disjoint repeated cells through migration and split", async () =>
+  workspace(async ({ store, request }) => {
+    const content = "neigh-\nbourhoods  Yes  No  Yes  No  Yes";
+    const block: NormalizedBlock = { block_id: "page-1", content, turn_idx: 1, role: "user", kind: "message", fields: { page_number: 1 } };
+    const range = (start_offset: number, end_offset: number) => ({ block_id: block.block_id, start_offset, end_offset });
+    const slices = [{ ...range(0, 5), display_start: 0, display_end: 5 }, { ...range(7, 16), display_start: 5, display_end: 14 }];
+    const selected = projectedRanges(slices, 0, 14);
+    const seam = { ...range(5, 7), bridgeable: true };
+    expect(selectionTarget([block], selected, [seam])).toMatchObject({ kind: "text_span", exact: "neigh-\nbourhoods" });
+    expect(selectionTarget([block], selected).kind).toBe("multi_span");
+    expect(selectionTarget([block], [range(0, 5)], [seam])).toMatchObject({ exact: "neigh" });
+    expect(displayRanges(slices, range(3, 9))).toEqual([{ start: 3, end: 5 }, { start: 5, end: 7 }]);
+    const ranges = [...content.matchAll(/Yes/g)].map(m => range(m.index!, m.index! + 3));
+    const target = selectionTarget([block], ranges);
+    if (target.kind !== "multi_span") throw Error("Expected disjoint cells");
+    const { meta } = await store.saveImportedSource({ project_slug: "study", title: "Cells", harness: "pdf",
+      source_identity_kind: "content", blocks: [block] });
+    const code = await store.addCode("study", { name: "Cell" });
+    const input = { source_id: meta.source_id, code_ids: [code.code_id] };
+    const [a, b] = target.segments;
+    for (const segments of [[a, a], [b, a], [a, span(block, "es  No")]]) {
+      await expect(store.upsertCoding("study", { ...input, target: { kind: "multi_span", segments } })).rejects.toMatchObject({ code: "INVALID_INPUT" });
+    }
+    await store.upsertCoding("study", { ...input, target });
+    const revised = await store.forkMigrateSourceBlocks("study", meta.source_id, {
+      blocks: [{ ...block, content: content + " end" }], trash_old_source: false,
+    });
+    const [q] = store.getSourceDetail("study", revised.meta.source_id).quotations;
+    expect(q.evidence).toMatchObject({ completeness: "complete", located_segments: ranges });
+    const split = await responseJson(await request("quotations/" + q.quotation_id + "/split", { split_before_segment_index: 2 }));
+    expect(split.left.evidence.located_segments).toEqual(ranges.slice(0, 2));
+    expect(split.right.evidence.located_segments).toEqual(ranges.slice(2));
+    await store.undoSplitQuotation("study", split.undo_record);
+    const lost = await store.forkMigrateSourceBlocks("study", revised.meta.source_id, {
+      blocks: [{ ...block, content: content.replace("Yes  No  Yes", "Yes") }, { ...block, block_id: "page-2", content: "Unrelated" }],
+    });
+    const partial = store.getSourceDetail("study", lost.meta.source_id).quotations[0];
+    expect(partial.evidence?.completeness).toBe("partial");
+    expect(partial.evidence?.located_segments.every(r => r.block_id === "page-1")).toBe(true);
+    const halves = await store.splitQuotation("study", partial.quotation_id, { split_before_segment_index: 1 });
+    expect(halves.left.evidence?.completeness).toBe("partial");
+    expect(halves.right.evidence?.completeness).toBe("complete");
+  }));
+
+it("keeps legacy text immutable, rebuilds once, and upgrades from the archive in tagged or geometric order", async () =>
+  workspace(async ({ root, store, request, command }) => {
+    const tagged = await decodePdf("tagged.pdf", syntheticPdf({ tagged: true }));
+    expect(tagged.blocks[1].content).toBe("First tagged\nSecond tagged");
+    expect(tagged.pdf_layout.pages[1].runs[0]).toMatchObject({ role: "H1", structure_order: 0 });
+    const raw = syntheticPdf({ paper: true }), file = path.join(root, "paper.pdf");
+    const legacy = await decodePdf(file, raw, "legacy-v1");
+    const { raw_sha256, page_count, pages } = legacy.pdf_layout;
+    const archived_path = "raw-library/paper.pdf";
+    await fs.mkdir(path.join(store.dataRoot, "raw-library"), { recursive: true });
+    await fs.writeFile(path.join(store.dataRoot, archived_path), raw);
+    await fs.writeFile(file, raw);
+    const { meta } = await store.saveImportedSource({ ...legacy, project_slug: "study",
+      raw_document_version: raw_sha256, raw_ref: { path: archived_path, archived_path, sha256: raw_sha256, original_path: file },
+      pdf_layout: { version: 1, raw_sha256, page_count, pages },
+    });
+    const id = meta.source_id;
+    const blocks = store.getSourceBlocks("study", id);
+    const code = await store.addCode("study", { name: "Original" });
+    await store.upsertCoding("study", { source_id: id, code_ids: [code.code_id], target: {
+      kind: "pdf_region", raw_sha256, block_id: "page-1", page_number: 1, rect_pt: { x: 1, y: 1, width: 40, height: 50 },
+    } });
+    const saved = await responseJson(await request("import", { path: file }));
+    expect(saved).toMatchObject({ action: "unchanged", meta: { source_id: id } });
+    const publish = vi.spyOn(store, "publishPdfLayout");
+    const layouts = await Promise.all(Array.from({ length: 4 }, () => ensurePdfLayout(store, "study", id)));
+    expect(publish).toHaveBeenCalledTimes(1);
+    const layout = layouts[0];
+    expect(layout).toMatchObject({ canonical_version: "legacy-v1", layout_version: 2, raw_sha256 });
+    expect(layout.pages[0]).toMatchObject({ view_box: [0, 0, 612, 792], user_unit: 1, mapping_status: "exact" });
+    expect(layout.pages[0].runs[0]).toMatchObject({ item_index: 0, item_start: 0, dir: "ltr", hasEOL: expect.any(Boolean),
+      vertical: false, font_size_pt: 12, transform: expect.any(Array), font_name: expect.any(String) });
+    expect(layout.pages[0].synthetic[0].kind).toBe("newline");
+    expect(store.getSourceBlocks("study", id)).toEqual(blocks);
+    const another = await responseJson(await request("import", { path: file, on_duplicate: "as_new" }));
+    expect(another.meta.source_id).not.toBe(id);
+    await fs.unlink(file);
+    const next = await command("source", "fork-upgrade-pdf", id);
+    expect(next.meta.canonical_version).toBe("band-v2");
+    const upgraded = store.getSourceDetail("study", next.meta.source_id);
+    expect(upgraded.quotations[0].evidence?.matched).toBe(true);
+    const text = upgraded.blocks[1].content;
+    expect(text).not.toBe(blocks[1].content);
+    expect(text).toContain("First left\nSecond left\nFirst right\nSecond right");
+    expect(text).toContain("R0C0 R0C1 R0C2 R0C3 R0C4 R0C5 R0C6 R0C7\nR1C0");
+    expect(text).toContain("Bottom left A\nBottom left B\nBottom right A\nBottom right B");
+    const partial = await store.saveImportedSource({ ...legacy, project_slug: "study", as_new: true,
+      blocks: [blocks[0], { ...blocks[1], content: "Older extraction" }], raw_document_version: raw_sha256,
+      raw_ref: meta.raw_ref, pdf_layout: { version: 1, page_count, raw_sha256, pages },
+    });
+    const degraded = await ensurePdfLayout(store, "study", partial.meta.source_id);
+    expect(degraded.pages.map(p => p.mapping_status)).toEqual(["exact", "degraded"]);
+    expect(degraded.pages[1].runs).toEqual([]);
+  }), 30000);
+
+it("binds region evidence to the original and guards snapshot approval, Undo and blind reads", async () =>
+  workspace(async ({ store, root, url, request, command }) => {
+    const file = path.join(root, "scan.pdf");
+    await fs.writeFile(file, syntheticPdf({ blankMiddle: true }));
+    const { meta } = await responseJson(await request("import", { path: file }));
+    const code = await store.addCode("study", { name: "Diagram" });
+    const rect_pt = { x: 10.25, y: 36, width: 170, height: 80 };
+    const target = { kind: "pdf_region" as const, page_number: 2, block_id: "page-2", rect_pt,
+      raw_sha256: meta.raw_ref.sha256, excerpt: "Research label" };
+    const input = { source_id: meta.source_id, code_ids: [code.code_id], memo: "Confidential diagram comment" };
+    for (const invalid of [{ ...target, raw_sha256: "old" }, { ...target, block_id: "page-1" },
+      { ...target, rect_pt: { ...rect_pt, width: 650 } }]) {
+      await expect(store.upsertCoding("study", { ...input, target: invalid })).rejects.toMatchObject({ code: "INVALID_INPUT" });
+      expect(() => store.addStagingItem({ project_slug: "study", source_id: meta.source_id, force: true,
+        kind: "exemplar_proposal", role: "typical", code_id: code.code_id, agent: "test", rationale: "Diagram",
+        target: { inline_target: invalid } })).toThrow();
+    }
+    const { quotation, coding } = await store.upsertCoding("study", { ...input, target });
+    const qid = quotation.quotation_id;
+    expect(await command("quotation", "show", qid, "--blind")).toEqual({ page_number: 2, rect_pt, matched: true });
+    expect((await request("quotations/" + qid + "/split", { split_offset: 1 })).status).toBe(400);
+    const key = await store.upsertExemplar("study", { code_id: code.code_id, quotation_id: qid, role: "typical" });
+    const trimmed = await store.updateQuotationTarget("study", qid, { ...target, rect_pt: { ...rect_pt, x: 12 } });
+    expect(trimmed.quotation_id).toBe(qid);
+    expect(store.listExemplars("study")).toEqual([key]);
+    expect(store.listCodings("study")).toEqual([coding]);
+    const result = await responseJson(await request("export-qdpx", { response: "json" }));
+    expect(result.report.unexported).toMatchObject([{ quotation_id: qid, reason: "pdf_region_unsupported" }]);
+    expect(result.report.memo_relinked).toMatchObject([{ quotation_id: qid }]);
+    const zip = await JSZip.loadAsync(Buffer.from(result.content_base64, "base64"));
+    expect((await Promise.all(zip.file(/\.txt$/).map(f => f.async("string")))).join(" ")).toContain(input.memo);
+
+    await fs.writeFile(file, syntheticPdf({ blankMiddle: true, shift: 4 }));
+    const next = await responseJson(await request("import", { path: file, target_source_id: meta.source_id, update_policy: "fork_migrate" }));
+    const id = next.meta.source_id;
+    const read = () => store.getSourceDetail("study", id).quotations[0];
+    const lost = read();
+    expect(lost.evidence?.completeness).toBe("unmatched");
+    expect((await command("quotation", "show", lost.quotation_id, "--blind")).matched).toBe(false);
+    const { snapshot_id } = await store.saveSnapshot("study", { name: "Needs review" });
+    const patch = (body: object) => fetch(url + "quotations/" + lost.quotation_id + "/target", {
+      method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    });
+    const current = { ...target, raw_sha256: next.meta.raw_ref.sha256 };
+    const confirmed = await responseJson(await patch({ target: current, expected: targetState(lost) }));
+    const undo = { expected: targetState(confirmed), restore: targetState(lost) };
+    expect((await patch(undo)).status).toBe(200);
+    expect(targetState(read())).toEqual(targetState(lost));
+    expect((await patch(undo)).status).toBe(409);
+    const confirm = () => store.updateQuotationTarget("study", lost.quotation_id, current);
+    await confirm();
+    const stage = async () => {
+      await store.importFromSnapshot("study", { snapshot_id, source_ids: [id], conflict_policy: "stage" });
+      return store.listStagingItems("study", { source_id: id, status: "pending" }).at(-1)!.staging_id;
+    };
+    const proposal = await stage();
+    await store.decideStagingItem("study", proposal, { action: "approve" });
+    expect(targetState(read())).toEqual(targetState(lost));
+    await store.retractCalibration("study", proposal);
+    expect(targetState(read())).toEqual(targetState(confirmed));
+    const stale = await stage();
+    await store.updateQuotationTarget("study", lost.quotation_id, { ...current, excerpt: "Edited later" });
+    await expect(store.decideStagingItem("study", stale, { action: "approve" })).rejects.toMatchObject({ code: "CONFLICT" });
+    await store.importFromSnapshot("study", { snapshot_id, source_ids: [id], conflict_policy: "overwrite" });
+    expect(targetState(read())).toEqual(targetState(lost));
+    // A reviewed original can also have an unchanged rectangle and a pending flag.
+    const valid = await confirm();
+    const pending = { ...targetState(valid), migration_needs_reanchor: true };
+    await store.updateQuotationTarget("study", valid.quotation_id, current, { expected: targetState(valid), restore: pending });
+    const before = await store.saveSnapshot("study", { name: "Same coordinates" });
+    await confirm();
+    expect(read().evidence?.completeness).toBe("complete");
+    expect(store.diffSnapshots("study", before.snapshot_id).quotations.modified).toHaveLength(1);
+  }), 30000);
+
+it("serves verified single PDF byte ranges, handles cancellation and serves module and WASM assets", async () =>
+  workspace(async ({ root, url, request, store }) => {
+    const file = path.join(root, "read.pdf"), raw = syntheticPdf({ padding: 256 * 1024 });
+    await fs.writeFile(file, raw);
+    const { meta } = await responseJson(await request("import", { path: file }));
+    const original = url + "sources/" + meta.source_id + "/original";
+    const head = await fetch(original, { method: "HEAD" });
+    expect(head.headers.get("content-length")).toBe(String(raw.length));
+    expect(head.headers.get("content-encoding")).toBe("identity");
+    expect(head.headers.get("accept-ranges")).toBe("bytes");
+    for (const [range, start, end] of [["bytes=3-20", 3, 20], ["bytes=-15", raw.length - 15, raw.length - 1],
+      ["bytes=" + (raw.length - 16) + "-", raw.length - 16, raw.length - 1]] as const) {
+      const res = await fetch(original, { headers: { range } });
+      expect(res.status).toBe(206);
+      expect(res.headers.get("content-range")).toBe("bytes " + start + "-" + end + "/" + raw.length);
+      expect(Buffer.from(await res.arrayBuffer())).toEqual(raw.subarray(start, end + 1));
+    }
+    const bad = await fetch(original, { headers: { range: "bytes=" + raw.length + "-" } });
+    expect(bad.status).toBe(416);
+    expect(bad.headers.get("content-range")).toBe("bytes */" + raw.length);
+    await (await fetch(original)).body!.cancel();
+    for (const [name, mime] of [["worker.mjs", "text/javascript"], ["decode.wasm", "application/wasm"]]) {
+      await fs.writeFile(path.join(root, name), "fixture");
+      expect((await fetch(new URL("/" + name, url))).headers.get("content-type")).toBe(mime);
+    }
+    await fs.writeFile(store.getArchivedSourceFile("study", meta.source_id), "different original");
+    expect((await fetch(original, { headers: { range: "bytes=0-5" } })).status).toBe(409);
+  }));

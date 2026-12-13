@@ -51,10 +51,14 @@ const ROLE_LABELS: Record<CodeExemplar["role"], string> = {
 
 function quotationPreviewText(q: Quotation | undefined): string {
   if (!q) return "（片段缺失）";
-  if (q.target.kind === "text_span") return `「${q.target.exact}」`;
-  if (q.target.kind === "multi_span") return `「${q.target.segments.map((s) => s.exact).join(" … ")}」`;
-  if (q.target.kind === "whole_source") return "[整篇/整条]";
-  return `[块区间 ${q.target.start_block_id}..${q.target.end_block_id}]`;
+  const t = q.target;
+  switch (t.kind) {
+    case "pdf_region": return `PDF p.${t.page_number} · ${t.excerpt || "区域"}`;
+    case "text_span": return `「${t.exact}」`;
+    case "multi_span": return `「${t.segments.map(s => s.exact).join(" … ")}」`;
+    case "whole_source": return "[整篇/整条]";
+    case "block_range": return `[块区间 ${t.start_block_id}..${t.end_block_id}]`;
+  }
 }
 
 function collectDescendantCodeIds(codes: readonly CodeNode[], rootId: string): Set<string> {

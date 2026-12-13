@@ -562,7 +562,9 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
                   splitBeforeBlockId
                 ) {
                   await onSplitQuotation(quotation.quotation_id, {
-                    split_before_block_id: splitBeforeBlockId,
+                    ...(quotation.target.kind === "multi_span"
+                      ? { split_before_segment_index: Number(splitBeforeBlockId) }
+                      : { split_before_block_id: splitBeforeBlockId }),
                     coding_policy: splitPolicy,
                   });
                 }
@@ -608,7 +610,9 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
                     const target = quotation.target;
                     let candidates: string[] = [];
                     if (target.kind === "multi_span") {
-                      candidates = target.segments.slice(1).map((s) => s.block_id);
+                      return target.segments.slice(1).map((s, i) => (
+                        <option key={i} value={i + 1}>#{i + 2} · {s.exact.slice(0, 32)}</option>
+                      ));
                     } else if (target.kind === "block_range") {
                       const ids = Array.from(blockToTurn.keys());
                       const sIdx = ids.indexOf(target.start_block_id);
@@ -652,7 +656,7 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
             draggable
             onDragStart={(e) => {
               const firstBlockId =
-                quotation.target.kind === "text_span"
+                quotation.target.kind === "text_span" || quotation.target.kind === "pdf_region"
                   ? quotation.target.block_id
                   : quotation.target.kind === "multi_span"
                     ? quotation.target.segments[0]?.block_id
@@ -766,7 +770,7 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
                           setSplitIdx(Math.floor(validTextSplitOffsets.length / 2));
                         } else if (quotation.target.kind === "multi_span") {
                           if (quotation.target.segments[1]) {
-                            setSplitBeforeBlockId(quotation.target.segments[1].block_id);
+                            setSplitBeforeBlockId("1");
                           }
                         } else if (quotation.target.kind === "block_range") {
                           const ids = Array.from(blockToTurn.keys());
@@ -931,7 +935,7 @@ interface BlockViewProps {
   loadingFull?: boolean;
   onLoadFullBlock: (blockId: string) => void;
   spanQuotations: ProjectedBlockSpan[];
-  pendingSpan: TextSpanTarget | null;
+  pendingSpan: TextSpanTarget[];
   activeQuotationId: string | null;
   codeLabelMode: CodeLabelDisplayMode;
   quotationMetaMap?: Map<string, QuotationHighlightMeta>;
@@ -1513,26 +1517,18 @@ export const TurnRow: React.FC<TurnRowProps> = React.memo(
                   disableResize: false,
                 });
               } else if (q.target.kind === "multi_span") {
-                const segIdx = q.target.segments.findIndex((s) => s.block_id === blk.block_id);
-                if (segIdx >= 0) {
+                const { segments } = q.target;
+                segments.forEach((segment, i) => {
+                  if (segment.block_id !== blk.block_id) return;
                   spanQs.push({
-                    quotation_id: q.quotation_id,
-                    target: q.target.segments[segIdx],
-                    anchor: q.segment_anchors?.[segIdx] ?? q.anchor,
-                    showEndingBadges: segIdx === q.target.segments.length - 1,
-                    disableResize: true,
+                    quotation_id: q.quotation_id, target: segment, anchor: q.segment_anchors?.[i] ?? q.anchor,
+                    showEndingBadges: i === segments.length - 1, disableResize: true,
                   });
-                }
+                });
               }
             }
-            const blockPending =
-              pendingSpan?.kind === "text_span"
-                ? pendingSpan.block_id === blk.block_id
-                  ? pendingSpan
-                  : null
-                : pendingSpan?.kind === "multi_span"
-                  ? (pendingSpan.segments.find((s) => s.block_id === blk.block_id) ?? null)
-                  : null;
+            const blockPending = (pendingSpan?.kind === "multi_span" ? pendingSpan.segments : pendingSpan ? [pendingSpan] : [])
+              .filter(s => s.block_id === blk.block_id);
             return (
               <BlockView
                 key={blk.block_id}

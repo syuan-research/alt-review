@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  checkSourceUpdates,
+  checkSourceUpdates, ensurePdfLayout, upgradePdfSource,
   decodeMarkdownText,
   discoverLocalSessions,
   importPathIntoStore,
@@ -17,7 +17,7 @@ import {
   scanFolderForImportables,
   type DiscoveredSession,
 } from "@tracecraft/adapters";
-import { exportProjectHtml, exportQdc, prepareQdpx, previewQdpx, qdcFields, StoreError, type Coding, type OpenFields, type Quotation, type WorkspaceStore } from "@tracecraft/core";
+import { exportProjectHtml, exportQdc, prepareQdpx, previewQdpx, qdcFields, StoreError, type Coding, type OpenFields, type Quotation, type WorkspaceStore, type TargetState } from "@tracecraft/core";
 import {
   choice, codeIds, errorPayload, evalMethods, exemplarRoles, findCriterion, InputError, integer, memoScopes,
   object, projectSlug, quotation, required, reviewStates, sourceBlocks, sourceUpdatePolicies, splitQuotationInput, stagingStates,
@@ -30,6 +30,8 @@ import { AgentError } from "./agent-bridge/types.js";
 
 const webDist = fileURLToPath(new URL("../../web/dist/", import.meta.url));
 const mimeTypes: Record<string, string> = {
+  ".mjs": "text/javascript",
+  ".wasm": "application/wasm",
   ".html": "text/html; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
@@ -149,6 +151,25 @@ function safeRelativeUploadPath(raw: string): string {
   const parts = normalized.split("/").filter((seg) => seg && seg !== "." && seg !== "..");
   if (parts.length === 0) throw new InputError("Invalid uploaded filename.");
   return parts.join(path.sep);
+}
+
+function byteRange(header: string, size: number) {
+  const match = /^bytes=(\d*)-(\d*)$/i.exec(header.trim());
+  if (!match || (!match[1] && !match[2])) return null;
+  const start = match[1] ? Number(match[1]) : Math.max(0, size - Number(match[2]));
+  const end = match[1] && match[2] ? Math.min(size - 1, Number(match[2])) : size - 1;
+  return start <= end && start < size ? { start, end } : null;
+}
+
+function parseTargetState(raw: unknown): TargetState | undefined {
+  if (raw === undefined) return;
+  const state = object(raw, "Quotation evidence");
+  const target = object(state.target, "Quotation target");
+  if (typeof state.migration_needs_reanchor !== "boolean" ||
+      !Array.isArray(state.migration_unmatched_segments) || !state.migration_unmatched_segments.every(s => typeof s === "string"))
+    throw new InputError("Invalid quotation migration state.");
+  return { target: target as unknown as Quotation["target"], migration_needs_reanchor: state.migration_needs_reanchor,
+    migration_unmatched_segments: state.migration_unmatched_segments };
 }
 
 async function staticAsset(req: IncomingMessage, res: ServerResponse, root: string, pathname: string): Promise<void> {
@@ -551,28 +572,39 @@ async function api(
   if (resource === "sources" && id) {
     const source = sourceId(id);
     if (method === "GET" && operation === "pdf-layout") {
-      json(res, 200, store.getSourcePdfLayout(project, source));
+      json(res, 200, await ensurePdfLayout(store, project, source));
+      return;
+    }
+    if (method === "POST" && operation === "fork-upgrade-pdf") {
+      json(res, 200, await upgradePdfSource(store, project, source));
       return;
     }
     if ((method === "GET" || method === "HEAD") && operation === "original") {
-      const file = store.getArchivedSourceFile(project, source);
+      const file = await store.verifiedOriginal(project, source);
+      if (res.destroyed) return;
       const stat = fs.statSync(file);
       const ext = path.extname(file).toLowerCase();
-      res.writeHead(200, {
+      const range = req.headers.range === undefined ? undefined : byteRange(req.headers.range, stat.size);
+      res.setHeader("Accept-Ranges", "bytes");
+      res.setHeader("Content-Encoding", "identity");
+      if (range === null) {
+        res.writeHead(416, { "Content-Range": "bytes */" + stat.size, "Content-Length": 0 });
+        res.end();
+        return;
+      }
+      if (range) res.setHeader("Content-Range", "bytes " + range.start + "-" + range.end + "/" + stat.size);
+      res.writeHead(range ? 206 : 200, {
         "Content-Type": ext === ".pdf" ? "application/pdf"
           : ext === ".docx" ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
           : "application/octet-stream",
         "Content-Disposition": "attachment",
-        "Content-Length": stat.size,
+        "Content-Length": range ? range.end - range.start + 1 : stat.size,
         "Cache-Control": "no-store",
       });
       if (method === "HEAD") {
         res.end();
       } else {
-        const stream = fs.createReadStream(file);
-        stream.on("error", (error) => res.destroy(error));
-        res.once("close", () => stream.destroy());
-        stream.pipe(res);
+        await pipeline(fs.createReadStream(file, range), res);
       }
       return;
     }
@@ -654,14 +686,15 @@ async function api(
     const input = await body(req);
     const quote = store.listQuotations(project).find((q) => q.quotation_id === id);
     if (!quote) throw new InputError("Quotation not found.", 404);
-    const target = quotation(input.target ?? input, sourceBlocks(store, project, quote.source_id));
-    json(res, 200, await store.updateQuotationTarget(project, id, target));
+    const expected = parseTargetState(input.expected), restore = parseTargetState(input.restore);
+    const target = restore?.target ?? quotation(input.target ?? input, sourceBlocks(store, project, quote.source_id));
+    json(res, 200, await store.updateQuotationTarget(project, id, target, { expected, restore }));
     return;
   }
   if (resource === "quotations" && id && operation === "split" && method === "POST") {
     const input = await body(req);
     json(res, 200, await store.splitQuotation(project, id,
-      splitQuotationInput(input.split_offset, input.split_before_block_id, input.coding_policy)));
+      splitQuotationInput(input.split_offset, input.split_before_block_id, input.coding_policy, input.split_before_segment_index)));
     return;
   }
   if (resource === "quotations" && id && operation === "undo-split" && method === "POST") {
@@ -677,6 +710,8 @@ async function api(
       coding: rawCoding as never,
       right_quotation_id: rightQuotationId,
       ...(typeof input.split_updated_at === "string" ? { split_updated_at: input.split_updated_at } : {}),
+      left_state: parseTargetState(input.left_state),
+      right_state: parseTargetState(input.right_state),
       ...(input.left_target && typeof input.left_target === "object" ? { left_target: input.left_target as never } : {}),
       ...(input.right_target && typeof input.right_target === "object" ? { right_target: input.right_target as never } : {}),
       ...(input.right_coding_id !== undefined ? { right_coding_id: input.right_coding_id as string | null } : {}),
@@ -869,7 +904,8 @@ async function api(
         const quote = object(input.quotation, "Quotation");
         if (quote.source_id !== source || quote.quotation_id !== coding.quotation_id) throw new InputError("Quotation does not match the Coding.");
         restoredQuote = {
-          quotation_id: coding.quotation_id, source_id: source, target: quotation(quote.target, blocks),
+          quotation_id: coding.quotation_id, source_id: source, target: openFields(quote.fields)?.migration_needs_reanchor === true
+            ? quote.target as Quotation["target"] : quotation(quote.target, blocks),
           origin_mark_id: text(quote.origin_mark_id ?? undefined),
           created_at: required(quote.created_at, "Quotation creation time"),
           updated_at: required(quote.updated_at, "Quotation update time"),

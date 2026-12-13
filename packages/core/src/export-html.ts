@@ -289,8 +289,11 @@ const script = String.raw`
       const show = !!(tags || memo || quote.quotation_id === focus);
       if (!show && quote.evidence.matched) continue;
       const note = element("div", [tags, memo].filter(Boolean).join("\n") || "Quotation", "note");
+      if (quote.target.kind === "pdf_region") {
+        note.append(element("p", "PDF p." + quote.target.page_number + " · " + (quote.target.excerpt || "Region")));
+      }
       if (!quote.evidence.matched) {
-        const warning = quote.evidence.located_segments.length ? "Partially located — needs review" : "Location needs review";
+        const warning = quote.evidence.completeness === "partial" ? "Partially located — needs review" : "Location needs review";
         const missing = quote.evidence.missing_excerpts.join(" · ");
         note.append(element("p", missing ? warning + ": " + missing : warning, "unavailable"));
       }
@@ -312,7 +315,7 @@ const script = String.raw`
       if (quote.quotation_id !== focus && !matchedCases.has(quote.quotation_id) &&
           (!quote.coding || (branch && !quote.coding.code_ids.some(id => branch.has(id))))) continue;
       const target = quote.target;
-      const start = target.kind === "text_span" ? positions.get(target.block_id)
+      const start = target.kind === "text_span" || target.kind === "pdf_region" ? positions.get(target.block_id)
         : target.kind === "multi_span" ? positions.get(target.segments[0]?.block_id)
         : target.kind === "block_range" ? positions.get(target.start_block_id) : undefined;
       const key = start ?? -1;

@@ -24,6 +24,7 @@ import {
   extractMultiBlockSelectionTarget,
   groupBlocksByTurn,
   isDocumentSource,
+  targetFirstTurn,
   targetTouchesTurn,
   type UndoEntry,
 } from "../utils.js";
@@ -193,9 +194,7 @@ const DualTracePane: React.FC<DualTracePaneProps> = ({
     if (jumpRequest.blockId) targetTurn = blockToTurn.get(jumpRequest.blockId);
     if (targetTurn === undefined) {
       const q = quotationMap.get(jumpRequest.quotationId);
-      if (q?.target.kind === "text_span") targetTurn = blockToTurn.get(q.target.block_id);
-      else if (q?.target.kind === "multi_span") targetTurn = blockToTurn.get(q.target.segments[0]?.block_id ?? "");
-      else if (q?.target.kind === "block_range") targetTurn = blockToTurn.get(q.target.start_block_id);
+      targetTurn = targetFirstTurn(q?.target, blockToTurn) ?? undefined;
     }
     if (targetTurn !== undefined) {
       setFocusedTurn(targetTurn);
@@ -402,16 +401,17 @@ const DualTracePane: React.FC<DualTracePaneProps> = ({
   const handleResizeQuotation = useCallback(
     async (quotationId: string, newTarget: TextSpanTarget) => {
       if (!sourceId) return;
-      const prevTarget = quotationMap.get(quotationId)?.target;
+      const prevQuote = quotationMap.get(quotationId);
+      const prevTarget = prevQuote?.target;
       try {
-        await api.updateQuotationTarget(projectSlug, quotationId, newTarget);
+        const applied = await api.updateQuotationTarget(projectSlug, quotationId, newTarget, prevQuote);
         if (prevTarget) {
           setUndoStack((s) => [
             ...s.slice(-19),
             {
               label: "拖拽调整高亮边界",
               undo: async () => {
-                await api.updateQuotationTarget(projectSlug, quotationId, prevTarget);
+                await api.updateQuotationTarget(projectSlug, quotationId, prevTarget, applied, prevQuote);
               },
             },
           ]);

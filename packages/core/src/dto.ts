@@ -1,4 +1,4 @@
-import type { QuotationEvidenceResolution } from "./quotation-evidence.js";
+import type { QuotationEvidenceResolution, TargetState } from "./quotation-evidence.js";
 /**
  * Shared REST & CLI DTO contract locked in `@tracecraft/core` so WP3 (CLI/HTTP)
  * and WP4 (Workbench UI) compile against one single truth.
@@ -74,8 +74,9 @@ export interface AnchoredQuotationDto extends Quotation {
 export const quotationSplitCodingPolicies = ["duplicate", "keep_left", "keep_right"] as const;
 
 export type SplitQuotationInput = (
-  | { split_offset: number; split_before_block_id?: never }
-  | { split_before_block_id: string; split_offset?: never }
+  | { split_offset: number; split_before_block_id?: never; split_before_segment_index?: never }
+  | { split_before_block_id: string; split_offset?: never; split_before_segment_index?: never }
+  | { split_before_segment_index: number; split_offset?: never; split_before_block_id?: never }
 ) & { coding_policy?: (typeof quotationSplitCodingPolicies)[number] };
 
 export interface SplitQuotationResult {
@@ -87,6 +88,8 @@ export interface SplitQuotationResult {
     coding: Coding | null;
     right_quotation_id: string;
     split_updated_at?: string;
+    left_state?: TargetState;
+    right_state?: TargetState;
     left_target?: QuotationTarget;
     right_target?: QuotationTarget;
     right_coding_id?: string | null;

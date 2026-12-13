@@ -21,7 +21,7 @@ interface QuotationRef {
 }
 
 interface UnexportedQuotation extends QuotationRef {
-  reason: "unresolved_anchor" | "no_text_selection";
+  reason: "unresolved_anchor" | "no_text_selection" | "pdf_region_unsupported";
   missing_excerpts?: string[];
   skipped_block_ids?: string[];
 }
@@ -319,6 +319,10 @@ async function projectQdpx(
           report.memo_relinked.push(ref);
         }
       };
+      if (quote.target.kind === "pdf_region") {
+        omit({ ...ref, reason: "pdf_region_unsupported" }, false);
+        continue;
+      }
       if (!evidence.matched) {
         omit({ ...ref, reason: "unresolved_anchor", missing_excerpts: evidence.missing_excerpts },
           evidence.located_segments.length > 0);

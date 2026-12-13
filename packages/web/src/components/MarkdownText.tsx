@@ -56,7 +56,7 @@ interface HighlightedTextProps {
   blockId?: string;
   text: string;
   quotations: Array<AnchoredQuotationDto | ProjectedBlockSpan>;
-  pendingSpan: TextSpanTarget | null;
+  pendingSpan: TextSpanTarget[];
   activeQuotationId: string | null;
   codeLabelMode?: CodeLabelDisplayMode;
   quotationMetaMap?: Map<string, QuotationHighlightMeta>;
@@ -701,8 +701,8 @@ export const MarkdownText: React.FC<HighlightedTextProps> = React.memo(
           unmatched.push(q);
         }
       }
-      if (pendingSpan) {
-        const loc = locateTextSpanInText(flatVisible, pendingSpan);
+      for (const segment of pendingSpan) {
+        const loc = locateTextSpanInText(flatVisible, segment);
         if (loc) {
           spans.push({
             start: loc.start,

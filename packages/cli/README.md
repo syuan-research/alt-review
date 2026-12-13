@@ -26,9 +26,19 @@ Import Markdown, UTF-8 or BOM-marked UTF-16 text, DOCX and PDF through the same 
 
 DOCX and PDF always keep the original in the raw library. `raw_ref.sha256` and `raw_document_version` identify its exact bytes. An edited binary file is a new version even when its extracted text is unchanged. Use `tracecraft import <path> --target-source <id> --update-policy fork_migrate` to carry annotations forward. For a browser upload there is no live original path to poll. Upload the new revision with the same target Source ID and policy. `--on-duplicate skip` skips an identical representation and any mark import, while `--on-duplicate as_new` creates a new Source like `--as-new`. The default `reuse` preserves the existing import behavior.
 
-- `tracecraft source original <id>` reports the archived path. Pass `--out <file>` to copy it to a new file. `GET /api/projects/:slug/sources/:id/original` streams the archived bytes.
+- `tracecraft source original <id>` reports the archived path. Pass `--out <file>` to copy it to a new file. `GET /api/projects/:slug/sources/:id/original` streams SHA-verified archived bytes. GET and HEAD accept one byte range (206 or 416). Verification is cached by file identity, size and modification/change times.
 - `tracecraft source pdf-layout <id>` and `GET /api/projects/:slug/sources/:id/pdf-layout` return the same versioned layout. The layout records page count, original SHA-256, each page's dimensions and rotation, and text runs with end-exclusive UTF-16 offsets into that page's block. Coordinates are unrotated, CropBox-relative PDF points with the origin at bottom left. Apply the page rotation for display. A page without extractable text has a placeholder block, an empty run list and `has_text_layer: false`. The Source lists those pages in `fields.scanned_pages`.
 - Source detail and annotations include additive Quotation `evidence` with completeness, located portions and missing excerpts. Existing `anchor` and `segment_anchors` remain available. Offline HTML uses the same completeness state. The browser-safe `@tracecraft/core/outline` entry point exports `buildOutlineMarks` for light refresh and `buildTurnOutline` for full projection.
+
+### PDF and selection contracts
+
+New PDF Sources use `band-v2`. Ordinary reimport of the same archived SHA keeps the original Source, including legacy reading order. To upgrade a legacy Source explicitly, use `tracecraft source fork-upgrade-pdf <id>` or `POST /api/projects/:slug/sources/:id/fork-upgrade-pdf`. This runs Fork & Migrate from the archived PDF, saves a rollback snapshot and trashes the previous Source. A Source already on band-v2 returns unchanged.
+
+Layout reads rebuild v1 sidecars without changing blocks. Check `layout_version`, `canonical_version`, `pdfjs_version`, `extractor_version` and `options_sha256`. An exact page binds `block_content_sha256` to the stored page. Its runs map canonical `[start_offset,end_offset)` to `[item_start,item_end)` in the PDF.js TextItem at `item_index` (count empty items, omit markers). Use the same getTextContent options (includeMarkedContent only for band-v2, disableNormalization false) and check actual text before painting. Generated spaces/newlines are in `synthetic`. A degraded page supports region coordinates but no exact text geometry. For original PDF coordinates, divide rect points by `user_unit` and add the lower-left `view_box` origin before applying PageViewport.
+
+The browser-safe `@tracecraft/core/evidence` exports `projectedRanges`, `displayRanges`, `selectionTarget`, anchor helpers and `resolveQuotationEvidence`. Pass ordered, disjoint UTF-16 ranges plus explicitly bridgeable soft seams. Evidence `completeness` (complete, partial, unmatched) stays independent of projection visibility. A `multi_span` can contain disjoint spans on the same page. Use `quotation split <project> <qid> --before-segment <index>` (zero-based first right segment). Historical missing excerpts stay on the left ID.
+
+HTTP targets and CLI JSON `--target` accept `{kind:"pdf_region",block_id:"page-2",page_number:2,rect_pt:{x,y,width,height},raw_sha256,excerpt?}`. Split is unsupported. A changed SHA requires manual confirmation against the new original. Blind reads expose only page number, rectangle and match status. QDPX reports these as `pdf_region_unsupported` and keeps the notes.
 
 ## REFI-QDA exchange
 
@@ -109,8 +119,8 @@ Project routes below are relative to `/api/projects/<project-slug>`. The global 
 | `GET /annotations?include_trashed=true` | Project-wide `{quotations, codings, exemplars}` (active sources by default) |
 | `DELETE /codings/<id>` | Returns removed `Coding` for Undo |
 | `POST /codings/restore` | `RestoreCodingRequest` → `Coding` |
-| `PATCH /quotations/<qid>/target` | `{target: QuotationTarget}` → `Quotation` |
-| `POST /quotations/<qid>/split` | `{split_offset, coding_policy?}` or `{split_before_block_id, coding_policy?}` → `{left, right, codings, undo_record}`. Both halves include their anchors. The undo record contains the original Quotation and Coding plus the new Quotation ID. |
+| `PATCH /quotations/<qid>/target` | `{target, expected?}` → `Quotation`. Undo sends `{restore, expected}`. Both states use `targetState(quotation)` from `@tracecraft/core/evidence`. Stale edits return 409. |
+| `POST /quotations/<qid>/split` | `{split_offset, coding_policy?}` or `{split_before_block_id, coding_policy?}` or `{split_before_segment_index, coding_policy?}` → `{left, right, codings, undo_record}`. Both halves include their anchors. The undo record contains the original Quotation and Coding plus the new Quotation ID. |
 | `GET /export-html?sources=…&codes=…&include_memos=false&include_exemplars=false&title=…` | `text/html; charset=utf-8`. All parameters are optional. |
 | `GET /memos?scope=…&code_id=…`, `GET /memos/<id>` | `AnalyticalMemo[]` or `AnalyticalMemo` |
 | `GET /memos?q=…&limit=…` | `MemoSearchHitDto[]` |

@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { parseArgs } from "node:util";
-import { checkSourceUpdates, importPathIntoStore } from "@tracecraft/adapters";
+import { ensurePdfLayout, upgradePdfSource, checkSourceUpdates, importPathIntoStore } from "@tracecraft/adapters";
 import {
   atomicWriteTextSync, exportProjectHtml, exportQdc, prepareQdpx, qdcFields, resolveDefaultIndexPath, WorkspaceStore, type OpenFields, type StagingTarget,
 } from "@tracecraft/core";
@@ -60,6 +60,7 @@ const options = {
   blind: { type: "boolean" },
   context: { type: "string" },
   offset: { type: "string" },
+  "before-segment": { type: "string" },
   "before-block": { type: "string" },
   "coding-policy": { type: "string" },
   out: { type: "string" },
@@ -107,6 +108,7 @@ const usage = {
     "import <path> [--adapter auto|alt-theory|codex|agy|markdown|text|docx|pdf|jsonl|zcode] [--as-new | --target-source <id>] [--import-marks] [--on-duplicate reuse|skip|as_new] [--archive-raw] [--raw-library <dir>] [--update-policy auto|append_in_progress|fork_new|fork_migrate|skip] [--trashed-policy restore|import_new]",
     "list [--status unreviewed|in_progress|reviewed|deferred] [--include-trashed] [--code <id>] [--q <text>]",
     "source check-updates",
+    "source fork-upgrade-pdf <source-id>",
     "source pdf-layout <source-id>",
     "source original <source-id> [--out <file>]",
     "source state <source-id> --status unreviewed|in_progress|reviewed|deferred",
@@ -120,7 +122,7 @@ const usage = {
     "annotate <source-id> [--target source|turns:3..6|blocks:4..6|span:<block-id>:<quote> | --quotation <id>] [--codes <id,...>] [--memo <text>] [--field k=v]",
     "quotation trim <quotation-id> --target <target>",
     "quotation show <quotation-id> [--project <slug>] [--blind] [--context <N>]",
-    "quotation split <project> <quotation-id> (--offset <n> | --before-block <block-id>) [--coding-policy duplicate|keep_left|keep_right]",
+    "quotation split <project> <quotation-id> (--offset <n> | --before-block <block-id> | --before-segment <index>) [--coding-policy duplicate|keep_left|keep_right]",
     "export-qdc <project> --out <file.qdc>",
     "import-qdc <project> <file.qdc> [--dry-run] [--overwrite-fields name,color,...]",
     "export-qdpx <project> --out <file.qdpx> [--sources id1,id2] [--codes c1,c2] [--line-endings lf|crlf]",
@@ -247,13 +249,13 @@ async function command(store: WorkspaceStore, args: Args): Promise<unknown> {
       };
     }
     case "source": {
-      if (action === "pdf-layout") {
+      if (action === "pdf-layout" || action === "fork-upgrade-pdf") {
         const source = required(first, "Source ID");
-        return store.getSourcePdfLayout(project(source), source);
+        return (action === "pdf-layout" ? ensurePdfLayout : upgradePdfSource)(store, project(source), source);
       }
       if (action === "original") {
         const source = required(first, "Source ID");
-        const original = store.getArchivedSourceFile(project(source), source);
+        const original = await store.verifiedOriginal(project(source), source);
         if (!v.out) return { path: original };
         const out = path.resolve(v.out);
         fs.copyFileSync(original, out, fs.constants.COPYFILE_EXCL);
@@ -424,7 +426,7 @@ async function command(store: WorkspaceStore, args: Args): Promise<unknown> {
         const slug = hasPositionalProject ? projectSlug(store, required(first, "Project slug")) : project();
         const qid = required(hasPositionalProject ? second : first, "Quotation ID");
         return store.splitQuotation(slug, qid,
-          splitQuotationInput(v.offset, v["before-block"], v["coding-policy"]));
+          splitQuotationInput(v.offset, v["before-block"], v["coding-policy"], v["before-segment"]));
       }
       if (action === "trim") {
         const slug = project(v.source);

@@ -219,3 +219,6 @@ export {
 } from "./discovery-search.js";
 export { checkSourceUpdates, type SourceUpdateCheck } from "./source-updates.js";
 export { decodeMarkdownText } from "./markdown.js";
+
+export { ensurePdfLayout, upgradePdfSource } from "./pdf-source.js";
+export { decodePdf } from "./pdf.js";

@@ -208,7 +208,8 @@ export const CodeDetailPanel: React.FC<CodeDetailPanelProps> = ({
                       {list.map((ex) => {
                         const q = quotations.get(ex.quotation_id);
                         const excerpt =
-                          q?.target.kind === "text_span"
+                          q?.target.kind === "pdf_region" ? `PDF p.${q.target.page_number} · ${q.target.excerpt || "区域"}`
+                          : q?.target.kind === "text_span"
                             ? `「${q.target.exact}」`
                             : q?.target.kind === "multi_span"
                               ? `「${q.target.segments.map((s) => s.exact).join(" … ")}」`

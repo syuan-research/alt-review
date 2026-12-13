@@ -31,18 +31,19 @@ export function windowAnnotations(detail: SourceDetailDto, start: number, end: n
   const first = detail.blocks.findIndex((block) => block.turn_idx >= start && block.turn_idx <= end);
   const last = detail.blocks.findLastIndex((block) => block.turn_idx >= start && block.turn_idx <= end);
   const touchesWindow = (target: QuotationTarget) => {
-    if (target.kind === "whole_source") return true;
+    const inside = (id: string) => {
+      const position = positions.get(id);
+      return first >= 0 && position !== undefined && position >= first && position <= last;
+    };
+    switch (target.kind) {
+      case "whole_source": return true;
+      case "text_span":
+      case "pdf_region": return inside(target.block_id);
+      case "multi_span": return target.segments.some(seg => inside(seg.block_id));
+      case "block_range": break;
+      default: return false;
+    }
     if (first < 0) return false;
-    if (target.kind === "text_span") {
-      const position = positions.get(target.block_id);
-      return position !== undefined && position >= first && position <= last;
-    }
-    if (target.kind === "multi_span") {
-      return target.segments.some((seg) => {
-        const position = positions.get(seg.block_id);
-        return position !== undefined && position >= first && position <= last;
-      });
-    }
     const left = positions.get(target.start_block_id);
     const right = positions.get(target.end_block_id);
     return left !== undefined && right !== undefined && left <= last && right >= first;
@@ -90,17 +91,27 @@ export function showQuotation(
     };
   };
   const target = quote.target;
-  let start = 0;
-  let end = blocks.length - 1;
-  if (target.kind === "block_range") {
-    start = positions.get(target.start_block_id) ?? -1;
-    end = positions.get(target.end_block_id) ?? -1;
+  if (target.kind === "pdf_region") {
+    const { page_number, rect_pt } = target;
+    const region = { page_number, rect_pt, matched: resolved.evidence.matched };
+    if (opts.blind) return region;
+    const coding = store.listCodings(project, quote.source_id).find(c => c.quotation_id === quote.quotation_id);
+    return { ...region, project_slug: project, quotation_id: quote.quotation_id, source_id: quote.source_id,
+      target, evidence: resolved.evidence, coding: coding ?? null, segments: [] };
   }
-  const segments = target.kind === "text_span" ? [span(target, {
-    ...resolved.anchor, matched: resolved.evidence.located_segments.length > 0,
-  })] :
-    target.kind === "multi_span" ? target.segments.map((item, i) => span(item, resolved.segment_anchors![i])) :
-    start >= 0 && end >= start ? blocks.slice(start, end + 1).map((block) => ({ ...rawBlock(block), matched: true })) : [];
+  const segments = (() => {
+    switch (target.kind) {
+      case "text_span": return [span(target, {
+        ...resolved.anchor, matched: resolved.evidence.located_segments.length > 0,
+      })];
+      case "multi_span": return target.segments.map((item, i) => span(item, resolved.segment_anchors![i]));
+      case "whole_source": return blocks.map(block => ({ ...rawBlock(block), matched: true }));
+      case "block_range": {
+        const start = positions.get(target.start_block_id) ?? -1, end = positions.get(target.end_block_id) ?? -1;
+        return start >= 0 && end >= start ? blocks.slice(start, end + 1).map(block => ({ ...rawBlock(block), matched: true })) : [];
+      }
+    }
+  })();
   const selectedTurns = new Set(segments.flatMap((part) => "turn_idx" in part && part.turn_idx != null ? [part.turn_idx] : []));
   const allTurns = [...new Set(blocks.map(({ turn_idx }) => turn_idx))];
   const first = allTurns.findIndex((turn) => selectedTurns.has(turn));
@@ -160,7 +171,11 @@ export function buildSourceAnnotationsView(
     let location = "Whole Source";
     let sortKey = -1;
     let excerpt = "";
-    if (t.kind === "text_span") {
+    if (t.kind === "pdf_region") {
+      location = "p." + t.page_number;
+      sortKey = positions.get(t.block_id) ?? 999_999;
+      excerpt = t.excerpt || "PDF region";
+    } else if (t.kind === "text_span") {
       location = formatLoc(t.block_id);
       sortKey = positions.get(t.block_id) ?? 999_999;
       excerpt = resolved.anchor.matched && byBlock.has(t.block_id)

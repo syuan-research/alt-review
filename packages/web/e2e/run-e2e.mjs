@@ -919,8 +919,19 @@ try {
     code_ids: [code1.code_id],
     memo: "旧单块笔记上的重要编码",
   });
+  const cells = await store.upsertCoding(project.slug, {
+    source_id: oldSingleMd.meta.source_id,
+    target: { kind: "multi_span", segments: [0, 2].map(occurrence => ({
+      kind: "text_span", block_id: "line-1", exact: "复杂工作流", prefix: "", suffix: "", occurrence,
+    })) },
+    code_ids: [code1.code_id],
+  });
   await page.reload();
   await page.getByTestId("left-col-1").getByText("旧版单块长笔记").click();
+  const hits = page.locator(`mark.span-hl[data-qid="${cells.quotation.quotation_id}"]`);
+  await hits.nth(1).waitFor();
+  assert.equal(await hits.count(), 2, "Both disjoint spans in one block must render");
+  await store.deleteCoding(project.slug, cells.coding.coding_id);
   await page.getByTestId("resegment-doc-btn").waitFor();
   await page.getByTestId("resegment-doc-btn").click();
   await page.waitForFunction(() => document.querySelectorAll(".turn-row").length >= 2);

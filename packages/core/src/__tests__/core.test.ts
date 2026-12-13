@@ -1110,11 +1110,15 @@ describe("@tracecraft/core WP1 acceptance suite", () => {
         },
       ],
     });
-    expect(insertedMig.migration!.unmatched_quotations).toBe(1);
+    expect(insertedMig.migration!.unmatched_quotations).toBe(0);
     const insertedDetail = store.getSourceDetail("codex-reg", insertedMig.meta.source_id);
-    if (insertedDetail.quotations[0].target.kind === "text_span") {
-      expect(insertedDetail.quotations[0].target.exact).not.toContain("全新无关文字");
-    }
+    expect(insertedDetail.quotations[0].target).toMatchObject({
+      kind: "multi_span", segments: [{ block_id: "b1", exact: "证据A内容" }, { block_id: "b1", exact: "证据B内容" }],
+    });
+    const located = insertedDetail.quotations[0].evidence!;
+    expect(located.completeness).toBe("complete");
+    expect(located.located_segments.map(seg => insertedDetail.blocks[0].content.slice(seg.start_offset, seg.end_offset)))
+      .toEqual(["证据A内容", "证据B内容"]);
 
     // P1-4: block_range spans full split range [b2..b3] and never upgrades unmatched block_range to whole_source
     const brSrc = await store.saveImportedSource({

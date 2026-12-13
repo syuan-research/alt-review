@@ -19,6 +19,10 @@ interface SnapshotDiffModalProps {
 }
 
 function summarizeTarget(target: SnapshotDiffDto["quotations"]["added"][number]["target"]): string {
+  if (target.kind === "pdf_region") {
+    const { x, y, width, height } = target.rect_pt;
+    return `PDF p.${target.page_number} · (${x}, ${y}) ${width}×${height} pt ${target.excerpt ?? ""}`;
+  }
   if (target.kind === "text_span") {
     const t = target.exact.trim();
     return `文本「${t.length > 48 ? t.slice(0, 48) + "…" : t}」`;
@@ -30,7 +34,7 @@ function summarizeTarget(target: SnapshotDiffDto["quotations"]["added"][number][
   if (target.kind === "block_range") {
     return `块区 ${target.start_block_id} → ${target.end_block_id}`;
   }
-  return "整篇/整条";
+  return target.kind === "whole_source" ? "整篇/整条" : "未知选区";
 }
 
 export const SnapshotDiffModal: React.FC<SnapshotDiffModalProps> = ({
@@ -362,18 +366,18 @@ export const SnapshotDiffModal: React.FC<SnapshotDiffModalProps> = ({
                           <div style={{ fontSize: "var(--fs-xs)", fontFamily: "var(--font-mono)", color: "var(--text-3)" }}>
                             边界修剪 · {before.quotation_id}
                           </div>
-                          <div style={{ fontSize: "var(--fs-xs)", color: "var(--c-red)" }}>前：{summarizeTarget(before.target)}</div>
-                          <div style={{ fontSize: "var(--fs-xs)", color: "var(--c-green)" }}>后：{summarizeTarget(after.target)}</div>
+                          <div style={{ fontSize: "var(--fs-xs)", color: "var(--c-red)" }}>前：{summarizeTarget(before.target)}{before.fields.migration_needs_reanchor === true && " · 待核对"}</div>
+                          <div style={{ fontSize: "var(--fs-xs)", color: "var(--c-green)" }}>后：{summarizeTarget(after.target)}{after.fields.migration_needs_reanchor === true && " · 待核对"}</div>
                         </div>
                       ))}
                       {diff.quotations.removed.map((q) => (
                         <div key={q.quotation_id} className="diff-item-card">
-                          <span style={{ color: "var(--c-red)", fontSize: "var(--fs-xs)" }}>− 快照选区：{summarizeTarget(q.target)}</span>
+                          <span style={{ color: "var(--c-red)", fontSize: "var(--fs-xs)" }}>− 快照选区：{summarizeTarget(q.target)}{q.fields.migration_needs_reanchor === true && " · 待核对"}</span>
                         </div>
                       ))}
                       {diff.quotations.added.map((q) => (
                         <div key={q.quotation_id} className="diff-item-card">
-                          <span style={{ color: "var(--c-green)", fontSize: "var(--fs-xs)" }}>+ 新增选区：{summarizeTarget(q.target)}</span>
+                          <span style={{ color: "var(--c-green)", fontSize: "var(--fs-xs)" }}>+ 新增选区：{summarizeTarget(q.target)}{q.fields.migration_needs_reanchor === true && " · 待核对"}</span>
                         </div>
                       ))}
                     </>

@@ -279,3 +279,58 @@ export function reanchorTextSpan(blockText: string, target: TextSpanTarget, mark
 
   return { matched: false, start_offset: 0, end_offset: 0, strategy: "fallback_block" };
 }
+
+export interface CanonicalRange { block_id: string; start_offset: number; end_offset: number }
+export interface ProjectionSlice extends CanonicalRange { display_start: number; display_end: number }
+
+/** Map a selection across verbatim projection slices. Omitted characters are explicit gaps. */
+export function projectedRanges(slices: readonly ProjectionSlice[], start: number, end: number): CanonicalRange[] {
+  return slices.flatMap(s => {
+    const lo = Math.max(start, s.display_start), hi = Math.min(end, s.display_end);
+    if (lo >= hi) return [];
+    if (s.display_end - s.display_start !== s.end_offset - s.start_offset) throw new Error("Non-verbatim slice");
+    return [{ block_id: s.block_id, start_offset: s.start_offset + lo - s.display_start,
+      end_offset: s.start_offset + hi - s.display_start }];
+  });
+}
+
+export function displayRanges(slices: readonly ProjectionSlice[], range: CanonicalRange) {
+  return slices.flatMap(s => {
+    const lo = Math.max(range.start_offset, s.start_offset), hi = Math.min(range.end_offset, s.end_offset);
+    return s.block_id !== range.block_id || lo >= hi ? [] :
+      [{ start: s.display_start + lo - s.start_offset, end: s.display_start + hi - s.start_offset }];
+  });
+}
+
+/** Block iteration order is canonical. Bridge only a fully enclosed, explicitly soft seam. */
+export function selectionTarget(blocks: readonly NormalizedBlock[], ranges: readonly CanonicalRange[],
+  seams: readonly (CanonicalRange & { bridgeable: boolean })[] = []) {
+  const byId = new Map(blocks.map((block, index) => [block.block_id, { block, index }]));
+  const parts: CanonicalRange[] = [];
+  for (const range of ranges) {
+    const { block_id, start_offset: start, end_offset: end } = range;
+    const entry = byId.get(block_id), prev = parts.at(-1);
+    if (!entry || !Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end <= start ||
+        end > entry.block.content.length || (prev && byId.get(prev.block_id)!.index > entry.index))
+      throw new Error("Invalid canonical selection order or range");
+    if (prev?.block_id === block_id) {
+      if (prev.end_offset > start) throw new Error("Overlapping canonical selection");
+      if (prev.end_offset === start || seams.some(gap => gap.bridgeable && gap.block_id === block_id &&
+          gap.start_offset === prev.end_offset && gap.end_offset === start)) {
+        prev.end_offset = end;
+        continue;
+      }
+    }
+    parts.push({ ...range });
+  }
+  if (!parts.length) throw new Error("Empty selection");
+  const segments = parts.map(({ block_id, start_offset, end_offset }) => {
+    const { block } = byId.get(block_id)!;
+    const span = buildTextSpanAnchor(block.content, start_offset, end_offset, block_id);
+    const hit = reanchorBlockSpan(block, span);
+    if (!hit.matched || hit.start_offset !== start_offset || hit.end_offset !== end_offset)
+      throw new Error("Ambiguous text selection");
+    return span;
+  });
+  return segments.length === 1 ? segments[0] : { kind: "multi_span" as const, segments };
+}

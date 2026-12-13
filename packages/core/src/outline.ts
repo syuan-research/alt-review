@@ -106,18 +106,23 @@ export function buildOutlineMarks(
   const lastTurnIdx = sortedTurnIndices[sortedTurnIndices.length - 1];
 
   const targetTurnIndices = (target: Quotation["target"]): number[] => {
-    if (target.kind === "whole_source") return [];
-    if (target.kind === "text_span") {
-      const t = blockToTurn.get(target.block_id);
-      return t === undefined ? [] : [t];
-    }
-    if (target.kind === "multi_span") {
-      const set = new Set<number>();
-      for (const seg of target.segments) {
-        const t = blockToTurn.get(seg.block_id);
-        if (t !== undefined) set.add(t);
+    switch (target.kind) {
+      case "whole_source": return [];
+      case "pdf_region":
+      case "text_span": {
+        const t = blockToTurn.get(target.block_id);
+        return t === undefined ? [] : [t];
       }
-      return Array.from(set);
+      case "multi_span": {
+        const set = new Set<number>();
+        for (const seg of target.segments) {
+          const t = blockToTurn.get(seg.block_id);
+          if (t !== undefined) set.add(t);
+        }
+        return Array.from(set);
+      }
+      case "block_range": break;
+      default: return [];
     }
     const s = blockToTurn.get(target.start_block_id);
     const e = blockToTurn.get(target.end_block_id);

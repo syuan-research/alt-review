@@ -568,10 +568,7 @@ export const App: React.FC = () => {
       } else if (pendingQuotation.quotationId) {
         const q = detail.quotations.find((item) => item.quotation_id === pendingQuotation.quotationId);
         if (q) {
-          if (q.target.kind === "text_span") forced = b2t.get(q.target.block_id) ?? null;
-          else if (q.target.kind === "multi_span") forced = b2t.get(q.target.segments[0]?.block_id ?? "") ?? null;
-          else if (q.target.kind === "block_range") forced = b2t.get(q.target.start_block_id) ?? null;
-          else forced = fallbackTurn;
+          forced = targetFirstTurn(q.target, b2t) ?? fallbackTurn;
         }
       }
     }
@@ -1349,10 +1346,7 @@ export const App: React.FC = () => {
         if (targetTurn === undefined && opts?.quotationId) {
           const q = quotationMap.get(opts.quotationId);
           if (q) {
-            if (q.target.kind === "text_span") targetTurn = blockToTurn.get(q.target.block_id);
-            else if (q.target.kind === "multi_span") targetTurn = blockToTurn.get(q.target.segments[0]?.block_id ?? "");
-            else if (q.target.kind === "block_range") targetTurn = blockToTurn.get(q.target.start_block_id);
-            else targetTurn = turnOutline[0]?.turn_idx ?? 1;
+            targetTurn = targetFirstTurn(q.target, blockToTurn) ?? turnOutline[0]?.turn_idx ?? 1;
           }
         }
         if (targetTurn !== undefined) {
@@ -1643,10 +1637,10 @@ export const App: React.FC = () => {
         pushUndo({
           label: action === "dismiss" ? "拒为噪音" : action === "reassign" ? "改判 AI 建议" : "采纳 AI 建议",
           undo: async () => {
-            if (res.previous_coding) {
-              await api.restoreCoding(slug, { coding: res.previous_coding });
-            } else if (res.applied_coding) {
-              await api.deleteCoding(slug, res.applied_coding.coding_id);
+            // Snapshot retraction already restores both evidence and Coding in the server transaction.
+            if (!res.event.snapshot_edit) {
+              if (res.previous_coding) await api.restoreCoding(slug, { coding: res.previous_coding });
+              else if (res.applied_coding) await api.deleteCoding(slug, res.applied_coding.coding_id);
             }
             await api.retractStaging(slug, item.staging_id);
             await refreshLight(slug, srcId);
@@ -2151,12 +2145,12 @@ export const App: React.FC = () => {
       const slug = activeSlug;
       const srcId = activeSourceId;
       try {
-        await api.updateQuotationTarget(slug, quotationId, newTarget);
+        const applied = await api.updateQuotationTarget(slug, quotationId, newTarget, prevQuote);
         if (prevTarget) {
           pushUndo({
             label: "拖拽调整高亮边界",
             undo: async () => {
-              await api.updateQuotationTarget(slug, quotationId, prevTarget);
+              await api.updateQuotationTarget(slug, quotationId, prevTarget, applied, prevQuote);
               await refreshLight(slug, srcId);
             },
           });
@@ -2179,12 +2173,12 @@ export const App: React.FC = () => {
     const srcId = activeSourceId;
     const qid = trimmingQuotationId;
     try {
-      await api.updateQuotationTarget(slug, qid, pendingSelection.target);
+      const applied = await api.updateQuotationTarget(slug, qid, pendingSelection.target, prevQuote);
       if (prevTarget) {
         pushUndo({
           label: "重框片段边界",
           undo: async () => {
-            await api.updateQuotationTarget(slug, qid, prevTarget);
+            await api.updateQuotationTarget(slug, qid, prevTarget, applied, prevQuote);
             await refreshLight(slug, srcId);
           },
         });

@@ -1,3 +1,4 @@
+import { buildTextSpanAnchor, reanchorTextSpan } from "@tracecraft/core/evidence";
 import type {
   AnchoredQuotationDto,
   Coding,
@@ -113,6 +114,7 @@ export function roleLabel(role: string): string {
 
 export function quotationExcerpt(target: QuotationTarget): string {
   switch (target.kind) {
+    case "pdf_region": return `PDF p.${target.page_number} ${target.excerpt ?? "区域"}`;
     case "text_span":
       return target.exact;
     case "multi_span":
@@ -130,49 +132,43 @@ export function targetTouchesTurn(
   blockToTurn: Map<string, number>,
 ): boolean {
   if (!target) return false;
-  if (target.kind === "whole_source") return false;
-  if (target.kind === "text_span") {
-    return blockToTurn.get(target.block_id) === turnIdx;
+  switch (target.kind) {
+    case "whole_source": return false;
+    case "text_span":
+    case "pdf_region": return blockToTurn.get(target.block_id) === turnIdx;
+    case "multi_span": return target.segments.some(seg => blockToTurn.get(seg.block_id) === turnIdx);
+    case "block_range": {
+      const start = blockToTurn.get(target.start_block_id), end = blockToTurn.get(target.end_block_id);
+      return start !== undefined && end !== undefined && turnIdx >= Math.min(start, end) && turnIdx <= Math.max(start, end);
+    }
   }
-  if (target.kind === "multi_span") {
-    return target.segments.some((seg) => blockToTurn.get(seg.block_id) === turnIdx);
-  }
-  const s = blockToTurn.get(target.start_block_id);
-  const e = blockToTurn.get(target.end_block_id);
-  if (s === undefined || e === undefined) return false;
-  const lo = Math.min(s, e);
-  const hi = Math.max(s, e);
-  return turnIdx >= lo && turnIdx <= hi;
 }
 
 export function targetFirstTurn(
   target: QuotationTarget | null | undefined,
   blockToTurn: Map<string, number>,
 ): number | null {
-  if (!target || target.kind === "whole_source") return null;
-  if (target.kind === "text_span") {
-    return blockToTurn.get(target.block_id) ?? null;
-  }
-  if (target.kind === "multi_span") {
-    let minTurn: number | null = null;
-    for (const seg of target.segments) {
-      const t = blockToTurn.get(seg.block_id);
-      if (t !== undefined && (minTurn === null || t < minTurn)) minTurn = t;
+  if (!target) return null;
+  switch (target.kind) {
+    case "whole_source": return null;
+    case "text_span":
+    case "pdf_region": return blockToTurn.get(target.block_id) ?? null;
+    case "multi_span": {
+      for (const span of target.segments) {
+        const turn = blockToTurn.get(span.block_id);
+        if (turn !== undefined) return turn;
+      }
+      return null;
     }
-    return minTurn;
+    case "block_range": return blockToTurn.get(target.start_block_id) ?? blockToTurn.get(target.end_block_id) ?? null;
   }
-  const s = blockToTurn.get(target.start_block_id);
-  const e = blockToTurn.get(target.end_block_id);
-  if (s === undefined && e === undefined) return null;
-  if (s === undefined) return e ?? null;
-  if (e === undefined) return s;
-  return Math.min(s, e);
 }
 
 export function describeQuotationTarget(
   target: QuotationTarget,
   blockToTurn: Map<string, number>,
 ): string {
+  if (target.kind === "pdf_region") return quotationExcerpt(target);
   if (target.kind === "whole_source") return "整篇/整条";
   if (target.kind === "text_span") {
     const t = blockToTurn.get(target.block_id);
@@ -192,6 +188,7 @@ export function describeQuotationTarget(
     const clip = joined.length > 26 ? `${joined.slice(0, 26)}…` : joined;
     return `${rangeLbl}「${clip}」`;
   }
+  if (target.kind !== "block_range") return "未知选区";
   const s = blockToTurn.get(target.start_block_id);
   const e = blockToTurn.get(target.end_block_id);
   if (s !== undefined && e !== undefined) {
@@ -268,201 +265,11 @@ export interface HighlightSpan {
   color?: string;
 }
 
-function findAll(haystack: string, needle: string): number[] {
-  if (!needle) return [];
-  const res: number[] = [];
-  let from = 0;
-  while (from <= haystack.length - needle.length) {
-    const idx = haystack.indexOf(needle, from);
-    if (idx === -1) break;
-    res.push(idx);
-    from = idx + 1;
-  }
-  return res;
-}
-
-function contextScore(
-  hay: string,
-  pos: number,
-  len: number,
-  prefix: string,
-  suffix: string,
-): number {
-  let score = 0;
-  if (prefix) {
-    const before = hay.slice(Math.max(0, pos - prefix.length), pos);
-    const n = Math.min(before.length, prefix.length);
-    for (let i = 1; i <= n; i++) {
-      if (before[before.length - i] === prefix[prefix.length - i]) score++;
-      else break;
-    }
-  }
-  if (suffix) {
-    const after = hay.slice(pos + len, pos + len + suffix.length);
-    const n = Math.min(after.length, suffix.length);
-    for (let i = 0; i < n; i++) {
-      if (after[i] === suffix[i]) score++;
-      else break;
-    }
-  }
-  return score;
-}
-
 export function locateTextSpanInText(
-  text: string,
-  target: Pick<TextSpanTarget, "exact" | "prefix" | "suffix" | "occurrence">,
+  text: string, target: TextSpanTarget,
 ): { start: number; end: number } | null {
-  if (!text || !target.exact) return null;
-  const hits = findAll(text, target.exact);
-  if (hits.length === 1) {
-    return { start: hits[0], end: hits[0] + target.exact.length };
-  }
-  if (hits.length > 1) {
-    let best = hits[0];
-    let bestScore = -1;
-    let tied = false;
-    for (const h of hits) {
-      const s = contextScore(text, h, target.exact.length, target.prefix, target.suffix);
-      if (s > bestScore) {
-        bestScore = s;
-        best = h;
-        tied = false;
-      } else if (s === bestScore) {
-        tied = true;
-      }
-    }
-    if (bestScore > 0 && !tied) {
-      return { start: best, end: best + target.exact.length };
-    }
-    const idx =
-      typeof target.occurrence === "number" &&
-      target.occurrence >= 0 &&
-      target.occurrence < hits.length
-        ? target.occurrence
-        : 0;
-    return { start: hits[idx], end: hits[idx] + target.exact.length };
-  }
-  // Fallback: normalize whitespace (handles cross-paragraph / cross-list-item selections cleanly)
-  const normChars: string[] = [];
-  const rawIdxForNorm: number[] = [];
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (/\s/.test(ch)) continue;
-    normChars.push(ch);
-    rawIdxForNorm.push(i);
-  }
-  const normHay = normChars.join("");
-  const normNeedle = target.exact.replace(/\s+/g, "");
-  if (!normNeedle) return null;
-  const normHits = findAll(normHay, normNeedle);
-  if (normHits.length > 0) {
-    const normPrefix = target.prefix.replace(/\s+/g, "");
-    const normSuffix = target.suffix.replace(/\s+/g, "");
-    let best = normHits[0];
-    let bestScore = -1;
-    let tied = false;
-    for (const h of normHits) {
-      const s = contextScore(normHay, h, normNeedle.length, normPrefix, normSuffix);
-      if (s > bestScore) {
-        bestScore = s;
-        best = h;
-        tied = false;
-      } else if (s === bestScore) {
-        tied = true;
-      }
-    }
-    const chosen =
-      bestScore > 0 && !tied
-        ? best
-        : normHits[
-            typeof target.occurrence === "number" &&
-            target.occurrence >= 0 &&
-            target.occurrence < normHits.length
-              ? target.occurrence
-              : 0
-          ];
-    const start = rawIdxForNorm[chosen];
-    const end = rawIdxForNorm[chosen + normNeedle.length - 1] + 1;
-    return { start, end };
-  }
-
-  // Fallback 2: strip Markdown block prefixes (`- `, `* `, `+ `, `1. `, `# `, `> `) & inline syntax
-  // so raw-Markdown migrated exact spans (e.g. `- 让ai...` or `foo\n- bar`) anchor cleanly inside rendered DOM text.
-  const stripMdCompact = (raw: string): { norm: string; rawIdx: number[] } => {
-    let norm = "";
-    const rawIdx: number[] = [];
-    let lineStart = true;
-    for (let i = 0; i < raw.length; i++) {
-      const ch = raw[i];
-      if (ch === "\n" || ch === "\r") {
-        lineStart = true;
-        continue;
-      }
-      if (lineStart) {
-        const rest = raw.slice(i);
-        const fenceLine = rest.match(/^[ \t]*(?:`{3,}|~{3,})[^\r\n]*/);
-        if (fenceLine) {
-          i += fenceLine[0].length - 1;
-          lineStart = false;
-          continue;
-        }
-        const tableSep = rest.match(/^[ \t]*\|?(?:[ \t]*:?-{3,}:?[ \t]*\|)+[ \t]*:?-{3,}:?[ \t]*\|?[ \t]*(?=\r?\n|$)/);
-        if (tableSep) {
-          i += tableSep[0].length - 1;
-          lineStart = false;
-          continue;
-        }
-        const m = rest.match(/^[ \t]*(?:#{1,6}[ \t]+|(?:>[ \t]*)+|[-*+][ \t]+|\d+\.[ \t]+)/);
-        if (m) {
-          i += m[0].length - 1;
-          lineStart = false;
-          continue;
-        }
-        if (!/[ \t]/.test(ch)) lineStart = false;
-      }
-      if (ch === "`" || ch === "*" || ch === "_" || ch === "|" || /\s/.test(ch)) continue;
-      norm += ch.toLowerCase();
-      rawIdx.push(i);
-    }
-    return { norm, rawIdx };
-  };
-
-  const mdHay = stripMdCompact(text);
-  const mdNeedle = stripMdCompact(target.exact).norm;
-  if (mdNeedle) {
-    const mdHits = findAll(mdHay.norm, mdNeedle);
-    if (mdHits.length > 0) {
-      const mdPref = stripMdCompact(target.prefix).norm;
-      const mdSuff = stripMdCompact(target.suffix).norm;
-      let best = mdHits[0];
-      let bestScore = -1;
-      let tied = false;
-      for (const h of mdHits) {
-        const s = contextScore(mdHay.norm, h, mdNeedle.length, mdPref, mdSuff);
-        if (s > bestScore) {
-          bestScore = s;
-          best = h;
-          tied = false;
-        } else if (s === bestScore) {
-          tied = true;
-        }
-      }
-      const chosen =
-        bestScore > 0 && !tied
-          ? best
-          : mdHits[
-              typeof target.occurrence === "number" &&
-              target.occurrence >= 0 &&
-              target.occurrence < mdHits.length
-                ? target.occurrence
-                : 0
-            ];
-      const start = mdHay.rawIdx[chosen];
-      const end = mdHay.rawIdx[chosen + mdNeedle.length - 1] + 1;
-      return { start, end };
-    }
-  }
-  return null;
+  const hit = reanchorTextSpan(text, target);
+  return hit.matched ? { start: hit.start_offset, end: hit.end_offset } : null;
 }
 
 export interface TextSegment {
@@ -612,24 +419,8 @@ export function extractSelectionTarget(
     }
   }
 
-  const exactFromContainer = fullText.slice(startOffset, endOffset) || exact;
-  const prefix = fullText.slice(Math.max(0, startOffset - 32), startOffset);
-  const suffix = fullText.slice(endOffset, Math.min(fullText.length, endOffset + 32));
-  const hits = findAll(fullText, exactFromContainer);
-  const occurrence = Math.max(0, hits.indexOf(startOffset));
-  const rect = range.getBoundingClientRect();
-
-  return {
-    target: {
-      kind: "text_span",
-      block_id: blockId,
-      exact: exactFromContainer,
-      prefix,
-      suffix,
-      occurrence,
-    },
-    rect,
-  };
+  const target = buildTextSpanFromBlockOffsets(fullText, blockId, startOffset, endOffset);
+  return target ? { target, rect: range.getBoundingClientRect() } : null;
 }
 
 export interface FilteredBlockTextMap {
@@ -720,18 +511,9 @@ export function buildTextSpanFromBlockOffsets(
   if (end <= start) return null;
   const exact = fullText.slice(start, end);
   if (!exact.trim()) return null;
-  const prefix = fullText.slice(Math.max(0, start - 32), start);
-  const suffix = fullText.slice(end, Math.min(fullText.length, end + 32));
-  const hits = findAll(fullText, exact);
-  const occurrence = Math.max(0, hits.indexOf(start));
-  return {
-    kind: "text_span",
-    block_id: blockId,
-    exact,
-    prefix,
-    suffix,
-    occurrence,
-  };
+  const target = buildTextSpanAnchor(fullText, start, end, blockId);
+  const hit = reanchorTextSpan(fullText, target);
+  return hit.matched && hit.start_offset === start && hit.end_offset === end ? target : null;
 }
 
 function visibleSelectionAnchorRect(range: Range): DOMRect {
@@ -855,6 +637,11 @@ export function extractMultiBlockSelectionTarget(
 
 export function isQuotationTargetEqual(a: QuotationTarget, b: QuotationTarget): boolean {
   if (a.kind !== b.kind) return false;
+  if (a.kind === "pdf_region" && b.kind === "pdf_region") {
+    return a.raw_sha256 === b.raw_sha256 && a.page_number === b.page_number && a.excerpt === b.excerpt &&
+      a.rect_pt.x === b.rect_pt.x && a.rect_pt.y === b.rect_pt.y &&
+      a.rect_pt.width === b.rect_pt.width && a.rect_pt.height === b.rect_pt.height;
+  }
   if (a.kind === "whole_source") return true;
   if (a.kind === "block_range" && b.kind === "block_range") {
     return a.start_block_id === b.start_block_id && a.end_block_id === b.end_block_id;

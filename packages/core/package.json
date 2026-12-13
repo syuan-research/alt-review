@@ -8,6 +8,10 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./evidence": {
+      "types": "./dist/quotation-evidence.d.ts",
+      "import": "./dist/quotation-evidence.js"
+    },
     "./outline": {
       "types": "./dist/outline.d.ts",
       "import": "./dist/outline.js"

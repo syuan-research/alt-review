@@ -32,6 +32,7 @@ interface MemoWorkspaceProps {
 }
 
 function formatQuotationPreview(q: Quotation): string {
+  if (q.target.kind === "pdf_region") return `PDF p.${q.target.page_number} · ${q.target.excerpt || "区域"}`;
   if (q.target.kind === "text_span") return `「${q.target.exact.slice(0, 48)}」`;
   if (q.target.kind === "multi_span") return `「${q.target.segments.map((s) => s.exact).join(" … ").slice(0, 48)}」`;
   if (q.target.kind === "whole_source") return "【整篇/整条】";
@@ -658,7 +659,8 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
       .filter((q) => {
         if (!needle) return true;
         const txt =
-          q.target.kind === "text_span"
+          q.target.kind === "pdf_region" ? formatQuotationPreview(q).toLowerCase()
+          : q.target.kind === "text_span"
             ? q.target.exact.toLowerCase()
             : q.target.kind === "multi_span"
               ? q.target.segments.map((s) => s.exact).join(" ").toLowerCase()

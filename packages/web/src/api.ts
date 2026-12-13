@@ -1,3 +1,4 @@
+import { targetState } from "@tracecraft/core/evidence";
 import type {
   AnalyticalMemo,
   BinaryVerdict,
@@ -575,10 +576,11 @@ export const api = {
   },
 
   // Quotations & Codings
-  updateQuotationTarget(slug: string, quotationId: string, target: QuotationTarget): Promise<Quotation> {
+  updateQuotationTarget(slug: string, quotationId: string, target: QuotationTarget,
+    expected?: Quotation, restore?: Quotation): Promise<Quotation> {
     return request(`/api/projects/${enc(slug)}/quotations/${enc(quotationId)}/target`, {
       method: "PATCH",
-      body: JSON.stringify({ target }),
+      body: JSON.stringify({ target, expected: expected && targetState(expected), restore: restore && targetState(restore) }),
     });
   },
   splitQuotation(

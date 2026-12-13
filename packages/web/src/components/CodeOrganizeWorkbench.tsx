@@ -57,6 +57,7 @@ const CHILD_INDENT = 26;
 
 function excerptFromQuotation(q: Quotation): string {
   const t = q.target;
+  if (t.kind === "pdf_region") return `PDF p.${t.page_number} · ${t.excerpt || "区域"}`;
   if (t.kind === "text_span") return t.exact;
   if (t.kind === "multi_span") return t.segments.map((s) => s.exact).join(" … ");
   if (t.kind === "block_range") {
@@ -64,12 +65,12 @@ function excerptFromQuotation(q: Quotation): string {
       ? `[段落 ${t.start_block_id}]`
       : `[段落 ${t.start_block_id}..${t.end_block_id}]`;
   }
-  return "[整篇来源]";
+  return t.kind === "whole_source" ? "[整篇来源]" : "[未知选区]";
 }
 
 function firstBlockFromQuotation(q: Quotation): string | undefined {
   const t = q.target;
-  if (t.kind === "text_span") return t.block_id;
+  if (t.kind === "text_span" || t.kind === "pdf_region") return t.block_id;
   if (t.kind === "multi_span") return t.segments[0]?.block_id;
   if (t.kind === "block_range") return t.start_block_id;
   return undefined;

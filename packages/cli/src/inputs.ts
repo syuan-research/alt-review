@@ -34,11 +34,12 @@ export function integer(value: unknown, label: string, min = 0): number {
   return number;
 }
 
-export function splitQuotationInput(offset: unknown, before: unknown, policy: unknown): SplitQuotationInput {
-  if ((offset === undefined) === (before === undefined)) {
-    throw new InputError("Supply either a split offset or a split-before block ID.");
+export function splitQuotationInput(offset: unknown, before: unknown, policy: unknown, segment?: unknown): SplitQuotationInput {
+  if ([offset, before, segment].filter(v => v !== undefined).length !== 1) {
+    throw new InputError("Supply one split offset, block ID or segment index.");
   }
   const coding_policy = policy === undefined ? undefined : choice(policy, quotationSplitCodingPolicies, "Coding policy");
+  if (segment !== undefined) return { split_before_segment_index: integer(segment, "Segment index", 1), coding_policy };
   return offset !== undefined
     ? { split_offset: integer(offset, "Split offset", 1), coding_policy }
     : { split_before_block_id: required(before, "Split-before block ID"), coding_policy };
@@ -85,6 +86,16 @@ export function quotation(value: unknown, blocks: readonly NormalizedBlock[]): Q
   switch (target.kind) {
     case "whole_source":
       return { kind: "whole_source" };
+    case "pdf_region": {
+      const rect = object(target.rect_pt, "PDF rectangle");
+      const { x, y, width, height } = rect;
+      if (typeof x !== "number" || typeof y !== "number" || typeof width !== "number" || typeof height !== "number")
+        throw new InputError("PDF rectangle requires point coordinates.");
+      return { kind: "pdf_region", block_id: blockId(target.block_id),
+        page_number: integer(target.page_number, "Page number", 1), rect_pt: { x, y, width, height },
+        raw_sha256: required(target.raw_sha256, "Original SHA-256"),
+        ...(typeof target.excerpt === "string" ? { excerpt: target.excerpt } : {}) };
+    }
     case "block_range": {
       const start = blockId(target.start_block_id);
       const end = blockId(target.end_block_id);
@@ -115,19 +126,16 @@ export function quotation(value: unknown, blocks: readonly NormalizedBlock[]): Q
           ...(s.occurrence === undefined ? {} : { occurrence: integer(s.occurrence, "Occurrence") }),
         };
       });
-      for (let i = 1; i < segments.length; i++) {
-        if (positions.get(segments[i].block_id)! <= positions.get(segments[i - 1].block_id)!) {
-          throw new InputError("Multi-span segments must be in strictly ascending block order.");
-        }
-      }
+      // The store checks resolved offsets and block order together, under its write lock.
       return segments.length === 1 ? segments[0] : { kind: "multi_span", segments };
     }
     default:
-      throw new InputError("Use a whole_source, block_range, text_span, or multi_span target.");
+      throw new InputError("Use a whole_source, block_range, text_span, multi_span or pdf_region target.");
   }
 }
 
 export function cliTarget(value: string, blocks: readonly NormalizedBlock[]): QuotationTarget {
+  if (value.startsWith("{")) return quotation(JSON.parse(value), blocks);
   if (value === "source") return { kind: "whole_source" };
   if (value.startsWith("turns:")) {
     const [first, last] = range(value.slice(6), "Turn range");

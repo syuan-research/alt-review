@@ -1,3 +1,4 @@
+import { targetState } from "./quotation-evidence.js";
 import { isDeepStrictEqual } from "node:util";
 import type { EntityDiff, SnapshotDiffDto } from "./dto.js";
 import type { AnalyticalMemo, CodeExemplar, CodeNode, Coding, Quotation, SourceMeta } from "./types.js";
@@ -148,7 +149,7 @@ export function computeSnapshotDiff(args: {
       by_source,
     },
     quotations: diffEntities(args.from_quotations ?? [], args.to_quotations ?? [], "quotation_id", (a, b) =>
-      isDeepStrictEqual(a.target, b.target)),
+      isDeepStrictEqual(targetState(a), targetState(b))),
     memos: diffEntities(args.from_memos ?? [], args.to_memos ?? [], "memo_id", (a, b) =>
       a.scope === b.scope && (a.code_id ?? null) === (b.code_id ?? null) && a.title === b.title && a.markdown === b.markdown),
     exemplars: diffEntities(args.from_exemplars ?? [], args.to_exemplars ?? [], "exemplar_id", (a, b) =>

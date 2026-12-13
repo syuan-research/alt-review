@@ -94,6 +94,7 @@ export interface SourceMeta {
   content_hash: string;
   /** Raw byte version for a document whose rendered representation depends on the original. */
   raw_document_version?: string;
+  canonical_version?: "legacy-v1" | "band-v2";
   raw_ref?: RawFileRef;
   primary_model?: string | null;
   lineage?: {
@@ -149,11 +150,22 @@ export interface TextSpanTarget {
 
 export interface MultiSpanTarget {
   kind: "multi_span";
-  /** 2+ single-block spans in strictly ascending block order (1-segment spans normalize to `text_span`). */
+  /** 2+ spans ordered by block, then by non-overlapping resolved UTF-16 ranges. */
   segments: TextSpanTarget[];
 }
 
+export interface PdfRegionTarget {
+  kind: "pdf_region";
+  block_id: string;
+  page_number: number;
+  /** Unrotated PDF points relative to the bottom left of view_box, scaled by UserUnit. */
+  rect_pt: { x: number; y: number; width: number; height: number };
+  raw_sha256: string;
+  excerpt?: string;
+}
+
 export type QuotationTarget =
+  | PdfRegionTarget
   | WholeSourceTarget
   | BlockRangeTarget
   | TextSpanTarget
@@ -284,6 +296,7 @@ export interface CalibrationEvent {
   confirmed_code_id?: string | null;
   /** Created or updated coding_id when approved/reassigned (used for Undo). */
   applied_coding_id?: string | null;
+  snapshot_edit?: { before: Quotation; after: Quotation; previous: Coding; applied: Coding };
   applied_exemplar_id?: string | null;
   previous_exemplar?: CodeExemplar | null;
   applied_exemplar?: CodeExemplar;
