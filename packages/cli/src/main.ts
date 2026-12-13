@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { parseArgs } from "node:util";
+import { buildPdfReflowDocument } from "@tracecraft/core/pdf-reflow";
 import { ensurePdfLayout, upgradePdfSource, checkSourceUpdates, importPathIntoStore } from "@tracecraft/adapters";
 import {
   atomicWriteTextSync, exportProjectHtml, exportQdc, prepareQdpx, qdcFields, resolveDefaultIndexPath, WorkspaceStore, type OpenFields, type StagingTarget,
@@ -43,6 +44,9 @@ const options = {
   role: { type: "string" },
   limit: { type: "string" },
   turns: { type: "string" },
+  reflow: { type: "boolean" },
+  pages: { type: "string" },
+  json: { type: "boolean" },
   before: { type: "string" },
   after: { type: "string" },
   "include-tools": { type: "boolean" },
@@ -115,6 +119,7 @@ const usage = {
     "trash list | add <source-id> | restore <source-id> | preview <source-id> | purge <source-id> --confirm",
     "search <query> [--project <slug>] [--role all|user|assistant|tool|system] [--limit <n>]",
     "show <source-id> [--turns 3..6] [--before <turns>] [--after <turns>] [--include-tools] [--include-thinking] [--include-meta]",
+    "show <source-id> --reflow [--pages 2-4] [--json]",
     "outline <source-id>",
     "code list | add <name> | rename <id> [name] [--clear-review] [--is-codable true|false] | move <id> <parent-id|root> | merge <from-id> <to-id> | split <id> <name>... [--as-children]",
     "code stats | merge-preview <from-id> <to-id> | undo <op-id> | judge-slice <code-id>",
@@ -292,6 +297,37 @@ async function command(store: WorkspaceStore, args: Args): Promise<unknown> {
     case "show": {
       const source = required(action, "Source ID");
       const detail = store.getSourceDetail(project(source), source);
+      if (name === "show" && v.reflow) {
+        if (detail.meta.harness !== "pdf") throw new InputError("--reflow requires a PDF.");
+        const layout = await ensurePdfLayout(store, project(source), source);
+        const m = /^(\d+)(?:-(\d+))?$/.exec(v.pages ?? "1-" + layout.page_count);
+        if (!m || +m[1] < 1 || +(m[2] ?? m[1]) < +m[1] || +(m[2] ?? m[1]) > layout.page_count)
+          throw new InputError("Expected --pages 2-4 within the PDF.");
+        const pages = layout.pages.slice(+m[1] - 1, +(m[2] ?? m[1]));
+        const ids = new Set(pages.map(p => p.block_id));
+        const doc = buildPdfReflowDocument(detail.blocks, layout);
+        doc.omitted_regions = doc.omitted_regions.filter(r => ids.has(r.block_id));
+        doc.nodes = doc.nodes.filter(n => {
+          if (n.kind === "complex_block") return n.page_number >= +m[1] && n.page_number <= +(m[2] ?? m[1]);
+          n.slices = n.slices.filter(s => ids.has(s.block_id));
+          if (!n.slices.length) return false;
+          const start = n.slices[0].display_start;
+          n.display_text = n.display_text.slice(start, n.slices.at(-1)!.display_end);
+          for (const s of n.slices) { s.display_start -= start; s.display_end -= start; }
+          n.page_numbers = n.page_numbers.filter(num => pages.some(p => p.page_number === num));
+          n.seams = n.seams.filter(s => ids.has(s.block_id));
+          return true;
+        });
+        if (v.json) return doc;
+        if (doc.status !== "ready") return "Reflow unavailable (" + doc.status + "). Use show without --reflow.";
+        return doc.nodes.map(n => {
+          if (n.kind === "complex_block") return "[p." + n.page_number + " " + n.role +
+            (n.bbox ? " " + JSON.stringify(n.bbox) : "") + "] " + (n.caption_text ?? "");
+          const a = n.slices[0], b = n.slices.at(-1)!;
+          return "#".repeat(n.level ?? 0) + (n.level ? " " : "") + n.display_text +
+            " [" + a.block_id + ":" + a.start_offset + "–" + b.block_id + ":" + b.end_offset + "]";
+        }).join("\n\n");
+      }
       if (name === "outline") {
         return { meta: detail.meta, turn_outline: detail.turn_outline, outlier_flags: detail.outlier_flags };
       }

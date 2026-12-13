@@ -7,6 +7,7 @@ const { contextBridge, ipcRenderer, webUtils } = require("electron");
 
 contextBridge.exposeInMainWorld("tracecraftDesktop", {
   isDesktop: true,
+  writeClipboardImage: (pngBase64) => ipcRenderer.invoke("tc:writeClipboardImage", pngBase64),
   platform: process.platform,
   getPathForFile: (file) => {
     try {

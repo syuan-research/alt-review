@@ -16,7 +16,7 @@ export interface QuotationEvidenceResolution {
 
 /** Resolve once against the stored source, preserving incomplete migration evidence. */
 export function resolveQuotationEvidence(
-  quotation: Quotation,
+  quotation: Pick<Quotation, "target" | "fields">,
   blocks: ReadonlyMap<string, NormalizedBlock>,
 ): { anchor: ReanchorResult; segment_anchors?: ReanchorResult[]; evidence: QuotationEvidenceResolution } {
   const { target, fields } = quotation;

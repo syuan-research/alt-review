@@ -12,6 +12,10 @@
       "types": "./dist/quotation-evidence.d.ts",
       "import": "./dist/quotation-evidence.js"
     },
+    "./pdf-reflow": {
+      "types": "./dist/pdf-reflow.d.ts",
+      "import": "./dist/pdf-reflow.js"
+    },
     "./outline": {
       "types": "./dist/outline.d.ts",
       "import": "./dist/outline.js"

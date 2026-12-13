@@ -5,7 +5,7 @@
  * Electron's embedded Node 22+/24 runtime (built-in `node:sqlite`), so there is
  * no separate terminal window and never a stale backend version mismatch.
  */
-const { app, BrowserWindow, dialog, ipcMain, Menu, shell } = require("electron");
+const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, shell } = require("electron");
 const { spawn } = require("node:child_process");
 const { createHash, randomBytes } = require("node:crypto");
 const fs = require("node:fs");
@@ -263,6 +263,16 @@ async function startInProcessBackend() {
 }
 
 function registerIpcHandlers() {
+  ipcMain.handle("tc:writeClipboardImage", (event, base64) => {
+    if (!isTrustedOrigin(event) || typeof base64 !== "string" || base64.length > 96 * 1024 * 1024) return false;
+    const png = Buffer.from(base64, "base64");
+    if (png.length < 24 || png.toString("hex", 0, 8) !== "89504e470d0a1a0a" ||
+        png.readUInt32BE(16) * png.readUInt32BE(20) > 16_000_000) return false;
+    const image = nativeImage.createFromBuffer(png);
+    if (image.isEmpty()) return false;
+    clipboard.writeImage(image);
+    return true;
+  });
   ipcMain.handle("tc:pickDirectory", async (event) => {
     if (!isTrustedOrigin(event)) return { cancelled: true, path: null };
     const res = await dialog.showOpenDialog(mainWindow, {

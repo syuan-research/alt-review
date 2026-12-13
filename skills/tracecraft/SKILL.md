@@ -37,6 +37,8 @@ When locating a session on behalf of the user, confirm the matched title/timesta
 
 ## Read the Source
 
+For a PDF use `tracecraft show <source-id> --reflow --pages 2-4` for a clean reading view. Omit `--pages` for the whole document. Add `--json` for headings, source slices, page numbers, hidden regions and figure/table locations. Quote from canonical source offsets, never display offsets. For legacy or degraded layouts use ordinary `show` and inspect the original page.
+
 **Read a Quotation.** Run `tracecraft quotation show <qid> --project <slug>` to read its excerpt, location, Coding, and Segment Memo. Add `--context 1` for one preceding and one following turn when they matter. For independent blind review, run the same command with `--blind` and base the initial judgment on the returned source evidence. Keep human Coding, Segment Memos, Key Cases, and Staging decisions out of that initial reading.
 
 Use `tracecraft summary --project <slug>` first for Sources + Codebook + Memos in one call, and `tracecraft annotations <source-id> --project <slug> --format markdown` to read all existing annotations and Segment Memos on a Source in one call. Use `tracecraft search <query> --project <slug>` to find matching turns/pages and block IDs, `tracecraft outline <source-id>` to orient yourself, and `tracecraft show <source-id> --turns <range>` to read full context around specific turns/pages. Use `tracecraft code list --project <slug>` when you only need Code IDs, `memo`, and `definition`.

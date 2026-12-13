@@ -145,6 +145,10 @@ it("reads two PDF columns and cross-page evidence, preserves layout revisions, a
   expect(page1.content.slice(first.start_offset, first.end_offset)).toBe("Left column first");
   expect(Buffer.from(await (await request("sources/" + id + "/original")).arrayBuffer())).toEqual(original);
   expect(await command("source", "pdf-layout", id)).toEqual(layout);
+  const clean = await command("show", id, "--reflow", "--pages", "1-1", "--json");
+  expect(clean.status).toBe("ready");
+  expect(clean.nodes.map((n: any) => n.display_text).join(" ")).toContain("Left column first");
+  expect(clean.nodes.flatMap((n: any) => n.page_numbers)).not.toContain(2);
   const copy = path.join(root, "download.pdf");
   await command("source", "original", id, "--out", copy);
   expect(await fs.readFile(copy)).toEqual(original);
