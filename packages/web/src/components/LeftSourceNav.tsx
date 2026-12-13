@@ -22,6 +22,7 @@ interface LeftSourceNavProps {
   onSyncChangedSource?: (source: SourceListItemDto) => void;
   onOpenWorkingDoc?: () => void;
   onOpenExportHtml?: () => void;
+  onOpenExportQdpx?: () => void;
   onOpenTrash?: () => void;
   onTrashSource?: (source: SourceListItemDto) => Promise<void>;
   onAssignSourceGroup?: (sourceId: string, group: string | null) => Promise<void>;
@@ -53,6 +54,7 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
     onSyncChangedSource,
     onOpenWorkingDoc,
     onOpenExportHtml,
+    onOpenExportQdpx,
     onOpenTrash,
     onTrashSource,
     onAssignSourceGroup,
@@ -437,6 +439,20 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
                   }}
                 >
                   导出只读离线网页…
+                </button>
+              )}
+              {onOpenExportQdpx && (
+                <button
+                  type="button"
+                  className="dropdown-item"
+                  data-testid="export-qdpx-btn"
+                  disabled={!activeSlug}
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onOpenExportQdpx();
+                  }}
+                >
+                  导出 REFI-QDA (.qdpx)…
                 </button>
               )}
               {onOpenTrash && (

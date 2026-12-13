@@ -149,7 +149,7 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
     const activeSplitOffset =
       validTextSplitOffsets[Math.min(splitIdx, Math.max(0, validTextSplitOffsets.length - 1))] ?? 1;
     const activeCodesList = useMemo(
-      () => Array.from(codeMap.values()).filter((c) => !c.merged_into),
+      () => Array.from(codeMap.values()).filter((c) => !c.merged_into && c.is_codable !== false),
       [codeMap],
     );
 

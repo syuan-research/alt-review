@@ -51,6 +51,9 @@ import type {
   UpsertCodingRequest,
   UpsertExemplarRequest,
   WorkbenchSourceDetailDto,
+  ImportQdcOptions,
+  QdcImportReport,
+  QdpxExportReport,
 } from "@tracecraft/core";
 
 export type ImportConflictCode =
@@ -467,12 +470,70 @@ export const api = {
       templates?: string[];
       eval_method?: EvalMethod | null;
       needs_review?: boolean;
+      is_codable?: boolean;
     },
   ): Promise<CodeNode> {
     return request(`/api/projects/${enc(slug)}/codes/${enc(codeId)}`, {
       method: "PATCH",
       body: JSON.stringify(body),
     });
+  },
+  importQdc(
+    slug: string,
+    body: { xml: string } & ImportQdcOptions,
+  ): Promise<QdcImportReport> {
+    return request(`/api/projects/${enc(slug)}/import-qdc`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  },
+  async exportQdcBlob(slug: string): Promise<Blob> {
+    const res = await fetch(`/api/projects/${enc(slug)}/export-qdc`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+    if (!res.ok) {
+      let message = `HTTP ${res.status}`;
+      try {
+        const data = (await res.json()) as { error?: string };
+        if (data?.error) message = data.error;
+      } catch {
+        // ignore
+      }
+      throw new ApiError(message, res.status);
+    }
+    return res.blob();
+  },
+  previewQdpxReport(
+    slug: string,
+    opts?: { source_ids?: string[]; code_ids?: string[]; line_endings?: "lf" | "crlf" },
+  ): Promise<QdpxExportReport> {
+    return request(`/api/projects/${enc(slug)}/export-qdpx`, {
+      method: "POST",
+      body: JSON.stringify({ ...opts, response: "report" }),
+    });
+  },
+  async exportQdpxBlob(
+    slug: string,
+    opts?: { source_ids?: string[]; code_ids?: string[]; line_endings?: "lf" | "crlf" },
+  ): Promise<Blob> {
+    const res = await fetch(`/api/projects/${enc(slug)}/export-qdpx`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...opts, response: "file" }),
+    });
+    if (!res.ok) {
+      let message = `HTTP ${res.status}`;
+      try {
+        const data = (await res.json()) as { error?: string };
+        if (data?.error) message = data.error;
+      } catch {
+        // ignore
+      }
+      throw new ApiError(message, res.status);
+    }
+    return res.blob();
   },
   moveCode(slug: string, codeId: string, parentId: string | null): Promise<CodeNode> {
     return request(`/api/projects/${enc(slug)}/codes/${enc(codeId)}/move`, {

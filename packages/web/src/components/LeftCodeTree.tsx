@@ -36,12 +36,15 @@ interface LeftCodeTreeProps {
       templates?: string[];
       eval_method?: EvalMethod | null;
       needs_review?: boolean;
+      is_codable?: boolean;
     },
   ) => Promise<void>;
   onMoveCode?: (codeId: string, newParentId: string | null) => Promise<void>;
   onSyncChildrenColor?: (parentCodeId: string, color: string) => Promise<void>;
   onMergeCodes: (fromCodeId: string, toCodeId: string) => Promise<void>;
   onSplitCode: (sourceCodeId: string, newNames: string[], asChildren: boolean) => Promise<void>;
+  onOpenImportQdc?: () => void;
+  onExportQdc?: () => void;
 }
 
 interface TreeRow {
@@ -94,6 +97,8 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
     onSyncChildrenColor,
     onMergeCodes,
     onSplitCode,
+    onOpenImportQdc,
+    onExportQdc,
   }) => {
     const [q, setQ] = useState("");
     const [onlyCurrentDoc, setOnlyCurrentDoc] = useState(false);
@@ -110,6 +115,7 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
     const [editDef, setEditDef] = useState("");
     const [editTpls, setEditTpls] = useState("");
     const [editColor, setEditColor] = useState(MUTED_CODE_COLORS[0]);
+    const [editIsCodable, setEditIsCodable] = useState(true);
     const [editMode, setEditMode] = useState<"edit" | "split" | "merge">("edit");
     const [splitNames, setSplitNames] = useState("");
     const [splitAsChildren, setSplitAsChildren] = useState(true);
@@ -265,8 +271,9 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
       setEditDef(code.definition);
       setEditTpls((code.templates ?? []).join(" / "));
       setEditColor(code.color || MUTED_CODE_COLORS[0]);
+      setEditIsCodable(code.is_codable !== false);
       setSplitNames("");
-      const firstOther = activeCodes.find((c) => c.code_id !== code.code_id);
+      const firstOther = activeCodes.find((c) => c.code_id !== code.code_id && c.is_codable !== false);
       setMergeTargetId(targetMergeId ?? firstOther?.code_id ?? "");
     };
 
@@ -305,6 +312,7 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
           definition: editDef.trim(),
           templates,
           color: editColor,
+          is_codable: editIsCodable,
         });
         setEditingId(null);
       } else if (editMode === "split") {
@@ -395,6 +403,35 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                     <span>检查未用 / 缺定义 / 重名码</span>
                     {healthIssueCount > 0 && <span className="dropdown-badge">{healthIssueCount}</span>}
                   </button>
+                  {(onOpenImportQdc || onExportQdc) && <div className="dropdown-sep" />}
+                  {onOpenImportQdc && (
+                    <button
+                      type="button"
+                      className="dropdown-item"
+                      data-testid="import-qdc-btn"
+                      disabled={!projectSlug}
+                      onClick={() => {
+                        setTreeMenuOpen(false);
+                        onOpenImportQdc();
+                      }}
+                    >
+                      导入编码本 (.qdc)…
+                    </button>
+                  )}
+                  {onExportQdc && (
+                    <button
+                      type="button"
+                      className="dropdown-item"
+                      data-testid="export-qdc-btn"
+                      disabled={!projectSlug || activeCodes.length === 0}
+                      onClick={() => {
+                        setTreeMenuOpen(false);
+                        onExportQdc();
+                      }}
+                    >
+                      导出编码本 (.qdc)
+                    </button>
+                  )}
                 </div>
               )}
             </div>
@@ -637,9 +674,14 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                   }
                   return false;
                 })();
-                const canAcceptDrop = Boolean(dragCodeId && dragCodeId !== node.code_id && (dragAltMerge || !isInvalidMoveDrop));
+                const canAcceptDrop = Boolean(
+                  dragCodeId &&
+                    dragCodeId !== node.code_id &&
+                    (dragAltMerge ? node.is_codable !== false : !isInvalidMoveDrop),
+                );
                 const isDragTarget = dragOverId === node.code_id && canAcceptDrop;
                 const hasChildren = activeCodes.some((c) => c.parent_id === node.code_id);
+                const isCategory = node.is_codable === false;
                 return (
                   <React.Fragment key={node.code_id}>
                     <div
@@ -651,13 +693,16 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                         setDragCodeId(node.code_id);
                         setDragAltMerge(e.altKey);
                         e.dataTransfer.setData("text/plain", node.code_id);
-                        e.dataTransfer.setData("application/x-tracecraft-code", node.code_id);
+                        if (!isCategory) {
+                          e.dataTransfer.setData("application/x-tracecraft-code", node.code_id);
+                        }
                         e.dataTransfer.effectAllowed = "copyMove";
                       }}
                       onDragOver={(e) => {
                         if (!dragCodeId || dragCodeId === node.code_id) return;
                         const isAlt = e.altKey;
                         if (isAlt !== dragAltMerge) setDragAltMerge(isAlt);
+                        if (isAlt && isCategory) return;
                         if (!isAlt && isInvalidMoveDrop) return;
                         e.preventDefault();
                         setDragOverId(node.code_id);
@@ -674,6 +719,7 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                         setDragOverId(null);
                         setDragAltMerge(false);
                         if (isAlt) {
+                          if (isCategory) return;
                           const srcNode = codeMap.get(moving);
                           if (srcNode) openEditor(srcNode, "merge", node.code_id);
                           return;
@@ -720,6 +766,21 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                         style={{ background: node.color || "var(--steel)" }}
                       />
                       <span className="lbl">{node.name}</span>
+                      {isCategory && (
+                        <span
+                          data-testid={`code-category-badge-${node.code_id}`}
+                          style={{
+                            fontSize: 10,
+                            color: "var(--text-3)",
+                            border: "1px solid var(--hairline-soft)",
+                            padding: "0 3px",
+                            flexShrink: 0,
+                          }}
+                          title="仅分类节点，不可直接贴码（可在编辑中开启直接贴码）"
+                        >
+                          分类
+                        </span>
+                      )}
                       {node.needs_review && (
                         <span
                           style={{
@@ -738,17 +799,19 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                         {countLabel}
                       </span>
                       <span className="hover-ops code-icon-ops" onClick={(e) => e.stopPropagation()}>
-                        <button
-                          type="button"
-                          className="micro-btn code-op-icon"
-                          data-testid={`code-apply-btn-${node.code_id}`}
-                          onMouseDown={(e) => e.preventDefault()}
-                          onClick={() => onApplyCodeToFocused(node.code_id)}
-                          title="将此编码应用到当前选中文本（无选区时应用到当前聚焦段）"
-                          aria-label="添加编码"
-                        >
-                          +
-                        </button>
+                        {!isCategory && (
+                          <button
+                            type="button"
+                            className="micro-btn code-op-icon"
+                            data-testid={`code-apply-btn-${node.code_id}`}
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => onApplyCodeToFocused(node.code_id)}
+                            title="将此编码应用到当前选中文本（无选区时应用到当前聚焦段）"
+                            aria-label="添加编码"
+                          >
+                            +
+                          </button>
+                        )}
                         {onInspectCode && (
                           <button
                             type="button"
@@ -849,6 +912,24 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                                 <span>+</span>
                               </label>
                             </div>
+                            <label
+                              style={{
+                                display: "flex",
+                                alignItems: "center",
+                                gap: 5,
+                                fontSize: 11,
+                                color: "var(--text-2)",
+                                cursor: "pointer",
+                              }}
+                            >
+                              <input
+                                type="checkbox"
+                                data-testid="edit-code-is-codable"
+                                checked={editIsCodable}
+                                onChange={(e) => setEditIsCodable(e.target.checked)}
+                              />
+                              允许直接贴码（取消则作为仅分类节点）
+                            </label>
                             {hasChildren && onSyncChildrenColor && (
                               <button
                                 type="button"
@@ -890,7 +971,7 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                               onChange={(e) => setMergeTargetId(e.target.value)}
                             >
                               {activeCodes
-                                .filter((c) => c.code_id !== node.code_id)
+                                .filter((c) => c.code_id !== node.code_id && c.is_codable !== false)
                                 .map((c) => (
                                   <option key={c.code_id} value={c.code_id}>
                                     合并入：{c.name}

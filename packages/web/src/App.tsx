@@ -35,6 +35,8 @@ import { AnalysisSheet } from "./components/AnalysisSheet.js";
 import { CodeDetailPanel } from "./components/CodeDetailPanel.js";
 import { DualTraceReader, type DualRightMode } from "./components/DualTraceReader.js";
 import { ExportHtmlModal } from "./components/ExportHtmlModal.js";
+import { ExportQdpxModal } from "./components/ExportQdpxModal.js";
+import { ImportQdcModal } from "./components/ImportQdcModal.js";
 import { MemoWorkspace } from "./components/MemoWorkspace.js";
 import { SnapshotDiffModal } from "./components/SnapshotDiffModal.js";
 import { SnapshotRestoreReportModal, TrashDrawer } from "./components/TrashDrawer.js";
@@ -159,6 +161,8 @@ export const App: React.FC = () => {
   const [snapshotRestoreReport, setSnapshotRestoreReport] = useState<RestoreSnapshotResult | null>(null);
   const [diffModalSnapshot, setDiffModalSnapshot] = useState<SnapshotMeta | null>(null);
   const [exportHtmlOpen, setExportHtmlOpen] = useState(false);
+  const [exportQdpxOpen, setExportQdpxOpen] = useState(false);
+  const [importQdcOpen, setImportQdcOpen] = useState(false);
   const [whisperAway, setWhisperAway] = useState(false);
   const [whisperHover, setWhisperHover] = useState(false);
   const [whisperActivityTick, setWhisperActivityTick] = useState(0);
@@ -1101,6 +1105,7 @@ export const App: React.FC = () => {
         templates?: string[];
         eval_method?: EvalMethod | null;
         needs_review?: boolean;
+        is_codable?: boolean;
       },
     ) => {
       if (!activeSlug) return;
@@ -1113,6 +1118,25 @@ export const App: React.FC = () => {
     },
     [activeSlug, activeSourceId, refreshLight, showToast],
   );
+
+  const handleExportQdc = useCallback(async () => {
+    if (!activeSlug) return;
+    try {
+      const blob = await api.exportQdcBlob(activeSlug);
+      const filename = `${activeSlug}-codebook.qdc`;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      showToast(`已导出 REFI-QDA 编码本：${filename}`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "导出编码本失败", true);
+    }
+  }, [activeSlug, showToast]);
 
   const handleMoveCode = useCallback(
     async (codeId: string, newParentId: string | null) => {
@@ -1519,6 +1543,11 @@ export const App: React.FC = () => {
   const handleApplyCodeToFocused = useCallback(
     async (codeId: string) => {
       if (!activeSlug || !activeSourceId) return;
+      const targetCode = codeMap.get(codeId);
+      if (targetCode?.is_codable === false) {
+        showToast(`「${targetCode.name}」是仅分类节点，不能直接贴码（可在编辑中开启直接贴码）`, true);
+        return;
+      }
       // If text is currently selected in the reader, apply directly to that selection!
       if (pendingSelection && !pendingSelection.truncatedBlockId) {
         const target = pendingSelection.target;
@@ -2377,6 +2406,8 @@ export const App: React.FC = () => {
         setSnapshotRestoreReport(null);
         setDiffModalSnapshot(null);
         setExportHtmlOpen(false);
+        setExportQdpxOpen(false);
+        setImportQdcOpen(false);
         return;
       }
       if (isTyping || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -2387,6 +2418,8 @@ export const App: React.FC = () => {
         snapshotRestoreReport ||
         diffModalSnapshot ||
         exportHtmlOpen ||
+        exportQdpxOpen ||
+        importQdcOpen ||
         importDialogOpen ||
         importConflict ||
         searchOpen ||
@@ -2537,6 +2570,7 @@ export const App: React.FC = () => {
         onSyncChangedSource={(src) => void handleSyncChangedSource(src)}
         onOpenWorkingDoc={handleOpenWorkingDoc}
         onOpenExportHtml={() => setExportHtmlOpen(true)}
+        onOpenExportQdpx={() => setExportQdpxOpen(true)}
         onOpenTrash={() => setTrashOpen(true)}
         onTrashSource={handleTrashSource}
         onAssignSourceGroup={handleAssignSourceGroup}
@@ -2578,6 +2612,8 @@ export const App: React.FC = () => {
         onMergeCodes={handleMergeCodes}
         onSplitCode={handleSplitCode}
         onSyncChildrenColor={handleSyncChildrenColor}
+        onOpenImportQdc={() => setImportQdcOpen(true)}
+        onExportQdc={() => void handleExportQdc()}
       />
 
       {/* Center Reading Canvas (ZERO permanent top bar) */}
@@ -3492,6 +3528,31 @@ export const App: React.FC = () => {
           projectName={activeProjectConfig.name}
           codes={codes}
           onClose={() => setExportHtmlOpen(false)}
+          onToast={showToast}
+        />
+      )}
+
+      {/* Export REFI-QDA (.qdpx) Modal */}
+      {exportQdpxOpen && activeSlug && activeProjectConfig && (
+        <ExportQdpxModal
+          projectSlug={activeSlug}
+          projectName={activeProjectConfig.name}
+          sources={summary?.sources ?? []}
+          codes={codes}
+          onClose={() => setExportQdpxOpen(false)}
+          onToast={showToast}
+        />
+      )}
+
+      {/* Import REFI-QDA Codebook (.qdc) Modal */}
+      {importQdcOpen && activeSlug && (
+        <ImportQdcModal
+          projectSlug={activeSlug}
+          codes={codes}
+          onClose={() => setImportQdcOpen(false)}
+          onImported={async () => {
+            await refreshLight(activeSlug, activeSourceId);
+          }}
           onToast={showToast}
         />
       )}

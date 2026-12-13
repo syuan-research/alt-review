@@ -46,7 +46,10 @@ export const CodePickerPopover: React.FC<CodePickerPopoverProps> = ({
   onSave,
   onQuickAddCode,
 }) => {
-  const activeCodes = useMemo(() => codes.filter((c) => !c.merged_into), [codes]);
+  const activeCodes = useMemo(
+    () => codes.filter((c) => !c.merged_into && c.is_codable !== false),
+    [codes],
+  );
   const [selected, setSelected] = useState<string[]>(existingCodeIds);
   const [memo, setMemo] = useState(existingMemo);
   const [query, setQuery] = useState("");
@@ -326,7 +329,10 @@ export const StagingCodeResolvePopover: React.FC<StagingCodeResolvePopoverProps>
   onConfirm,
   onCreateAndConfirm,
 }) => {
-  const activeCodes = useMemo(() => codes.filter((c) => !c.merged_into), [codes]);
+  const activeCodes = useMemo(
+    () => codes.filter((c) => !c.merged_into && c.is_codable !== false),
+    [codes],
+  );
   const [selectedId, setSelectedId] = useState(
     item.suggested_code_id ?? activeCodes[0]?.code_id ?? "",
   );

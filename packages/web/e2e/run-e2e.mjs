@@ -1004,11 +1004,81 @@ try {
   }, { cid: code1.code_id });
   await page.waitForFunction(() => document.querySelectorAll("#turn-2 mark.span-hl").length >= 1);
 
+  // 34. Phase 2 REFI-QDA UI: .qdc dry-run import + category guard + conflict overwrite preview + .qdpx export report modal
+  await page.getByTestId("code-tree-menu-btn").click();
+  await page.getByTestId("import-qdc-btn").click();
+  await page.getByTestId("import-qdc-modal").waitFor();
+  const sampleQdc = `<?xml version="1.0" encoding="UTF-8"?>
+<CodeBook xmlns="urn:QDA-XML:codebook:1.0" origin="E2E">
+  <Codes>
+    <Code guid="11111111-1111-4111-8111-111111111111" name="分析主题分类" isCodable="false" color="#6c7a89">
+      <Description>仅用于组织子编码</Description>
+      <Code guid="22222222-2222-4222-8222-222222222222" name="细粒度子码" isCodable="true" color="#3b7a57">
+        <Description>初始定义</Description>
+      </Code>
+    </Code>
+  </Codes>
+</CodeBook>`;
+  await page.getByTestId("import-qdc-xml-input").fill(sampleQdc);
+  await page.getByTestId("import-qdc-preview").waitFor();
+  const qdcPreviewText = await page.getByTestId("import-qdc-preview").innerText();
+  assert.ok(qdcPreviewText.includes("新增 2"), `QDC dry-run preview must show 新增 2 (got ${qdcPreviewText})`);
+  await page.getByTestId("import-qdc-confirm-btn").click();
+  await page.getByTestId("import-qdc-modal").waitFor({ state: "detached" });
+
+  // Verify imported non-codable category shows 分类 badge and hides + direct apply button
+  const importedCb = store.getCodebook(project.slug).codes;
+  const catNode = importedCb.find((c) => c.name === "分析主题分类");
+  const leafNode = importedCb.find((c) => c.name === "细粒度子码");
+  assert.ok(catNode && catNode.is_codable === false, "Imported category must persist is_codable=false");
+  assert.ok(leafNode && leafNode.is_codable !== false, "Imported child code must be codable");
+  await page.getByTestId(`code-category-badge-${catNode.code_id}`).waitFor();
+  assert.equal(
+    await page.getByTestId(`code-apply-btn-${catNode.code_id}`).count(),
+    0,
+    "Non-codable category must hide + apply button",
+  );
+  assert.equal(
+    await page.getByTestId(`code-apply-btn-${leafNode.code_id}`).count(),
+    1,
+    "Codable child code must keep + apply button",
+  );
+
+  // Re-import with modified definition -> verify conflict preview preserves local by default & toggles to overwrite
+  await page.getByTestId("code-tree-menu-btn").click();
+  await page.getByTestId("import-qdc-btn").click();
+  await page.getByTestId("import-qdc-xml-input").fill(sampleQdc.replace("初始定义", "修订后的新定义"));
+  await page.getByTestId("import-qdc-conflicts").waitFor();
+  assert.ok(
+    (await page.getByTestId("import-qdc-conflicts").innerText()).includes("保留本地"),
+    "Re-import conflict must preserve local non-empty field by default",
+  );
+  await page.getByTestId("import-qdc-overwrite-definition").check();
+  await page.waitForFunction(() =>
+    document.querySelector('[data-testid="import-qdc-conflicts"]')?.textContent?.includes("将覆写"),
+  );
+  await page.keyboard.press("Escape");
+  await page.getByTestId("import-qdc-modal").waitFor({ state: "detached" });
+
+  // Open Project Gear Menu -> Export REFI-QDA (.qdpx) modal -> verify preflight report renders cleanly
+  await page.getByTestId("project-menu-btn").click();
+  await page.getByTestId("export-qdpx-btn").click();
+  await page.getByTestId("export-qdpx-modal").waitFor();
+  await page.getByTestId("export-qdpx-report").waitFor();
+  const qdpxReportText = await page.getByTestId("export-qdpx-report").innerText();
+  assert.ok(
+    qdpxReportText.includes("导出报告") && qdpxReportText.includes("Selection"),
+    `QDPX modal must show structured export report (got ${qdpxReportText})`,
+  );
+  assert.equal(await page.getByTestId("export-qdpx-download-btn").isEnabled(), true, "QDPX download button must be enabled");
+  await page.keyboard.press("Escape");
+  await page.getByTestId("export-qdpx-modal").waitFor({ state: "detached" });
+
   assert.equal(consoleErrors.length, 0, `Console errors: ${consoleErrors.join("; ")}`);
   assert.equal(pageErrors.length, 0, `Page errors: ${pageErrors.join("; ")}`);
   assert.equal(dialogEvents.length, 0, `Browser dialogs triggered: ${dialogEvents.join("; ")}`);
 
-  console.log("WP4 + WP-B..G + Track F5 + v0.2.1..v0.2.3 Playwright E2E: ALL 33 ASSERTION GROUPS PASSED (0 console/page/dialog errors).");
+  console.log("WP4 + WP-B..G + Track F5 + v0.2.1..v0.3-Phase2 Playwright E2E: ALL 34 ASSERTION GROUPS PASSED (0 console/page/dialog errors).");
 } finally {
   await browser.close();
   server.close();
