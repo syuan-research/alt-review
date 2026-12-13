@@ -10,6 +10,10 @@ Repository-facing instructions for coding agents working in `<workspace-root>\tr
 4. Check the matching process records under `<research-workspace>\workstream-b-sim-user-and-eval\notes-and-status\` (`20261208-wayfinder-tracecraft.md`, active `swe-plan`) and `compound/` when provided.
 5. Check `git status` before editing and keep unrelated changes intact.
 
+## Manual feature testing
+
+`test-tracecraft-features` is the Owner's disposable test project. Its contents, names, Codes, annotations, and Memos are arbitrary test inputs with no research meaning or preservation requirement. Use it directly for hands-on testing and bug reproduction. Change or clear test records as needed without asking the Owner to interpret, preserve, or reconstruct them. This applies only to this project. Leave external originals such as Zotero attachments untouched and keep automated tests in isolated temporary workspaces.
+
 ## Source Boundaries
 
 - `packages/core/` (`@tracecraft/core`): durable plain-file `WorkspaceStore` (YAML / JSON / JSONL under `<dataRoot>/projects/<slug>/`), 3-level Quotation anchoring, QDA `snapshots/`, `buildTurnOutline`, and local rebuildable `node:sqlite` FTS5 + P90 index.
