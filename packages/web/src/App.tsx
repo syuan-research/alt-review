@@ -82,6 +82,7 @@ import {
 import { LeftCodeTree } from "./components/LeftCodeTree.js";
 import { LeftSourceNav } from "./components/LeftSourceNav.js";
 import {
+  markdownTitleBlockId,
   type CodeLabelDisplayMode,
   type QuotationHighlightMeta,
 } from "./components/MarkdownText.js";
@@ -331,6 +332,10 @@ export const App: React.FC = () => {
 
   // ---- Derived Lookups (Memoized) ----
   const turns = useMemo(() => groupBlocksByTurn(blocks), [blocks]);
+  const documentTitleBlockId = useMemo(
+    () => sourceMeta?.harness === "markdown" ? markdownTitleBlockId(blocks, sourceMeta.title) : undefined,
+    [blocks, sourceMeta?.harness, sourceMeta?.title],
+  );
 
   const blockToTurn = useMemo(() => {
     const m = new Map<string, number>();
@@ -3411,7 +3416,7 @@ export const App: React.FC = () => {
                 )}
               </div>
             ) : (
-              <div className={`stage-inner${scanAllMargin ? " scan-margin" : ""}`}>
+              <div className={`stage-inner${scanAllMargin ? " scan-margin" : ""}${sourceMeta.harness === "markdown" ? " markdown-stage" : ""}`}>
                 <DocHeader
                   meta={sourceMeta}
                   evalMode={evalMode}
@@ -3451,6 +3456,7 @@ export const App: React.FC = () => {
                       turn={turn}
                       prevModel={prevModel}
                       isDocument={isCurrentDocument}
+                      documentTitleBlockId={documentTitleBlockId}
                       focused={focusedTurn === turn.turn_idx}
                       multiSelected={multiSelectedTurns.has(turn.turn_idx)}
                       dimmed={outsideRange || dimmedByCode}

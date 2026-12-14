@@ -835,6 +835,10 @@ button:disabled {
   gap: 16px;
 }
 
+.markdown-stage > :is(.doc-head, .turn-row) {
+  border-bottom: 0;
+}
+
 .turn-row.dimmed {
   opacity: 0.30;
 }

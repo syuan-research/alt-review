@@ -911,6 +911,7 @@ AiSuggestionCard.displayName = "AiSuggestionCard";
 /* ==================== MEMOIZED BLOCK VIEW (LAZY FOLD + ON-DEMAND FULL BLOCK) ==================== */
 
 interface BlockViewProps {
+  hideDocumentHeading?: boolean;
   block: SourceBlockPreviewDto;
   fullContentOverride?: string;
   loadingFull?: boolean;
@@ -938,6 +939,7 @@ interface BlockViewProps {
 const BlockView: React.FC<BlockViewProps> = React.memo(
   ({
     block,
+    hideDocumentHeading,
     fullContentOverride,
     loadingFull,
     onLoadFullBlock,
@@ -1124,6 +1126,7 @@ const BlockView: React.FC<BlockViewProps> = React.memo(
         <MarkdownText
           blockId={block.block_id}
           text={content}
+          hideDocumentHeading={hideDocumentHeading}
           literal={typeof block.fields?.page_number === "number"}
           quotations={spanQuotations}
           pendingSpan={pendingSpan}
@@ -1147,6 +1150,7 @@ BlockView.displayName = "BlockView";
 /* ==================== MEMOIZED TURN ROW ==================== */
 
 interface TurnRowProps {
+  documentTitleBlockId?: string;
   idPrefix?: string;
   turn: TurnGroup;
   prevModel: string | null;
@@ -1206,6 +1210,7 @@ interface TurnRowProps {
 export const TurnRow: React.FC<TurnRowProps> = React.memo(
   ({
     idPrefix = "",
+    documentTitleBlockId,
     turn,
     prevModel,
     isDocument = false,
@@ -1513,6 +1518,7 @@ export const TurnRow: React.FC<TurnRowProps> = React.memo(
               <BlockView
                 key={blk.block_id}
                 block={blk}
+                hideDocumentHeading={blk.block_id === documentTitleBlockId}
                 fullContentOverride={fullBlockCache[blk.block_id]}
                 loadingFull={loadingBlockIds.has(blk.block_id)}
                 onLoadFullBlock={onLoadFullBlock}
@@ -1778,7 +1784,6 @@ export const DocHeader: React.FC<DocHeaderProps> = React.memo(
   }) => {
     const primaryWhole = wholeSourceAnnotations[0] ?? null;
     const isDoc = isDocumentSource(meta);
-    const showSourceTitle = meta.harness !== "markdown";
     const [opsHidden, setOpsHidden] = useState(false);
     const [opsHover, setOpsHover] = useState(false);
     const [opsTick, setOpsTick] = useState(0);
@@ -1819,8 +1824,8 @@ export const DocHeader: React.FC<DocHeaderProps> = React.memo(
           ))}
         </div>
 
-        {(showSourceTitle || evalMode) && <div className="doc-title-row">
-          {showSourceTitle && <h1 className="doc-title">{meta.title}</h1>}
+        <div className="doc-title-row">
+          <h1 className="doc-title">{meta.title}</h1>
           {evalMode && (
             <div className="verdict-group" aria-label="整条轨迹判定">
               <button
@@ -1843,7 +1848,7 @@ export const DocHeader: React.FC<DocHeaderProps> = React.memo(
               </button>
             </div>
           )}
-        </div>}
+        </div>
 
         <div
           className="doc-tags-line"

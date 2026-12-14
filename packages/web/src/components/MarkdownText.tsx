@@ -58,6 +58,7 @@ interface HighlightedTextProps {
   text: string;
   /** When true (e.g. PDF pages), render verbatim text with pre-wrap instead of Markdown parsing. */
   literal?: boolean;
+  hideDocumentHeading?: boolean;
   quotations: Array<AnchoredQuotationDto | ProjectedBlockSpan>;
   pendingSpan: TextSpanTarget[];
   activeQuotationId: string | null;
@@ -220,6 +221,19 @@ function parseMarkdownBlocks(raw: string): MarkdownBlock[] {
   }
 
   return blocks;
+}
+
+export function markdownTitleBlockId(
+  blocks: ReadonlyArray<{ block_id: string; kind: string; content: string }>,
+  title: string,
+): string | undefined {
+  for (const block of blocks) {
+    if (block.kind !== "message" || !/^#\s/m.test(block.content)) continue;
+    const heading = parseMarkdownBlocks(block.content).find((part) => part.type === "heading" && part.level === 1);
+    if (!heading) continue;
+    return heading.lines[0]?.replace(/[ \t]+#+$/, "").trim() === title ? block.block_id : undefined;
+  }
+  return undefined;
 }
 
 function hexToSoftBg(hex: string, alpha = 0.16): string {
@@ -601,6 +615,7 @@ export const MarkdownText: React.FC<HighlightedTextProps> = React.memo(
     blockId,
     text,
     literal = false,
+    hideDocumentHeading = false,
     quotations,
     pendingSpan,
     activeQuotationId,
@@ -650,6 +665,10 @@ export const MarkdownText: React.FC<HighlightedTextProps> = React.memo(
     }, [cancelMarkClick]);
 
     const blocks = useMemo(() => (literal ? [] : parseMarkdownBlocks(text)), [literal, text]);
+
+    const documentHeading = hideDocumentHeading
+      ? blocks.findIndex((part) => part.type === "heading" && part.level === 1)
+      : -1;
 
     // Build flattened visible text map across blocks so spans (including cross-paragraph/list) match cleanly
     const { blockOffsets, flatVisible } = useMemo(() => {
@@ -919,7 +938,8 @@ export const MarkdownText: React.FC<HighlightedTextProps> = React.memo(
             const visLen = visibleTextOfInline(line).length;
             const local = sliceSpansForLine(lineStart, visLen);
             const rendered = renderInlineWithMarks(line, lineStart, local, ctx, `h-${bIdx}`);
-            if (blk.level === 1) return <h1 key={bIdx}>{rendered}</h1>;
+            // Retain the heading's text in the DOM used to resolve selection offsets.
+            if (blk.level === 1) return <h1 key={bIdx} hidden={bIdx === documentHeading}>{rendered}</h1>;
             if (blk.level === 2) return <h2 key={bIdx}>{rendered}</h2>;
             if (blk.level === 3) return <h3 key={bIdx}>{rendered}</h3>;
             return <h4 key={bIdx}>{rendered}</h4>;
