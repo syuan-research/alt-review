@@ -1014,10 +1014,10 @@ export const App: React.FC = () => {
     [showToast],
   );
 
-  const handleOpenSourceFile = useCallback(async (source: SourceListItemDto) => {
+  const handleOpenSourceFile = useCallback(async (sourceId: string) => {
     if (!activeSlug) return;
     try {
-      const { meta } = await api.getSourceAnnotations(activeSlug, source.source_id);
+      const { meta } = await api.getSourceAnnotations(activeSlug, sourceId);
       const ref = meta.raw_ref;
       const localPath = ref?.original_path ?? (ref?.archived_path ? undefined : ref?.path);
       const desktop = getDesktopBridge();
@@ -1036,7 +1036,7 @@ export const App: React.FC = () => {
       if (!ref?.archived_path) {
         throw new Error(localError ?? (localPath ? "请在桌面版打开源文件" : "这份材料没有可打开的源文件"));
       }
-      const response = await fetch(api.sourceOriginalUrl(activeSlug, source.source_id));
+      const response = await fetch(api.sourceOriginalUrl(activeSlug, sourceId));
       if (!response.ok) throw new Error(localError ?? "无法读取归档原件");
       const url = URL.createObjectURL(await response.blob());
       const link = document.createElement("a");
@@ -2985,7 +2985,7 @@ export const App: React.FC = () => {
               </div>
             )}
             <div className="format-tools" ref={setFormatSlot} />
-            {sourceMeta.harness !== "pdf" && <span className="reader-file" title={sourceMeta.title}>{sourceMeta.title}</span>}
+            {sourceMeta.harness !== "pdf" && sourceMeta.harness !== "markdown" && <span className="reader-file" title={sourceMeta.title}>{sourceMeta.title}</span>}
             <div className="reader-common">
               {!compactNav ? <div className="workspace-links">{workspaceActions}</div> :
               <details className="reader-menu workspace-menu">
@@ -3424,11 +3424,8 @@ export const App: React.FC = () => {
                   onUpdateCoding={handleUpdateCodingInline}
                   onCopySourceRef={handleCopySourceRef}
                   onOpenOriginal={
-                    activeSlug && sourceMeta.raw_ref?.archived_path
-                      ? () => {
-                          const url = api.sourceOriginalUrl(activeSlug, sourceMeta.source_id);
-                          window.open(url, "_blank", "noopener,noreferrer");
-                        }
+                    activeSlug && sourceMeta.raw_ref
+                      ? () => void handleOpenSourceFile(sourceMeta.source_id)
                       : undefined
                   }
                   canResegment={canResegmentCurrentDoc}

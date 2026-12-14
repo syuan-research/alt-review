@@ -25,7 +25,7 @@ interface LeftSourceNavProps {
   onOpenExportHtml?: () => void;
   onOpenExportQdpx?: () => void;
   onOpenTrash?: () => void;
-  onOpenSourceFile: (source: SourceListItemDto) => Promise<void>;
+  onOpenSourceFile: (sourceId: string) => Promise<void>;
   onTrashSource?: (source: SourceListItemDto) => Promise<void>;
   onAssignSourceGroup?: (sourceId: string, group: string | null) => Promise<void>;
   sources: SourceListItemDto[];
@@ -685,7 +685,7 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
               e.stopPropagation();
               const target = srcCtxMenu.source;
               setSrcCtxMenu(null);
-              void onOpenSourceFile(target);
+              void onOpenSourceFile(target.source_id);
             }}>
               打开源文件
             </button>

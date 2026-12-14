@@ -1778,6 +1778,7 @@ export const DocHeader: React.FC<DocHeaderProps> = React.memo(
   }) => {
     const primaryWhole = wholeSourceAnnotations[0] ?? null;
     const isDoc = isDocumentSource(meta);
+    const showSourceTitle = meta.harness !== "markdown";
     const [opsHidden, setOpsHidden] = useState(false);
     const [opsHover, setOpsHover] = useState(false);
     const [opsTick, setOpsTick] = useState(0);
@@ -1818,8 +1819,8 @@ export const DocHeader: React.FC<DocHeaderProps> = React.memo(
           ))}
         </div>
 
-        <div className="doc-title-row">
-          <h1 className="doc-title">{meta.title}</h1>
+        {(showSourceTitle || evalMode) && <div className="doc-title-row">
+          {showSourceTitle && <h1 className="doc-title">{meta.title}</h1>}
           {evalMode && (
             <div className="verdict-group" aria-label="整条轨迹判定">
               <button
@@ -1842,7 +1843,7 @@ export const DocHeader: React.FC<DocHeaderProps> = React.memo(
               </button>
             </div>
           )}
-        </div>
+        </div>}
 
         <div
           className="doc-tags-line"
@@ -1925,19 +1926,19 @@ export const DocHeader: React.FC<DocHeaderProps> = React.memo(
               >
                 {isDoc ? "+ 整篇编码" : "+ 整条编码"}
               </button>
-              {onOpenOriginal && meta.raw_ref?.archived_path && (
+              {onOpenOriginal && (
                 <button
                   type="button"
                   className="chip-add"
                   data-testid="open-original-file-btn"
-                  title="查看已归档的原始文件（DOCX / PDF / 原稿）"
+                  title="打开源文件或下载归档原件"
                   onClick={(e) => {
                     e.stopPropagation();
                     setOpsTick((n) => n + 1);
                     onOpenOriginal();
                   }}
                 >
-                  打开原件
+                  打开源文件
                 </button>
               )}
               {onCopySourceRef && (
