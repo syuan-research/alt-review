@@ -259,6 +259,23 @@ async function api(
   }
   const project = projectSlug(store, required(slug, "Project slug"));
 
+  if (resource === "reading-rounds" && !id) {
+    if (method === "GET") {
+      json(res, 200, store.listReadingRounds(project));
+      return;
+    }
+    if (method === "POST") {
+      const input = await body(req);
+      json(res, 200, await store.recordReading(project, input.name !== undefined
+        ? { name: required(input.name, "Round name") }
+        : {
+            round_id: required(input.round_id, "Round"),
+            source_id: required(input.source_id, "Source"),
+            status: choice(input.status, ["read", "later", "skip", "clear"] as const, "Reading status"),
+          }));
+      return;
+    }
+  }
   if (resource === "import-qdc" && !id && method === "POST") {
     const input = await body(req);
     if (input.dry_run !== undefined && typeof input.dry_run !== "boolean") {
@@ -566,7 +583,9 @@ async function api(
     }
   }
   if (resource === "sources" && id === "check-updates" && !operation && method === "GET") {
-    json(res, 200, { sources: await checkSourceUpdates(store.listSourceMetas(project), store.dataRoot) });
+    const filter = url.searchParams.get("source_id");
+    const metas = filter ? [store.getSourceMeta(project, filter)] : store.listSourceMetas(project);
+    json(res, 200, { sources: await checkSourceUpdates(metas, store.dataRoot) });
     return;
   }
   if (resource === "sources" && id) {

@@ -23,8 +23,6 @@ interface MemoWorkspaceProps {
   initialMemoId?: string | null;
   compact?: boolean;
   testId?: string;
-  pendingInsertQuote?: { quotationId: string; seq: number } | null;
-  onConsumedInsertQuote?: () => void;
   onActiveMemoChange?: (memoId: string | null) => void;
   onJumpToQuotation: (sourceId: string, quotationId: string, blockId?: string) => void;
   onDataMutated: () => Promise<void>;
@@ -62,8 +60,6 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
   initialMemoId,
   compact = false,
   testId,
-  pendingInsertQuote = null,
-  onConsumedInsertQuote,
   onActiveMemoChange,
   onJumpToQuotation,
   onDataMutated,
@@ -80,7 +76,6 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
   const [searchQuery, setSearchQuery] = useState("");
   const [searchIds, setSearchIds] = useState<Set<string> | null>(null);
   const [activeMemoId, setActiveMemoId] = useState<string | null>(initialMemoId ?? null);
-  const lastConsumedInsertSeqRef = useRef<number>(0);
 
   // Create form
   const [showNew, setShowNew] = useState(false);
@@ -269,6 +264,19 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
   // TipTap v3 Editor instance (shouldRerenderOnTransaction keeps toolbar active states synced with caret)
   const editor = useEditor({
     shouldRerenderOnTransaction: true,
+    editorProps: {
+      handleDrop(view, event) {
+        const data = event.dataTransfer;
+        if (!data) return false;
+        const token = data.getData("text/plain");
+        const point = view.posAtCoords({ left: event.clientX, top: event.clientY });
+        if (!point || !/^\[\[quote:[\w-]+\]\]$/.test(token)) return false;
+        event.preventDefault();
+        view.dispatch(view.state.tr.insertText(token + " ", point.pos, point.pos));
+        view.focus();
+        return true;
+      },
+    },
     extensions: [
       StarterKit,
       Placeholder.configure({
@@ -477,51 +485,6 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
     setQuotePickerOpen(false);
     setQuoteSearch("");
   }, [editMode, editor, scheduleAutosave]);
-
-  // Handle external 1-click "插入当前 Memo" trigger from Reader highlights/cards
-  useEffect(() => {
-    if (!pendingInsertQuote || pendingInsertQuote.seq === lastConsumedInsertSeqRef.current) return;
-    if (!memosLoaded) return;
-
-    const { quotationId, seq } = pendingInsertQuote;
-    if (loadedMemo && hydratedMemoIdRef.current === `${projectSlug}::${loadedMemo.memo_id}`) {
-      lastConsumedInsertSeqRef.current = seq;
-      insertQuotationToken(quotationId);
-      onConsumedInsertQuote?.();
-      onToastRef.current(`已插入引用到「${loadedMemo.title}」`);
-      return;
-    }
-
-    if (memos.length === 0) {
-      lastConsumedInsertSeqRef.current = seq;
-      void (async () => {
-        try {
-          const created = await api.createMemo(projectSlug, {
-            title: "分析笔记",
-            scope: "free",
-            code_id: null,
-            markdown: `[[quote:${quotationId}]] \n`,
-          });
-          await refreshMemoList();
-          setActiveMemoId(created.memo_id);
-          await onDataMutatedRef.current();
-          onConsumedInsertQuote?.();
-          onToastRef.current(`已新建「${created.title}」并插入引用`);
-        } catch (err) {
-          onToastRef.current(err instanceof Error ? err.message : "插入 Memo 失败", true);
-        }
-      })();
-    }
-  }, [
-    pendingInsertQuote,
-    memosLoaded,
-    memos.length,
-    loadedMemo,
-    projectSlug,
-    insertQuotationToken,
-    refreshMemoList,
-    onConsumedInsertQuote,
-  ]);
 
   const handleCreateMemo = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -885,7 +848,7 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
         {!loadedMemo ? (
           <div style={{ padding: compact ? 16 : 28, fontSize: "var(--fs-sm)", color: "var(--text-3)" }}>
             {compact
-              ? "点上方「+ 新建」开始边读边写 Memo，或在任意高亮片段点「插入 Memo」自动创建。"
+              ? "点上方「+ 新建」开始边读边写 Memo。"
               : "选择左侧一篇分析 Memo，或新建一篇自由主题 / 编码级 Memo（底层落盘为标准 Markdown `.md` 文件，Obsidian 与外部 Agent 均可直接读写）。"}
           </div>
         ) : (

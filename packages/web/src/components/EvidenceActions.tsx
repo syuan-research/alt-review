@@ -23,6 +23,7 @@ type Operation =
   | "save"
   | "image_source"
   | "region_text"
+  | "reference"
   | "jump";
 type State = {
   slug: string | null;
@@ -50,6 +51,11 @@ export async function takeEvidence(s: State, q: Evidence, op: Operation, coding?
   const t = q.target,
     title = s.meta?.title ?? "";
   try {
+    if (op === "reference" && q.quotation_id) {
+      await navigator.clipboard.writeText(`[[quote:${q.quotation_id}]]`);
+      s.toast("已复制选段引用");
+      return;
+    }
     if (t.kind === "pdf_region") {
       if (op === "jump") {
         s.jump(t.page_number, q.quotation_id);
@@ -154,7 +160,7 @@ export function EvidenceActions({ quote, coding, menu, close }: Props) {
     </button>
   );
   const primary = region ? action("image", "复制图片") : action("raw", menu ? "复制原文" : "复制");
-  const extras = region ? (
+  const choices = region ? (
     <>
       {menu && action("region_text", "复制区域文字")}
       {action("save", "保存为 PNG")}
@@ -168,6 +174,7 @@ export function EvidenceActions({ quote, coding, menu, close }: Props) {
       {action("for_agent", "复制给外部 Agent")}
     </>
   );
+  const extras = <>{choices}{quote.quotation_id && action("reference", "复制选段引用")}</>;
   if (menu)
     return (
       <>

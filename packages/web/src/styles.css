@@ -4699,12 +4699,7 @@ mark.pending-highlight {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 6px 12px;
-  padding-right: 120px;
-  border-bottom: 1px solid var(--hairline);
-  background: var(--panel);
-  flex-shrink: 0;
-  flex-wrap: wrap;
+  width: max-content;
 }
 
 .pdf-tb-grp {
@@ -4831,7 +4826,7 @@ mark.pending-highlight {
 }
 
 .pdf-page-textlayer.textLayer ::selection {
-  background: rgba(70, 106, 148, 0.28);
+  background: var(--pending-hl);
   color: transparent;
 }
 
@@ -4870,8 +4865,8 @@ mark.pending-highlight {
 }
 
 .pdf-hl-rect.pending {
-  background: rgba(70, 106, 148, 0.24);
-  border-bottom: 1.5px solid var(--steel);
+  background: var(--pending-hl);
+  border: 0;
   pointer-events: none;
 }
 
@@ -5022,11 +5017,81 @@ mark.pending-highlight {
 .sel-bar { max-width: calc(100vw - 24px); flex-wrap: wrap; }
 .sel-bar > .flat-btn { background: transparent; border: 0; }
 
-/* The expanded controls must not cover the PDF toolbar. */
-.center:has(.pdf-reader-shell) > .whisper-corner {
-  position: relative;
-  top: 0;
-  right: 0;
-  align-self: flex-end;
-  flex-shrink: 0;
+
+.reader-tools, .reader-common, .reader-modes, .workspace-links, .round-choice, .round-panel form {
+  display: flex;
+  align-items: center;
+  gap: 4px;
 }
+.reader-tools {
+  position: relative;
+  flex: none;
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--hairline);
+  background: var(--canvas);
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+  z-index: 26;
+  container-type: inline-size;
+}
+.reader-modes {
+  padding-right: 8px;
+  border-right: 1px solid var(--hairline);
+  margin-right: 5px;
+}
+.reader-tools .w-pill, .reader-tools .flat-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  color: inherit;
+  height: 26px;
+  cursor: pointer;
+  padding: 0 7px;
+  font: inherit;
+  white-space: nowrap;
+}
+.reader-tools :is(.w-pill, .flat-btn):hover { background: var(--hover); }
+.reader-tools :is(.primary, .on, [aria-pressed="true"]) { color: var(--steel-active); background: var(--pending-hl); }
+.reader-common { margin-left: auto; gap: 1px; }
+.format-tools { min-width: 0; overflow-x: auto; scrollbar-width: thin; }
+.reader-options, .round-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  position: absolute;
+  right: 6px;
+  top: 100%;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  padding: 6px;
+  box-shadow: var(--shadow-pop);
+  max-width: calc(100% - 12px);
+}
+.reader-options .w-pill { justify-content: flex-start; }
+.reader-options .w-sep { display: none; }
+.round-panel { width: 280px; padding: 10px; gap: 8px; }
+.round-choice select:first-child { min-width: 0; flex: 1; }
+.reader-menu summary { list-style: none; }
+.reader-menu summary::-webkit-details-marker { display: none; }
+.reader-menu[open] summary { background: var(--active-row); }
+@container (max-width: 600px) {
+  .reader-tools :is(.w-pill, .flat-btn) { padding: 0 4px; }
+  .reader-modes { padding: 0; margin: 0; }
+  .pdf-toolbar, .pdf-tb-grp { gap: 1px; }
+}
+.sel-bar .flat-input { color: var(--ink); caret-color: var(--ink); }
+
+.previewing-text :is(.stage-scroll, .dual-pane-scroll, .pdf-scroll-stage) ::selection { background: transparent; }
+.selection-preview { position: fixed; inset: 0; pointer-events: none; z-index: 19; }
+.selection-preview i { position: absolute; background: var(--pending-hl); }
+
+.reader-file { overflow: hidden; text-overflow: ellipsis; color: var(--text-2); }
+.reader-tools summary { user-select: none; }
+.reader-tools .reader-options { max-height: min(420px, 80vh); overflow: auto; }
+
+.reflow-figure .region-image { width: 100%; }
+.reflow-figure .region-image:has(img) img { width: 100%; max-height: none; }
+.reflow-figure .region-image { aspect-ratio: var(--crop-ratio); }

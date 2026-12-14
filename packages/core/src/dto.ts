@@ -59,6 +59,7 @@ export interface SourceListItemDto {
   turn_count: number;
   block_count: number;
   coding_count: number;
+  coded_segment_count?: number;
   pending_ai_count: number;
   needs_drift_rereview: boolean;
   updated_at: string;

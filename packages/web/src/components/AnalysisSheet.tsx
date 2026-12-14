@@ -1,3 +1,4 @@
+import { RoundCell, exportRounds, type useReadingRounds } from "./ReadingRounds.js";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   BinaryVerdict,
@@ -18,6 +19,7 @@ export type SheetLayoutMode = "peek" | "split";
 
 interface AnalysisSheetProps {
   projectSlug: string;
+  reading: ReturnType<typeof useReadingRounds>;
   sources: SourceListItemDto[];
   codes: CodeNode[];
   dataVersion: number;
@@ -35,13 +37,6 @@ interface AnalysisSheetProps {
     anchorRect: DOMRect,
   ) => void;
 }
-
-const REVIEW_STATE_LABELS: Record<ReviewState, string> = {
-  unreviewed: "未看",
-  in_progress: "审阅中",
-  reviewed: "已看",
-  deferred: "暂缓",
-};
 
 const ROLE_LABELS: Record<CodeExemplar["role"], string> = {
   typical: "典型正例",
@@ -78,6 +73,7 @@ function collectDescendantCodeIds(codes: readonly CodeNode[], rootId: string): S
 
 export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
   projectSlug,
+  reading,
   sources,
   codes,
   dataVersion,
@@ -106,7 +102,9 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
   const [codeFilter, setCodeFilter] = useState<string>("");
   const [sourceFilter, setSourceFilter] = useState<string>("");
   const [harnessFilter, setHarnessFilter] = useState<string>("");
-  const [triageFilter, setTriageFilter] = useState<ReviewState | "all">("all");
+  const [showAllRounds, setShowAllRounds] = useState(false);
+  const activeRound = reading.rounds.find(r => r.id === reading.id) ?? reading.rounds[0];
+  const columns = showAllRounds ? reading.rounds : activeRound ? [activeRound] : [];
   const [focusCodeId, setFocusCodeId] = useState<string>(
     initialFocusCodeId || activeCodes[0]?.code_id || "",
   );
@@ -229,7 +227,7 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
   const filteredSources = useMemo(() => {
     const needle = query.trim().toLowerCase();
     return sources.filter((s) => {
-      if (triageFilter !== "all" && s.review_state !== triageFilter) return false;
+
       if (harnessFilter && s.harness !== harnessFilter) return false;
       if (needle) {
         if (
@@ -242,7 +240,7 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
       }
       return true;
     });
-  }, [sources, triageFilter, harnessFilter, query]);
+  }, [sources, harnessFilter, query]);
 
   // ---- View 3: Single-Code Focus (Positive Hits vs Close-but-no Boundary) ----
   const focusPositiveItems = useMemo(() => {
@@ -444,7 +442,7 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
             </div>
             {activeSource && (
               <div style={{ fontSize: "var(--fs-xs)", color: "var(--text-3)" }}>
-                {activeSource.harness} · {REVIEW_STATE_LABELS[activeSource.review_state]} · {activeSource.turn_count} 轮
+                {activeSource.harness}
               </div>
             )}
           </div>
@@ -587,7 +585,7 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
               data-testid="sheet-view-triage"
               onClick={() => setView("triage")}
             >
-              会话与 Triage ({sources.length})
+              文件 ({sources.length})
             </button>
             <button
               type="button"
@@ -629,7 +627,7 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
             <input
               className="flat-input"
               style={{ width: 210 }}
-              placeholder={view === "triage" ? "筛选会话标题 / 模型…" : "搜索摘录 / 编码 / Memo…"}
+              placeholder={view === "triage" ? "筛选文件名 / 模型…" : "搜索摘录 / 编码 / Memo…"}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
@@ -658,7 +656,7 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
                 value={sourceFilter}
                 onChange={(e) => setSourceFilter(e.target.value)}
               >
-                <option value="">全部会话</option>
+                <option value="">全部文件</option>
                 {sources.map((s) => (
                   <option key={s.source_id} value={s.source_id}>
                     {s.title}
@@ -668,20 +666,13 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
             </>
           )}
 
-          {view === "triage" && (
-            <div style={{ display: "inline-flex", gap: 4 }}>
-              {(["all", "unreviewed", "in_progress", "reviewed", "deferred"] as const).map((st) => (
-                <button
-                  key={st}
-                  type="button"
-                  className={`filter-chip${triageFilter === st ? " active" : ""}`}
-                  onClick={() => setTriageFilter(st)}
-                >
-                  {st === "all" ? "全部" : REVIEW_STATE_LABELS[st]}
-                </button>
-              ))}
-            </div>
-          )}
+          {view === "triage" && <>
+            {reading.rounds.length > 1 && <button className="flat-btn" onClick={()=>setShowAllRounds(!showAllRounds)}>
+              {showAllRounds ? "当前轮次" : "历次记录"}
+            </button>}
+            {reading.rounds.length > 0 && <button className="flat-btn" onClick={()=>exportRounds(reading.rounds,filteredSources)}>导出轮次</button>}
+            {reading.error && <span role="alert">{reading.error}</span>}
+          </>}
 
           {view !== "code-focus" && harnesses.length > 1 && (
             <select
@@ -741,7 +732,7 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
                     <th>摘录 / 目标</th>
                     <th>编码</th>
                     <th>Segment Memo（点击可改）</th>
-                    <th>来源会话</th>
+                    <th>文件</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -824,10 +815,10 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
             <table className="sheet-table" data-testid="sheet-triage-table">
               <thead>
                 <tr>
-                  <th>会话（键盘 j/k 步进，Enter 进阅读器）</th>
-                  <th>审阅状态</th>
+                  <th>文件</th>
+                  {columns.map(r=><th key={r.id}>{r.name}</th>)}
                   <th>整条判定</th>
-                  <th>轨迹级编码</th>
+                  <th>文件编码</th>
                   <th>规模 / 待审</th>
                   <th>操作</th>
                 </tr>
@@ -850,24 +841,9 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
                           {s.primary_model ? ` · ${s.primary_model}` : ""}
                         </div>
                       </td>
-                      <td onClick={(e) => e.stopPropagation()}>
-                        <select
-                          className="flat-select"
-                          style={{ width: 92 }}
-                          value={s.review_state}
-                          data-testid={`triage-state-${s.source_id}`}
-                          onChange={(e) =>
-                            void handleUpdateSourceField(s.source_id, {
-                              review_state: e.target.value as ReviewState,
-                            })
-                          }
-                        >
-                          <option value="unreviewed">未看</option>
-                          <option value="in_progress">审阅中</option>
-                          <option value="reviewed">已看</option>
-                          <option value="deferred">暂缓</option>
-                        </select>
-                      </td>
+                      {columns.map(r=><td key={r.id} onClick={e=>e.stopPropagation()}>
+                        <RoundCell model={reading} round={r} file={s.source_id} />
+                      </td>)}
                       <td onClick={(e) => e.stopPropagation()}>
                         <div style={{ display: "inline-flex", gap: 4 }}>
                           <button
@@ -912,7 +888,7 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
                         </div>
                       </td>
                       <td style={{ whiteSpace: "nowrap", fontSize: "var(--fs-xs)", color: "var(--text-2)" }}>
-                        {s.turn_count} 轮 · {s.coding_count} 标
+                        {s.turn_count} {s.harness === "pdf" ? "页" : s.content_kind === "document" ? "段" : "轮"} · {s.coded_segment_count ?? s.coding_count} 标
                         {s.pending_ai_count > 0 ? ` · AI ${s.pending_ai_count}` : ""}
                       </td>
                       <td style={{ whiteSpace: "nowrap" }} onClick={(e) => e.stopPropagation()}>

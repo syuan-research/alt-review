@@ -17,6 +17,7 @@ export interface ComplexBlock {
   role: string;
   bbox?: PdfBox;
   caption_text?: string;
+  caption_box?: PdfBox;
   has_bbox: boolean;
 }
 export interface PdfReflowDocument {
@@ -78,8 +79,8 @@ function classify(line: Line, bodySize: number): ReflowText["kind"] {
   if (/^H[1-6]?$/.test(line.tag ?? "")) return "heading";
   if (line.tag === "Caption") return "caption";
   if (line.tag === "LI") return "list_item";
-  if (line.tag === "P") return "paragraph";
   if (caption.test(line.text)) return "caption";
+  if (line.tag === "P") return "paragraph";
   if (
     line.text.length < 125 &&
     (line.size >= bodySize * 1.17 ||
@@ -195,6 +196,18 @@ export function buildPdfReflowDocument(blocks: readonly NormalizedBlock[], layou
   for (const [index, page] of layout.pages.entries()) {
     const lines = pages[index],
       size = Math.max(bodySize, median(lines.map((l) => l.size)));
+    // Keep multi-panel diagrams intact. Their labels otherwise become dozens
+    // of disconnected paragraphs before the drawing in the reading view.
+    const figureCaption = lines.find(l => l.y < page.height_pt * .45 && /^(fig(?:ure)?\.?|图)\s*\d+/i.test(l.text));
+    const panels = figureCaption && lines.filter(l => l.y > figureCaption.y && /^\([A-Z]\)(?:\s|$)/.test(l.text));
+    let panelBox: PdfBox | undefined;
+    if (figureCaption && panels && panels.length >= 2) {
+      const top = Math.min(page.height_pt, Math.max(...panels.map(p => p.y + p.size)) + 14);
+      const bottom = figureCaption.y + figureCaption.size;
+      const left = Math.max(0, Math.min(...panels.map(p=>p.x))-14);
+      panelBox = { x_pt:left, y_pt:bottom, width_pt:page.width_pt - 2*left, height_pt:top-bottom };
+      if (panelBox.width_pt < page.width_pt * .65 || panelBox.height_pt < size*4) panelBox = undefined;
+    }
     const objects = (page.complex_blocks ?? []).map((o) => ({ ...o, added: false }));
     const addObject = (obj: (typeof objects)[number] | undefined, role: string, label?: string) => {
       if (obj) obj.added = true;
@@ -211,6 +224,7 @@ export function buildPdfReflowDocument(blocks: readonly NormalizedBlock[], layou
     let visible = !page.has_text_layer;
     for (const l of lines) {
       if (
+        (panelBox && l.y >= panelBox.y_pt && l.y < panelBox.y_pt + panelBox.height_pt) ||
         (l.margin && ((margins.get(l.margin)?.size ?? 0) >= 2 || /^[-–—]?\s*\d+\s*[-–—]?$/.test(l.text))) ||
         l.tag === "Artifact" ||
         (l.runs.length &&
@@ -261,6 +275,15 @@ export function buildPdfReflowDocument(blocks: readonly NormalizedBlock[], layou
         const existing = related && doc.nodes.find((n) => n.kind === "complex_block" && n.bbox === related.bbox);
         if (existing?.kind === "complex_block") existing.caption_text = l.text;
         else addObject(related, role, l.text);
+        const figure = existing ?? doc.nodes.at(-1);
+        if (figure?.kind === "complex_block") {
+          const right = Math.max(l.x, ...l.runs.map(r => r.x_pt + r.width_pt));
+          figure.caption_box = { x_pt: l.x, y_pt: l.y, width_pt: right - l.x, height_pt: l.size };
+          if (panelBox && l === figureCaption) {
+            figure.bbox = panelBox;
+            figure.has_bbox = true;
+          }
+        }
       }
       const last = doc.nodes.at(-1);
       if (

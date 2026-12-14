@@ -1,3 +1,5 @@
+import { useSelectionPreview } from "./utils/useSelectionPreview.js";
+import { RoundMenu, useReadingRounds } from "./components/ReadingRounds.js";
 import { usePdfSource } from "./utils/usePdfSource.js";
 import { PdfReflowReader } from "./components/PdfReflowReader.js";
 import { EvidenceActions, EvidenceContext, takeEvidence } from "./components/EvidenceActions.js";
@@ -183,8 +185,6 @@ export const App: React.FC = () => {
       justSelectedAtRef.current = Date.now();
     }
   }, []);
-  const [railMemoInsertQuote, setRailMemoInsertQuote] = useState<{ quotationId: string; seq: number } | null>(null);
-  const railMemoInsertSeqRef = useRef(0);
   const [trashOpen, setTrashOpen] = useState(false);
   const [snapshotRestoreReport, setSnapshotRestoreReport] = useState<RestoreSnapshotResult | null>(null);
   const [diffModalSnapshot, setDiffModalSnapshot] = useState<SnapshotMeta | null>(null);
@@ -1306,7 +1306,7 @@ export const App: React.FC = () => {
           as_children: asChildren,
         });
         await refreshLight(activeSlug, activeSourceId);
-        showToast("已拆分编码，并标记相关旧轨迹待复核");
+        showToast("已拆分编码，并保留原编码供整理");
       } catch (err) {
         showToast(err instanceof Error ? err.message : "拆分编码失败", true);
       }
@@ -2079,13 +2079,6 @@ export const App: React.FC = () => {
     [activeSlug, activeSourceId, pendingSelection, codeMap, pushUndo, refreshLight, showToast],
   );
 
-  const handleInsertIntoMemo = useCallback((quotationId: string) => {
-    setRightFolded(false);
-    setRightTab("memo");
-    railMemoInsertSeqRef.current += 1;
-    setRailMemoInsertQuote({ quotationId, seq: railMemoInsertSeqRef.current });
-  }, []);
-
   const handleFocusMarginQuotation = useCallback((qid: string) => {
     setOverlapPop(null);
     setHighlightAction(null);
@@ -2179,10 +2172,12 @@ export const App: React.FC = () => {
         if (s.import_target) next.set(s.source_id, s.import_target);
       }
       setChangedSourcePaths(next);
-      if (updated.length === 0) {
-        showToast(`已检查 ${res.sources.length} 条会话，全部与本机原始文件一致`);
+      if (res.sources.some(s=>s.status === "inaccessible") && !updated.length) {
+        showToast("部分原件不可用，其余文件没有变化");
+      } else if (updated.length === 0) {
+        showToast(`已检查 ${res.sources.length} 份文件，均与原件一致`);
       } else {
-        showToast(`发现 ${updated.length} 条会话的原始文件有更新（点击列表中的「有更新」同步）`);
+        showToast(`发现 ${updated.length} 份文件的原件有更新（点击列表中的「有更新」同步）`);
       }
     } catch (err) {
       if (activeSlugRef.current === reqSlug) {
@@ -2202,6 +2197,7 @@ export const App: React.FC = () => {
         const res = await api.importPath(activeSlug, {
           path: targetPath,
           target_source_id: src.source_id,
+          update_policy: "append_in_progress",
           import_marks: src.harness === "alt-theory",
         });
         setChangedSourcePaths((prev) => {
@@ -2334,54 +2330,31 @@ export const App: React.FC = () => {
 
   const handleCheckSourceUpdate = useCallback(async () => {
     if (!activeSlug || !sourceMeta || checkingUpdate) return;
-    let pathStr = sourceMeta.raw_ref?.original_path || sourceMeta.raw_ref?.path;
-    if (!pathStr) {
-      showToast("当前会话没有记录原始文件路径，无法检查更新", true);
-      return;
-    }
-    // ZCode multi-session SQLite DB requires `<store-path>::<session-id>`
-    if (
-      sourceMeta.harness === "zcode" &&
-      sourceMeta.native_session_id &&
-      !pathStr.includes("::")
-    ) {
-      pathStr = `${pathStr}::${sourceMeta.native_session_id}`;
-    }
     setCheckingUpdate(true);
     try {
-      const res = await api.importPath(activeSlug, {
-        path: pathStr,
-        target_source_id: sourceMeta.source_id,
-        import_marks: sourceMeta.harness === "alt-theory",
-      });
-      if (res.action === "unchanged" || res.action === "skipped") {
-        showToast("已是最新，无新增轮次");
-      } else {
-        await loadProjectMeta(activeSlug);
-        await loadFullSource(activeSlug, res.meta.source_id);
-        if (res.migration) setDataVersion((v) => v + 1);
-        const added = res.added_blocks ?? res.appended_blocks ?? 0;
-        showToast(added > 0 ? `已追加 ${added} 个续聊片段` : `已更新：${res.meta.title}`);
-      }
-    } catch (err) {
-      if (isImportConflictError(err)) {
-        setImportConflict({
-          code: err.code,
-          message: err.message,
-          importPath: pathStr,
-          title: sourceMeta.title,
-          importMarks: sourceMeta.harness === "alt-theory",
-          archiveRaw: activeProjectConfig?.fields?.archive_raw !== false,
-          accumulatedPolicies: { target_source_id: sourceMeta.source_id },
-          details: err.details ?? {},
+      const { sources } = await api.checkSourceUpdates(activeSlug, sourceMeta.source_id);
+      if (activeSlug !== activeSlugRef.current) return;
+      const change = sources[0];
+      const path = change?.import_target;
+      if (change?.status === "updated" && path) {
+        setChangedSourcePaths(prev => new Map(prev).set(sourceMeta.source_id, path));
+        showToast(change.change === "append" && change.new_turns
+          ? `新增 ${change.new_turns} 轮，点击「有更新」同步`
+          : "原件已变化，点击「有更新」查看");
+      } else if (change?.status === "unchanged") {
+        setChangedSourcePaths(prev => {
+          const next = new Map(prev);
+          next.delete(sourceMeta.source_id);
+          return next;
         });
-      } else {
-        showToast(err instanceof Error ? err.message : "检查更新失败", true);
-      }
+        showToast("已是最新");
+      } else showToast(change?.reason || "原件不可用", true);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "检查更新失败", true);
     } finally {
       setCheckingUpdate(false);
     }
-  }, [activeSlug, sourceMeta, checkingUpdate, activeProjectConfig, loadProjectMeta, loadFullSource, showToast]);
+  }, [activeSlug, sourceMeta, checkingUpdate, showToast]);
 
   const handleForkResegment = useCallback(async () => {
     if (!activeSlug || !sourceMeta || resegmentingDoc) return;
@@ -2637,17 +2610,6 @@ export const App: React.FC = () => {
         const el = document.getElementById(`turn-${focusedTurn}`);
         const rect = el?.getBoundingClientRect() ?? new DOMRect(window.innerWidth / 2 - 160, 140, 10, 10);
         openCodePicker(focusedTurnTarget, null, rect);
-      } else if (e.key === "f") {
-        e.preventDefault();
-        void handleUpdateSourceState({
-          review_state: sourceMeta?.review_state === "deferred" ? "unreviewed" : "deferred",
-        });
-      } else if (e.key === " ") {
-        e.preventDefault();
-        void (async () => {
-          await handleUpdateSourceState({ review_state: "reviewed" });
-          await handleStepSource(1);
-        })();
       } else if (e.key === "m") {
         e.preventDefault();
         setScanAllMargin((v) => !v);
@@ -2713,7 +2675,32 @@ export const App: React.FC = () => {
     }
   }, []);
 
-  const progress = summary?.progress;
+  useSelectionPreview(centerMode === "reader" || centerMode === "dual");
+  const reading = useReadingRounds(activeSlug);
+  const [formatSlot, setFormatSlot] = useState<HTMLDivElement | null>(null);
+  const readerTools = useRef<HTMLDivElement>(null);
+  const [compactNav, setCompactNav] = useState(true);
+  const inReader = centerMode === "reader" && Boolean(sourceMeta);
+  useEffect(() => {
+    const bar = readerTools.current;
+    if (!bar) return;
+    const observer = new ResizeObserver(([entry]) => {
+      setCompactNav(entry.contentRect.width < (structuredPdf ? 1040 : 580));
+    });
+    observer.observe(bar);
+    function closeMenus(e: Event) {
+      for (const menu of readerTools.current?.querySelectorAll<HTMLDetailsElement>("details[open]") ?? []) {
+        if (e.type === "keydown" ? (e as KeyboardEvent).key === "Escape" : !menu.contains(e.target as Node)) menu.open = false;
+      }
+    }
+    document.addEventListener("pointerdown", closeMenus);
+    document.addEventListener("keydown", closeMenus);
+    return () => {
+      observer.disconnect();
+      document.removeEventListener("pointerdown", closeMenus);
+      document.removeEventListener("keydown", closeMenus);
+    };
+  }, [inReader, activeSourceId, structuredPdf, activeSlug]);
 
   const PdfReader = pdfViewMode === "reflow" ? PdfReflowReader : PdfOriginalReader;
   const switchPdf = (mode: typeof pdfViewMode, page = focusedTurn, id = activeQuotationId) => {
@@ -2730,6 +2717,103 @@ export const App: React.FC = () => {
       setActiveQuotationId(id ?? null);
       switchPdf("original",page,id ?? null);
     }};
+  const workspaceActions = (
+    <>
+            {activeSlug && (
+              <>
+                <button
+                  type="button"
+                  className={`w-pill${centerMode === "reader" ? " on" : ""}`}
+                  onClick={() => switchCenterMode("reader")}
+                  data-testid="mode-reader-btn"
+                >
+                  阅读器
+                </button>
+                <button
+                  type="button"
+                  className={`w-pill${centerMode === "dual" ? " on" : ""}`}
+                  onClick={() => {
+                    setDualInitialRightMode("trace");
+                    switchCenterMode("dual");
+                  }}
+                  data-testid="mode-dual-btn"
+                  title="打开双轨模式（支持对比另一份文件，或切换为「并排写 Memo」）"
+                >
+                  双轨
+                </button>
+                <button
+                  type="button"
+                  className={`w-pill${centerMode === "sheet" ? " on" : ""}`}
+                  onClick={() => switchCenterMode("sheet")}
+                  data-testid="mode-sheet-btn"
+                  title="打开多视图分析总表（片段表 / 文件 / 单 Code 聚焦）"
+                >
+                  总表
+                </button>
+                <button
+                  type="button"
+                  className={`w-pill${centerMode === "memo" ? " on" : ""}`}
+                  onClick={() => switchCenterMode("memo")}
+                  data-testid="mode-memo-btn"
+                  title="打开独立分析 Memo 工作区（TipTap 所见即所得 + Markdown 源码 + 证据芯片）"
+                >
+                  Memo
+                </button>
+                <button
+                  type="button"
+                  className={`w-pill${centerMode === "organize" ? " on" : ""}`}
+                  onClick={() => switchCenterMode("organize")}
+                  data-testid="mode-organize-btn"
+                  title="打开编码整理台（Creative Coding：自由画布 + 多选对照归组/合并）"
+                >
+                  整理台
+                </button>
+                <span className="w-sep" />
+              </>
+            )}
+            <button
+              type="button"
+              className="w-pill"
+              onClick={() => setSearchOpen(true)}
+              title="跨项目全文搜索 (Ctrl+K)"
+              data-testid="open-search-btn"
+            >
+              <SearchIcon size={14} />
+
+            </button>
+            {activeSlug && (summary?.sources.length ?? 0) > 0 && (
+              <button
+                type="button"
+                className="w-pill"
+                data-testid="snapshot-btn"
+                onClick={(e) => void openSnapshotsPopover(e.currentTarget.getBoundingClientRect())}
+                title="保存、对比或挑回轻量 QDA 快照"
+              >
+                快照
+              </button>
+            )}
+            {undoStack.length > 0 && (
+              <button
+                type="button"
+                className="w-pill"
+                onClick={() => void handleUndo()}
+                title={`撤销：${undoStack[undoStack.length - 1]?.label ?? ""} (u)`}
+                data-testid="undo-btn"
+              >
+                撤销
+              </button>
+            )}
+            <button
+              type="button"
+              className="w-pill"
+              onClick={() => setHelpOpen(true)}
+              title="快捷键一览 (?)"
+            >
+              ?
+            </button>
+    </>
+  );
+
   return (
     <EvidenceContext.Provider value={evidence}>
     <div
@@ -2846,8 +2930,98 @@ export const App: React.FC = () => {
         onOpenOrganize={() => switchCenterMode("organize")}
       />
 
-      {/* Center Reading Canvas (ZERO permanent top bar) */}
+      {/* Shared reader row. Only the active view supplies format-specific controls. */}
       <main className="center">
+        {inReader && sourceMeta ? (
+          <div ref={readerTools} className="reader-tools" key={sourceMeta.source_id} onClick={e=>e.stopPropagation()}>
+            {sourceMeta.harness === "pdf" && (
+              <div className="reader-modes">
+                {(["original", "reflow"] as const).map(mode => (
+                  <button key={mode} className="w-pill" aria-pressed={pdfViewMode === mode}
+                    data-testid={mode === "original" ? "pdf-view-mode-btn" : "pdf-switch-reflow"}
+                    onClick={() => switchPdf(mode)}>{mode === "original" ? "原页" : "重排"}</button>
+                ))}
+                {pdfViewMode === "text" && <span>提取文本</span>}
+              </div>
+            )}
+            <div className="format-tools" ref={setFormatSlot} />
+            {sourceMeta.harness !== "pdf" && <span className="reader-file" title={sourceMeta.title}>{sourceMeta.title}</span>}
+            <div className="reader-common">
+              {!compactNav ? <div className="workspace-links">{workspaceActions}</div> :
+              <details className="reader-menu workspace-menu">
+                <summary className="w-pill">阅读器 ▾</summary>
+                <div className="reader-options" onClick={e => {
+                  if ((e.target as Element).closest("button")) e.currentTarget.closest("details")!.open=false;
+                }}>{workspaceActions}</div>
+              </details>}
+              <RoundMenu model={reading} file={activeSourceId} />
+              <details className="reader-menu">
+                <summary className="w-pill" title="阅读设置" aria-label="阅读设置">•••</summary>
+                <div className="reader-options">
+                  {currentSourceSummaryItem && changedSourcePaths.has(sourceMeta.source_id)
+                    ? <button className="w-pill" onClick={() => void handleSyncChangedSource(currentSourceSummaryItem)}>有更新</button>
+                    : <button className="w-pill" data-testid="check-source-update-btn" disabled={checkingUpdate}
+                        onClick={() => void handleCheckSourceUpdate()}>{checkingUpdate ? "检查中…" : "检查更新"}</button>}
+                  {sourceMeta.harness === "pdf" && pdfViewMode !== "text" &&
+                    <button className="w-pill" data-testid="pdf-switch-text-btn"
+                      onClick={e => {
+                        e.currentTarget.closest("details")!.open = false;
+                        switchPdf("text");
+                      }}>查看提取文本</button>}
+                  {!structuredPdf && <button
+                    type="button"
+                    className={`w-pill${scanAllMargin ? " on" : ""}`}
+                    onClick={() => setScanAllMargin((v) => !v)}
+                    title="在正文右侧按高亮位置对齐展开完整 Memo 卡片（快捷键 m）"
+                    data-testid="toggle-scan-margin"
+                  >
+                    展开边注
+                  </button>}
+                  {!(structuredPdf && pdfViewMode === "reflow") && <button
+                    type="button"
+                    className={`w-pill${codeLabelMode !== "none" ? " on" : ""}`}
+                    data-testid="code-label-mode-btn"
+                    onClick={() =>
+                      setCodeLabelMode((m) =>
+                        m === "none" ? "short" : m === "short" ? "full" : "none",
+                      )
+                    }
+                    title="切换高亮文本旁的编码名称显示：仅高亮 → 简标 → 全名"
+                  >
+                    {codeLabelMode === "none"
+                      ? "高亮:纯色"
+                      : codeLabelMode === "short"
+                        ? "高亮:简标"
+                        : "高亮:全名"}
+                  </button>}
+
+              <button
+                type="button"
+                className={`w-pill${evalMode ? " on" : ""}`}
+                onClick={() => setEvalMode((v) => !v)}
+                title="开启/关闭评测判卷层（整条 Pass/Fail 与右栏逐标准打分，默认关闭）"
+                data-testid="toggle-eval-mode-btn"
+              >
+                评测打分
+              </button>
+              <button
+                type="button"
+                className={`w-pill${aiEnabled ? " ai-active" : ""}`}
+                onClick={() => setAiEnabled((v) => !v)}
+                title="显示或隐藏待审的编码建议（A）"
+                data-testid="toggle-ai-btn"
+              >
+                {aiEnabled && <SparkleIcon size={11} />}
+                <span>
+                  AI 建议{aiEnabled && pendingStagingCountOnSource > 0 ? ` ${pendingStagingCountOnSource}` : ""}
+                </span>
+              </button>
+                </div>
+              </details>
+            </div>
+          </div>
+        ) : (
+          <>
         {/* Whisper-quiet top-right utility pill with Alt Theory ComposerDeck-style fold handle + 30s auto-hide */}
         {whisperAway ? (
           <button
@@ -2933,224 +3107,16 @@ export const App: React.FC = () => {
                 }
               }}
             />
-            {progress && progress.total > 0 && (
-              <>
-                <span className="w-progress" title="已审阅 / 总计 · 暂缓">
-                  已看 {progress.reviewed}/{progress.total}
-                  {progress.deferred > 0 ? ` · 暂缓 ${progress.deferred}` : ""}
-                </span>
-                <span className="w-sep" />
-              </>
-            )}
-            {activeSlug && (
-              <>
-                <button
-                  type="button"
-                  className={`w-pill${centerMode === "reader" ? " on" : ""}`}
-                  onClick={() => switchCenterMode("reader")}
-                  data-testid="mode-reader-btn"
-                >
-                  阅读器
-                </button>
-                <button
-                  type="button"
-                  className={`w-pill${centerMode === "dual" ? " on" : ""}`}
-                  onClick={() => {
-                    setDualInitialRightMode("trace");
-                    switchCenterMode("dual");
-                  }}
-                  data-testid="mode-dual-btn"
-                  title="打开双轨模式（支持对比另一条轨迹，或切换为「并排写 Memo」）"
-                >
-                  双轨
-                </button>
-                <button
-                  type="button"
-                  className={`w-pill${centerMode === "sheet" ? " on" : ""}`}
-                  onClick={() => switchCenterMode("sheet")}
-                  data-testid="mode-sheet-btn"
-                  title="打开多视图分析总表（片段表 / 会话 Triage / 单 Code 聚焦）"
-                >
-                  总表
-                </button>
-                <button
-                  type="button"
-                  className={`w-pill${centerMode === "memo" ? " on" : ""}`}
-                  onClick={() => switchCenterMode("memo")}
-                  data-testid="mode-memo-btn"
-                  title="打开独立分析 Memo 工作区（TipTap 所见即所得 + Markdown 源码 + 证据芯片）"
-                >
-                  Memo
-                </button>
-                <button
-                  type="button"
-                  className={`w-pill${centerMode === "organize" ? " on" : ""}`}
-                  onClick={() => switchCenterMode("organize")}
-                  data-testid="mode-organize-btn"
-                  title="打开编码整理台（Creative Coding：自由画布 + 多选对照归组/合并）"
-                >
-                  整理台
-                </button>
-                <span className="w-sep" />
-              </>
-            )}
-            <button
-              type="button"
-              className="w-pill"
-              onClick={() => setSearchOpen(true)}
-              title="跨项目全文搜索 (Ctrl+K)"
-              data-testid="open-search-btn"
-            >
-              <SearchIcon size={11} />
-              <span>⌘K</span>
-            </button>
-            {activeSlug && (summary?.sources.length ?? 0) > 0 && (
-              <button
-                type="button"
-                className="w-pill"
-                data-testid="snapshot-btn"
-                onClick={(e) => void openSnapshotsPopover(e.currentTarget.getBoundingClientRect())}
-                title="保存、对比或挑回轻量 QDA 快照"
-              >
-                快照
-              </button>
-            )}
-            {!(centerMode === "reader" && sourceMeta) && undoStack.length > 0 && (
-              <button
-                type="button"
-                className="w-pill"
-                onClick={() => void handleUndo()}
-                title={`撤销：${undoStack[undoStack.length - 1]?.label ?? ""} (u)`}
-                data-testid="undo-btn"
-              >
-                撤销
-              </button>
-            )}
-            <button
-              type="button"
-              className="w-pill"
-              onClick={() => setHelpOpen(true)}
-              title="快捷键一览 (?)"
-            >
-              ?
-            </button>
+            {workspaceActions}
             <span
               className="whisper-tail-blank"
               data-testid="whisper-tail-blank"
               title="双击此处可收起顶部工具托盘"
             />
           </div>
-          {centerMode === "reader" && sourceMeta && (
-            <div className="whisper-row whisper-row-sub">
-              {centerMode === "reader" && (
-                <>
-                  {sourceMeta.harness === "pdf" && (
-                    <>
-                      {(["original","reflow","text"] as const).map(mode => <button type="button" key={mode}
-                        className={"w-pill"+(pdfViewMode===mode?" on":"")}
-                        data-testid={mode==="original"?"pdf-view-mode-btn":"pdf-view-"+mode}
-                        onClick={()=>switchPdf(mode)}>
-                        {mode==="original"?"原页":mode==="reflow"?"重排":"原始文本流"}
-                      </button>)}
-                    </>
-                  )}
-                  <button
-                    type="button"
-                    className={`w-pill${scanAllMargin ? " on" : ""}`}
-                    onClick={() => setScanAllMargin((v) => !v)}
-                    title="在正文右侧按高亮位置对齐展开完整 Memo 卡片（快捷键 m）"
-                    data-testid="toggle-scan-margin"
-                  >
-                    展开边注
-                  </button>
-                  <button
-                    type="button"
-                    className={`w-pill${codeLabelMode !== "none" ? " on" : ""}`}
-                    data-testid="code-label-mode-btn"
-                    onClick={() =>
-                      setCodeLabelMode((m) =>
-                        m === "none" ? "short" : m === "short" ? "full" : "none",
-                      )
-                    }
-                    title="切换高亮文本旁的编码名称显示：仅高亮 → 简标 → 全名"
-                  >
-                    {codeLabelMode === "none"
-                      ? "高亮:纯色"
-                      : codeLabelMode === "short"
-                        ? "高亮:简标"
-                        : "高亮:全名"}
-                  </button>
-                </>
-              )}
-              <button
-                type="button"
-                className={`w-pill${evalMode ? " on" : ""}`}
-                onClick={() => setEvalMode((v) => !v)}
-                title="开启/关闭评测判卷层（整条 Pass/Fail 与右栏逐标准打分，默认关闭）"
-                data-testid="toggle-eval-mode-btn"
-              >
-                评测打分
-              </button>
-              <button
-                type="button"
-                className={`w-pill${aiEnabled ? " ai-active" : ""}`}
-                onClick={() => setAiEnabled((v) => !v)}
-                title="开启/关闭 AI 辅助建议层（默认关闭零干扰，快捷键 a）"
-                data-testid="toggle-ai-btn"
-              >
-                {aiEnabled && <SparkleIcon size={11} />}
-                <span>
-                  AI 建议{aiEnabled && pendingStagingCountOnSource > 0 ? ` ${pendingStagingCountOnSource}` : ""}
-                </span>
-              </button>
-              {centerMode === "reader" && (
-                <>
-                  <span className="w-sep" />
-                  {sourceMeta.review_state === "in_progress" && (
-                    <span className="w-progress" style={{ color: "var(--steel)" }}>
-                      审阅中
-                    </span>
-                  )}
-                  <button
-                    type="button"
-                    className={`w-pill${sourceMeta.review_state === "deferred" ? " on" : ""}`}
-                    onClick={() =>
-                      void handleUpdateSourceState({
-                        review_state: sourceMeta.review_state === "deferred" ? "unreviewed" : "deferred",
-                      })
-                    }
-                    title="暂缓当前轨迹 (f)"
-                  >
-                    暂缓
-                  </button>
-                  <button
-                    type="button"
-                    className={`w-pill${sourceMeta.review_state === "reviewed" ? " on" : ""}`}
-                    onClick={() =>
-                      void handleUpdateSourceState({
-                        review_state: sourceMeta.review_state === "reviewed" ? "unreviewed" : "reviewed",
-                      })
-                    }
-                    title="标记已看 (Space)"
-                  >
-                    已看
-                  </button>
-                </>
-              )}
-              {undoStack.length > 0 && (
-                <button
-                  type="button"
-                  className="w-pill"
-                  onClick={() => void handleUndo()}
-                  title={`撤销：${undoStack[undoStack.length - 1]?.label ?? ""} (u)`}
-                  data-testid="undo-btn"
-                >
-                  撤销
-                </button>
-              )}
-            </div>
-          )}
         </div>
+        )}
+          </>
         )}
 
         {/* Center Workspace: Dual-Trace / Multi-View Analysis Sheet / Memo Workspace / Single-Code Detail / Reader Stage */}
@@ -3180,6 +3146,7 @@ export const App: React.FC = () => {
           />
         ) : centerMode === "sheet" && activeSlug ? (
           <AnalysisSheet
+            reading={reading}
             key={activeSlug}
             projectSlug={activeSlug}
             sources={summary?.sources ?? []}
@@ -3328,7 +3295,7 @@ export const App: React.FC = () => {
               filterCodeId={filterCodeId}
               jumpRequest={pdfJumpRequest}
               onFocusPage={handleFocusTurn}
-              onReflow={() => switchPdf("reflow")}
+              toolbarHost={formatSlot}
               onClearSelection={() => {
                 setPendingSelection(null);
                 setActiveQuotationId(null);
@@ -3401,7 +3368,6 @@ export const App: React.FC = () => {
                   meta={sourceMeta}
                   evalMode={evalMode}
                   outlierFlags={outlierFlags}
-                  needsDriftRereview={Boolean(currentSourceSummaryItem?.needs_drift_rereview)}
                   wholeSourceAnnotations={wholeSourceAnnotations}
                   codeMap={codeMap}
                   onUpdateVerdict={(v) => handleUpdateSourceState({ verdict: v })}
@@ -3417,8 +3383,6 @@ export const App: React.FC = () => {
                         }
                       : undefined
                   }
-                  onCheckSourceUpdate={handleCheckSourceUpdate}
-                  checkingUpdate={checkingUpdate}
                   canResegment={canResegmentCurrentDoc}
                   onForkResegment={handleForkResegment}
                   resegmenting={resegmentingDoc}
@@ -3483,7 +3447,6 @@ export const App: React.FC = () => {
                       onResizeQuotation={handleResizeQuotation}
                       onResizingChange={handleResizingChange}
                       onHoverTurn={setHoveredTurn}
-                      onInsertIntoMemo={handleInsertIntoMemo}
                       onStartTrim={handleStartTrim}
                       onSplitQuotation={handleSplitQuotation}
                       onAddExemplar={handleAddExemplar}
@@ -3554,14 +3517,13 @@ export const App: React.FC = () => {
         activeSourceId={activeSourceId}
         activeSourceTitle={sourceMeta?.title ?? null}
         isDocument={isCurrentDocument}
+        isPdf={sourceMeta?.harness === "pdf"}
         evalMode={evalMode}
         codes={codes}
         sources={summary?.sources ?? []}
         dataVersion={dataVersion}
         activeMemoId={activeMemoId}
         onActiveMemoChange={setActiveMemoId}
-        pendingInsertQuote={railMemoInsertQuote}
-        onConsumedInsertQuote={() => setRailMemoInsertQuote(null)}
         onJumpToQuotation={(srcId, qid, blockId) =>
           void handleJumpFromSheet(srcId, { quotationId: qid, blockId, keepRightTab: true })
         }
@@ -3596,7 +3558,6 @@ export const App: React.FC = () => {
         onDropCodeOnQuotation={(qid, cid, mode, replaceCid) =>
           void handleDropCodeOnQuotation(qid, cid, mode, replaceCid)
         }
-        onInsertIntoMemo={handleInsertIntoMemo}
         annotations={allAnnotations}
         quotationMap={quotationMap}
         codeMap={codeMap}
@@ -3963,10 +3924,6 @@ export const App: React.FC = () => {
                     }
                   : undefined
               }
-              onInsertIntoMemo={() => {
-                setHighlightAction(null);
-                handleInsertIntoMemo(q.quotation_id);
-              }}
               onDelete={async () => {
                 setHighlightAction(null);
                 await handleDeleteCoding(c.coding_id);

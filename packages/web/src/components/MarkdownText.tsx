@@ -1,3 +1,4 @@
+import { dragQuote } from "../utils/quoteDrag.js";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AnchoredQuotationDto, ReanchorResult, TextSpanTarget } from "@tracecraft/core";
 import {
@@ -336,6 +337,8 @@ function renderSegmentMark(
           <span
             key={`badge-${qid}-${c.id}`}
             className={`code-inline-badge${dropHoverClass(badgeHoverMode)}`}
+            draggable
+            onDragStart={e => dragQuote(e.dataTransfer, qid)}
             data-code-badge="1"
             data-testid={`inline-code-badge-${qid}`}
             data-code-id={c.id}

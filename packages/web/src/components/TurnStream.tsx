@@ -1,3 +1,4 @@
+import { dragQuote } from "../utils/quoteDrag.js";
 import { EvidenceActions, RegionThumbnail } from "./EvidenceActions.js";
 import React, { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type {
@@ -56,7 +57,6 @@ interface InlineNoteCardProps {
   onStartTrim?: (quotationId: string) => void;
   onSplitQuotation?: (quotationId: string, input: SplitQuotationInput) => Promise<void>;
   onAddExemplar?: (quotationId: string, codeId: string, role: ExemplarRole, rationale: string) => Promise<void>;
-  onInsertIntoMemo?: (quotationId: string) => void;
   onHoverTurn?: (turnIdx: number | null) => void;
   onDropCodeOnQuotation?: (
     quotationId: string,
@@ -81,7 +81,6 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
     onStartTrim,
     onSplitQuotation,
     onAddExemplar,
-    onInsertIntoMemo,
     onHoverTurn,
     onDropCodeOnQuotation,
     onOpenCodePicker,
@@ -666,20 +665,12 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
                       ? quotation.target.start_block_id
                       : undefined;
               const turnIdx = firstBlockId ? blockToTurn.get(firstBlockId) : undefined;
-              e.dataTransfer.setData(
-                "application/x-tracecraft-quotation",
-                JSON.stringify({
-                  source_id: quotation.source_id,
-                  quotation_id: quotation.quotation_id,
-                  ...(typeof turnIdx === "number" ? { turn_idx: turnIdx } : {}),
-                }),
-              );
-              e.dataTransfer.effectAllowed = "copy";
+              dragQuote(e.dataTransfer, quotation.quotation_id, quotation.source_id, turnIdx);
             }}
             title={
               fullExcerptTooltip
-                ? `${fullExcerptTooltip}\n（可拖入右栏 Agent 对话框引用该选段）`
-                : "可拖入右栏 Agent 对话框引用该选段"
+                ? `${fullExcerptTooltip}\n（拖到 Memo 正文或 Agent 对话框引用）`
+                : "拖到 Memo 正文或 Agent 对话框引用"
             }
           >
             {describeQuotationTarget(quotation.target, blockToTurn)}
@@ -788,20 +779,6 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
                       拆分片段（一拆二）
                     </button>
                   )}
-                {onInsertIntoMemo && (
-                  <button
-                    type="button"
-                    className="dropdown-item"
-                    data-testid={`insert-memo-btn-${quotation.quotation_id}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setMoreMenuPos(null);
-                      onInsertIntoMemo(quotation.quotation_id);
-                    }}
-                  >
-                    插入当前 Memo
-                  </button>
-                )}
                 {onCopyRef && (
                   <button
                     type="button"
@@ -1209,7 +1186,6 @@ interface TurnRowProps {
   onResizeQuotation?: (quotationId: string, newTarget: TextSpanTarget) => Promise<void>;
   onResizingChange?: (resizing: boolean) => void;
   onHoverTurn?: (turnIdx: number | null) => void;
-  onInsertIntoMemo?: (quotationId: string) => void;
   onStartTrim?: (quotationId: string) => void;
   onSplitQuotation?: (quotationId: string, input: SplitQuotationInput) => Promise<void>;
   onAddExemplar?: (quotationId: string, codeId: string, role: ExemplarRole, rationale: string) => Promise<void>;
@@ -1263,7 +1239,6 @@ export const TurnRow: React.FC<TurnRowProps> = React.memo(
     onResizeQuotation,
     onResizingChange,
     onHoverTurn,
-    onInsertIntoMemo,
     onStartTrim,
     onSplitQuotation,
     onAddExemplar,
@@ -1720,7 +1695,6 @@ export const TurnRow: React.FC<TurnRowProps> = React.memo(
                     onStartTrim={onStartTrim}
                     onSplitQuotation={onSplitQuotation}
                     onAddExemplar={onAddExemplar}
-                    onInsertIntoMemo={onInsertIntoMemo}
                     onHoverTurn={onHoverTurn}
                     onDropCodeOnQuotation={onDropCodeOnQuotation}
                     onOpenCodePicker={onOpenCodePicker}
@@ -1769,7 +1743,6 @@ interface DocHeaderProps {
   meta: SourceMeta;
   evalMode?: boolean;
   outlierFlags: OutlierFlag[];
-  needsDriftRereview: boolean;
   wholeSourceAnnotations: TurnAnnotationItem[];
   codeMap: Map<string, CodeNode>;
   onUpdateVerdict: (verdict: BinaryVerdict | null) => Promise<void>;
@@ -1781,8 +1754,6 @@ interface DocHeaderProps {
   ) => Promise<void>;
   onCopySourceRef?: () => void;
   onOpenOriginal?: () => void;
-  onCheckSourceUpdate?: () => void;
-  checkingUpdate?: boolean;
   canResegment?: boolean;
   onForkResegment?: () => void;
   resegmenting?: boolean;
@@ -1793,7 +1764,6 @@ export const DocHeader: React.FC<DocHeaderProps> = React.memo(
     meta,
     evalMode = false,
     outlierFlags,
-    needsDriftRereview,
     wholeSourceAnnotations,
     codeMap,
     onUpdateVerdict,
@@ -1802,14 +1772,11 @@ export const DocHeader: React.FC<DocHeaderProps> = React.memo(
     onUpdateCoding,
     onCopySourceRef,
     onOpenOriginal,
-    onCheckSourceUpdate,
-    checkingUpdate,
     canResegment,
     onForkResegment,
     resegmenting,
   }) => {
     const primaryWhole = wholeSourceAnnotations[0] ?? null;
-    const hasOriginalSourcePath = Boolean(meta.raw_ref?.original_path || meta.raw_ref?.path);
     const isDoc = isDocumentSource(meta);
     const [opsHidden, setOpsHidden] = useState(false);
     const [opsHover, setOpsHover] = useState(false);
@@ -1822,10 +1789,10 @@ export const DocHeader: React.FC<DocHeaderProps> = React.memo(
     }, [meta.source_id]);
 
     React.useEffect(() => {
-      if (opsHidden || opsHover || checkingUpdate) return;
+      if (opsHidden || opsHover) return;
       const timer = window.setTimeout(() => setOpsHidden(true), 30_000);
       return () => window.clearTimeout(timer);
-    }, [opsHidden, opsHover, checkingUpdate, opsTick]);
+    }, [opsHidden, opsHover, opsTick]);
 
     React.useEffect(() => {
       return () => {
@@ -1849,11 +1816,6 @@ export const DocHeader: React.FC<DocHeaderProps> = React.memo(
               {flag.label}
             </span>
           ))}
-          {needsDriftRereview && (
-            <span className="drift-pill" title="该材料关联的编码曾拆分或漂移，建议复核">
-              含待复核编码
-            </span>
-          )}
         </div>
 
         <div className="doc-title-row">
@@ -1930,7 +1892,7 @@ export const DocHeader: React.FC<DocHeaderProps> = React.memo(
               type="button"
               className="chip-add doc-ops-reveal"
               data-testid="doc-ops-reveal-btn"
-              title="展开整篇操作（+ 编码 / 复制给代理 / 检查更新）"
+              title="展开整篇操作（+ 编码 / 复制给代理）"
               onMouseEnter={() => {
                 if (revealTimerRef.current) window.clearTimeout(revealTimerRef.current);
                 revealTimerRef.current = window.setTimeout(() => {
@@ -1991,22 +1953,6 @@ export const DocHeader: React.FC<DocHeaderProps> = React.memo(
                   }}
                 >
                   复制给代理
-                </button>
-              )}
-              {onCheckSourceUpdate && hasOriginalSourcePath && (
-                <button
-                  type="button"
-                  className="chip-add"
-                  data-testid="check-source-update-btn"
-                  disabled={checkingUpdate}
-                  title="检查原文件是否有续聊新增轮次或改写"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setOpsTick((n) => n + 1);
-                    onCheckSourceUpdate();
-                  }}
-                >
-                  {checkingUpdate ? "检查中…" : "检查更新"}
                 </button>
               )}
               {isDoc && canResegment && onForkResegment && (

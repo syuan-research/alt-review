@@ -784,10 +784,6 @@ export const ShortcutsHelpPopover: React.FC<{ onClose: () => void }> = ({ onClos
         <span className="kbd">o</span>
         <span>给当前聚焦段落/轮次添加编码</span>
         <span className="kbd">c</span>
-        <span>标记当前轨迹已看并切下一条</span>
-        <span className="kbd">Space</span>
-        <span>暂缓当前轨迹 (Defer)</span>
-        <span className="kbd">f</span>
         <span>切换「随文边注（全文扫视）」模式</span>
         <span className="kbd">m</span>
         <span>打开/关闭 AI 建议层</span>
@@ -1299,7 +1295,6 @@ interface HighlightActionPopoverProps {
   onClose: () => void;
   onEditCodes: () => void;
   onStartTrim?: () => void;
-  onInsertIntoMemo?: () => void;
   onDelete: () => Promise<void>;
 }
 
@@ -1311,7 +1306,6 @@ export const HighlightActionPopover: React.FC<HighlightActionPopoverProps> = ({
   onClose,
   onEditCodes,
   onStartTrim,
-  onInsertIntoMemo,
   onDelete,
 }) => {
   const left = Math.max(12, Math.min(window.innerWidth - 520, rect.left));
@@ -1355,18 +1349,6 @@ export const HighlightActionPopover: React.FC<HighlightActionPopoverProps> = ({
       >
         {coding.code_ids.length === 0 ? "添加编码" : "改编码 / Memo"}
       </button>
-      {onInsertIntoMemo && (
-        <button
-          type="button"
-          data-testid="hl-action-memo"
-          onClick={() => {
-            onClose();
-            onInsertIntoMemo();
-          }}
-        >
-          插入 Memo
-        </button>
-      )}
       <button
         type="button"
         data-testid="hl-action-delete"

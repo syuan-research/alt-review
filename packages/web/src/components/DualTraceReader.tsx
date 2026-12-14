@@ -7,7 +7,6 @@ import type {
   OpenFields,
   QuotationTarget,
   ResolvedStagingItem,
-  ReviewState,
   SourceBlockPreviewDto,
   SourceListItemDto,
   SourceMeta,
@@ -46,7 +45,6 @@ interface DualTracePaneProps {
   dataVersion: number;
   onDataMutated: () => Promise<void>;
   onCreateCode: (name: string) => Promise<CodeNode>;
-  onInsertIntoMemo?: (quotationId: string) => void;
   onToast: (msg: string) => void;
   onOpenInSingleReader: (sourceId: string, turnIdx?: number) => void;
 }
@@ -73,7 +71,6 @@ const DualTracePane: React.FC<DualTracePaneProps> = ({
   dataVersion,
   onDataMutated,
   onCreateCode,
-  onInsertIntoMemo,
   onToast,
   onOpenInSingleReader,
 }) => {
@@ -450,16 +447,7 @@ const DualTracePane: React.FC<DualTracePaneProps> = ({
     setPendingSpan({ target: extracted.target, rect: extracted.rect });
   }, [sourceId]);
 
-  const handleUpdateState = async (review_state: ReviewState) => {
-    if (!sourceId) return;
-    try {
-      const updated = await api.updateSourceState(projectSlug, sourceId, { review_state });
-      setMeta(updated);
-      await onDataMutated();
-    } catch (err) {
-      onToast(`更新状态失败：${err instanceof Error ? err.message : String(err)}`);
-    }
-  };
+
 
   return (
     <section className="dual-pane" data-testid={`dual-pane-${paneId}`}>
@@ -480,26 +468,6 @@ const DualTracePane: React.FC<DualTracePaneProps> = ({
         </select>
 
         <div className="dual-pane-actions">
-          {meta && (
-            <>
-              <button
-                type="button"
-                className={`micro-btn${meta.review_state === "reviewed" ? " on" : ""}`}
-                onClick={() => void handleUpdateState(meta.review_state === "reviewed" ? "unreviewed" : "reviewed")}
-                title="标记此轨迹已看"
-              >
-                已看
-              </button>
-              <button
-                type="button"
-                className={`micro-btn${meta.review_state === "deferred" ? " on" : ""}`}
-                onClick={() => void handleUpdateState(meta.review_state === "deferred" ? "unreviewed" : "deferred")}
-                title="暂缓此轨迹"
-              >
-                暂缓
-              </button>
-            </>
-          )}
           <button
             type="button"
             className={`micro-btn${scanAllMargin ? " on" : ""}`}
@@ -585,7 +553,6 @@ const DualTracePane: React.FC<DualTracePaneProps> = ({
                 onToggleMultiSelect={NOOP}
                 onClickQuotation={(qid) => setActiveQuotationId(qid)}
                 onResizeQuotation={handleResizeQuotation}
-                onInsertIntoMemo={onInsertIntoMemo}
                 onOpenCodePicker={handleOpenCodePicker}
                 onUpdateCoding={handleUpdateCoding}
                 onDeleteCoding={handleDeleteCoding}
@@ -680,8 +647,6 @@ export const DualTraceReader: React.FC<DualTraceReaderProps> = ({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [splitPct, setSplitPct] = useState(50);
   const [rightMode, setRightMode] = useState<DualRightMode>(initialRightMode);
-  const [pendingInsertQuote, setPendingInsertQuote] = useState<{ quotationId: string; seq: number } | null>(null);
-  const insertSeqRef = useRef(0);
   const [leftJumpRequest, setLeftJumpRequest] = useState<{
     sourceId: string;
     quotationId: string;
@@ -694,11 +659,6 @@ export const DualTraceReader: React.FC<DualTraceReaderProps> = ({
     setRightMode(initialRightMode);
   }, [initialRightMode]);
 
-  const handleInsertIntoMemo = useCallback((quotationId: string) => {
-    setRightMode("memo");
-    insertSeqRef.current += 1;
-    setPendingInsertQuote({ quotationId, seq: insertSeqRef.current });
-  }, []);
   const [leftSourceId, setLeftSourceId] = useState<string | null>(() => {
     if (initialLeftSourceId && sources.some((s) => s.source_id === initialLeftSourceId)) {
       return initialLeftSourceId;
@@ -810,7 +770,6 @@ export const DualTraceReader: React.FC<DualTraceReaderProps> = ({
             dataVersion={dataVersion}
             onDataMutated={onDataMutated}
             onCreateCode={onCreateCode}
-            onInsertIntoMemo={handleInsertIntoMemo}
             onToast={onToast}
             onOpenInSingleReader={onOpenInSingleReader}
           />
@@ -833,8 +792,6 @@ export const DualTraceReader: React.FC<DualTraceReaderProps> = ({
                 initialMemoId={activeMemoId}
                 compact
                 testId="dual-memo-workspace"
-                pendingInsertQuote={pendingInsertQuote}
-                onConsumedInsertQuote={() => setPendingInsertQuote(null)}
                 onActiveMemoChange={onActiveMemoChange}
                 onJumpToQuotation={(sid, qid, bid) => {
                   setLeftSourceId(sid);
@@ -858,7 +815,6 @@ export const DualTraceReader: React.FC<DualTraceReaderProps> = ({
               dataVersion={dataVersion}
               onDataMutated={onDataMutated}
               onCreateCode={onCreateCode}
-              onInsertIntoMemo={handleInsertIntoMemo}
               onToast={onToast}
               onOpenInSingleReader={onOpenInSingleReader}
             />

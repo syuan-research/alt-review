@@ -37,14 +37,13 @@ interface RightRailProps {
   activeSourceId?: string | null;
   activeSourceTitle?: string | null;
   isDocument?: boolean;
+  isPdf?: boolean;
   evalMode?: boolean;
   codes?: CodeNode[];
   sources?: SourceListItemDto[];
   dataVersion?: number;
   activeMemoId?: string | null;
   onActiveMemoChange?: (memoId: string | null) => void;
-  pendingInsertQuote?: { quotationId: string; seq: number } | null;
-  onConsumedInsertQuote?: () => void;
   onJumpToQuotation?: (sourceId: string, quotationId: string, blockId?: string) => void;
   onDataMutated?: () => Promise<void>;
   onAgentTurnCompleted?: () => Promise<number | void>;
@@ -68,7 +67,6 @@ interface RightRailProps {
     mode: "append" | "replace" | "remove",
     replaceCodeId?: string,
   ) => void;
-  onInsertIntoMemo?: (quotationId: string) => void;
   annotations: TurnAnnotationItem[];
   quotationMap: Map<string, AnchoredQuotationDto>;
   codeMap: Map<string, CodeNode>;
@@ -118,14 +116,13 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
     activeSourceId = null,
     activeSourceTitle = null,
     isDocument = false,
+    isPdf = false,
     evalMode = false,
     codes = [],
     sources = [],
     dataVersion = 0,
     activeMemoId = null,
     onActiveMemoChange,
-    pendingInsertQuote = null,
-    onConsumedInsertQuote,
     onJumpToQuotation,
     onDataMutated,
     onAgentTurnCompleted,
@@ -144,7 +141,6 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
     onJumpTurn,
     onHoverTurn,
     onDropCodeOnQuotation,
-    onInsertIntoMemo,
     annotations,
     quotationMap,
     codeMap,
@@ -363,7 +359,7 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
             className={`r-tab${activeTab === "focus" ? " active" : ""}`}
             onClick={() => onTabChange("focus")}
             data-testid="tab-focus"
-            title={isDocument ? "当前聚焦段落的片段与整篇编码" : "当前聚焦轮次的片段与整条编码"}
+            title={isPdf ? "当前页的标注" : isDocument ? "当前聚焦段落的片段与整篇编码" : "当前聚焦轮次的片段与整条编码"}
           >
             当前段
           </button>
@@ -423,7 +419,7 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
             ) : (
               <>
                 <div className="sec-title">
-                  <span>{isDocument ? `段落 §${focusedTurn} 及整篇编码` : `轮次 #${focusedTurn} 及整条编码`}</span>
+                  <span>{isPdf ? `第 ${focusedTurn} 页及整篇编码` : isDocument ? `段落 §${focusedTurn} 及整篇编码` : `轮次 #${focusedTurn} 及整条编码`}</span>
                   {focusedTurnTarget && (
                     <button
                       type="button"
@@ -453,7 +449,7 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
                       marginBottom: 10,
                     }}
                   >
-                    {isDocument
+                    {isPdf ? "本页暂无标注" : isDocument
                       ? "当前段落尚无标注。在正文划词、按 c 或从左栏拖入编码即可。"
                       : "当前轮次尚无标注。在正文划词、按 c 或点左栏编码直接添加。"}
                   </div>
@@ -474,7 +470,6 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
                         onStartTrim={onStartTrim}
                         onSplitQuotation={onSplitQuotation}
                         onAddExemplar={onAddExemplar}
-                        onInsertIntoMemo={onInsertIntoMemo}
                         onHoverTurn={onHoverTurn}
                         onDropCodeOnQuotation={onDropCodeOnQuotation}
                         onOpenCodePicker={onOpenCodePicker}
@@ -817,7 +812,7 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
 
             {filteredAllAnnotations.length === 0 ? (
               <div style={{ fontSize: 12, color: "var(--text-3)", marginBottom: 14 }}>
-                当前轨迹暂无匹配编码或 Memo。
+                当前文件暂无匹配编码或 Memo。
               </div>
             ) : (
               <div style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 16 }}>
@@ -836,7 +831,6 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
                     onStartTrim={onStartTrim}
                     onSplitQuotation={onSplitQuotation}
                     onAddExemplar={onAddExemplar}
-                    onInsertIntoMemo={onInsertIntoMemo}
                     onHoverTurn={onHoverTurn}
                     onDropCodeOnQuotation={onDropCodeOnQuotation}
                     onOpenCodePicker={onOpenCodePicker}
@@ -1005,8 +999,6 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
               initialMemoId={activeMemoId}
               compact
               testId="right-rail-memo-workspace"
-              pendingInsertQuote={pendingInsertQuote}
-              onConsumedInsertQuote={onConsumedInsertQuote}
               onActiveMemoChange={onActiveMemoChange}
               onJumpToQuotation={onJumpToQuotation ?? (() => {})}
               onDataMutated={onDataMutated ?? (async () => {})}

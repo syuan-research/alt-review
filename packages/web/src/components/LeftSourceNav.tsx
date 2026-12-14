@@ -5,7 +5,7 @@ import type { PdfOutlineNode } from "./PdfOriginalReader.js";
 import { ResizableRail } from "./ResizableRail.js";
 import { roleLabel } from "../utils.js";
 
-export type SourceFilter = "all" | "unreviewed" | "in_progress" | "reviewed" | "deferred" | "drift";
+
 
 interface LeftSourceNavProps {
   folded: boolean;
@@ -76,7 +76,7 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
     const [pdfOutlineTab, setPdfOutlineTab] = useState<"toc" | "pages">("toc");
     const [sourcesOpen, setSourcesOpen] = useState(true);
     const [outlineOpen, setOutlineOpen] = useState(true);
-    const [filter, setFilter] = useState<SourceFilter>("all");
+
     const [searchText, setSearchText] = useState("");
     const [filterOpen, setFilterOpen] = useState(false);
     const filterGrabStartRef = useRef<{ y: number; dragged: boolean } | null>(null);
@@ -136,11 +136,7 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
     }, [menuOpen]);
 
     const filteredSources = sources.filter((s) => {
-      if (filter === "unreviewed" && s.review_state !== "unreviewed") return false;
-      if (filter === "in_progress" && s.review_state !== "in_progress") return false;
-      if (filter === "reviewed" && s.review_state !== "reviewed") return false;
-      if (filter === "deferred" && s.review_state !== "deferred") return false;
-      if (filter === "drift" && !s.needs_drift_rereview) return false;
+
       if (searchText.trim()) {
         const q = searchText.trim().toLowerCase();
         return (
@@ -211,22 +207,6 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
     };
 
     const renderSourceRow = (src: SourceListItemDto, nested = false) => {
-      const statusGlyph =
-        src.review_state === "reviewed"
-          ? "✓"
-          : src.review_state === "in_progress"
-            ? "◐"
-            : src.review_state === "deferred"
-              ? "⏸"
-              : "○";
-      const statusColor =
-        src.review_state === "reviewed"
-          ? "var(--c-green)"
-          : src.review_state === "in_progress"
-            ? "var(--steel)"
-            : src.review_state === "deferred"
-              ? "var(--c-ochre)"
-              : "var(--text-3)";
       return (
         <div
           key={src.source_id}
@@ -250,9 +230,6 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
           onClick={() => onSelectSource(src.source_id)}
           title={`${src.title} (${src.harness}${src.primary_model ? " · " + src.primary_model : ""})${src.group ? ` · 分组：${src.group}` : ""} · 右键可分组`}
         >
-          <span style={{ color: statusColor, fontSize: 11, width: 11, textAlign: "center", flexShrink: 0 }}>
-            {statusGlyph}
-          </span>
           <span className="lbl">{src.title}</span>
           {changedSourceIds?.has(src.source_id) && (
             <button
@@ -266,7 +243,7 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
                 borderColor: "var(--steel)",
                 flexShrink: 0,
               }}
-              title="原始文件有更新，点击安全同步续聊"
+              title="原始文件有更新，点击同步"
               onClick={(e) => {
                 e.stopPropagation();
                 onSyncChangedSource?.(src);
@@ -274,18 +251,6 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
             >
               有更新
             </button>
-          )}
-          {src.needs_drift_rereview && (
-            <span
-              title="存在拆分/漂移后待复核编码"
-              style={{
-                width: 6,
-                height: 6,
-                borderRadius: "50%",
-                background: "var(--c-ochre)",
-                flexShrink: 0,
-              }}
-            />
           )}
           {aiEnabled && src.pending_ai_count > 0 && (
             <span
@@ -303,9 +268,9 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
               {src.pending_ai_count}
             </span>
           )}
-          <span className="meta hide-hover">
+          <span className="meta hide-hover" title="已编码的选段数">
             {src.verdict === "pass" ? "✓ " : src.verdict === "fail" ? "✗ " : ""}
-            {src.coding_count > 0 ? src.coding_count : `${src.turn_count}t`}
+            {src.coded_segment_count ?? src.coding_count}
           </span>
           {onTrashSource && (
             <div className="hover-ops" onClick={(e) => e.stopPropagation()}>
@@ -345,7 +310,7 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
         onFoldChange={onFoldChange}
         width={width}
         onWidthChange={onWidthChange}
-        foldLabel="轨迹与大纲"
+        foldLabel="文件与大纲"
         testId="left-col-1"
         idleDim={!searchText && !filterOpen && !showNewProj && !menuOpen && !srcCtxMenu && !newGroupTarget}
       >
@@ -383,7 +348,7 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
             data-testid="fold-left-col-1-btn"
             onClick={() => onFoldChange(true)}
             title="收起左栏（也可双击边线或按 Alt+[）"
-            aria-label="收起轨迹与大纲栏"
+            aria-label="收起文件与大纲栏"
           >
             ‹
           </button>
@@ -507,9 +472,9 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
           <div className="mod-head" onClick={() => setSourcesOpen((v) => !v)}>
             <div className="mod-head-l">
               <ChevronIcon open={sourcesOpen} />
-              <span>轨迹</span>
+              <span>文件</span>
               <span className="mod-cnt">{sources.length}</span>
-              {!filterOpen && (filter !== "all" || searchText.trim() !== "") && (
+              {!filterOpen && (searchText.trim() !== "") && (
                 <span
                   className="src-filter-active-pill"
                   data-testid="source-filter-active-pill"
@@ -520,17 +485,7 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
                   title="当前已开启筛选（点击展开）"
                 >
                   <span>
-                    {filter === "unreviewed"
-                      ? "未看"
-                      : filter === "in_progress"
-                        ? "审阅中"
-                        : filter === "reviewed"
-                          ? "已看"
-                          : filter === "deferred"
-                            ? "暂缓"
-                            : filter === "drift"
-                              ? "复核"
-                              : "筛选中"}
+                    筛选中
                   </span>
                   <button
                     type="button"
@@ -538,7 +493,6 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
                     aria-label="清空筛选"
                     onClick={(e) => {
                       e.stopPropagation();
-                      setFilter("all");
                       setSearchText("");
                     }}
                   >
@@ -550,13 +504,13 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
             <div className="mod-ops" onClick={(e) => e.stopPropagation()}>
               <button
                 type="button"
-                className={`micro-btn${filterOpen || filter !== "all" || searchText.trim() ? " active" : ""}`}
+                className={`micro-btn${filterOpen || searchText.trim() ? " active" : ""}`}
                 data-testid="toggle-source-filter-btn"
                 onClick={() => {
                   if (!sourcesOpen) setSourcesOpen(true);
                   setFilterOpen((v) => !v);
                 }}
-                title={filterOpen ? "收起筛选区" : "展开搜索与状态筛选"}
+                title={filterOpen ? "收起筛选区" : "搜索文件"}
                 aria-label="切换筛选区"
               >
                 筛选
@@ -583,7 +537,7 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
                 <div className="flat-bar">
                   <input
                     className="flat-input"
-                    placeholder="筛选标题 / harness…"
+                    placeholder="筛选文件名 / 格式…"
                     value={searchText}
                     onChange={(e) => setSearchText(e.target.value)}
                     autoFocus
@@ -591,27 +545,6 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
                 </div>
               )}
 
-              <div className="filter-strip">
-                {(
-                  [
-                    ["all", "全部"],
-                    ["unreviewed", "未看"],
-                    ["in_progress", "审阅中"],
-                    ["reviewed", "已看"],
-                    ["deferred", "暂缓"],
-                    ["drift", "复核"],
-                  ] as const
-                ).map(([k, lbl]) => (
-                  <button
-                    key={k}
-                    type="button"
-                    className={`filter-chip${filter === k ? " active" : ""}`}
-                    onClick={() => setFilter(k)}
-                  >
-                    {lbl}
-                  </button>
-                ))}
-              </div>
               <button
                 type="button"
                 className="agent-cfg-fold-bar"
@@ -692,7 +625,7 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
 
             {filteredSources.length === 0 ? (
               <div style={{ padding: "8px 12px", fontSize: 12, color: "var(--text-3)" }}>
-                无匹配轨迹
+                无匹配文件
               </div>
             ) : groupedFilteredSources ? (
               groupedFilteredSources.map((sec) => {

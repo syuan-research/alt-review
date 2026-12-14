@@ -1,3 +1,4 @@
+import { pageFigures } from "../utils/pdfFigures.js";
 import React, { useContext, useEffect, useMemo, useRef } from "react";
 import {
   displayRanges,
@@ -7,9 +8,67 @@ import {
   type CanonicalRange,
 } from "@tracecraft/core/evidence";
 import type { ComplexBlock, ReflowText } from "@tracecraft/core/pdf-reflow";
-import type { PdfRegionTarget } from "@tracecraft/core";
+import type { PdfRegionTarget, PdfBox } from "@tracecraft/core";
 import { EvidenceContext, RegionImage, takeEvidence } from "./EvidenceActions.js";
 import type { PdfOriginalReaderProps } from "./PdfOriginalReader.js";
+
+function FigureSlot({ pageNumber, nodes, index }: {
+  pageNumber: number; nodes: ComplexBlock[]; index?: number;
+}) {
+  const state = useContext(EvidenceContext)!;
+  const doc = state.pdf.doc, page = state.pdf.layout!.pages[pageNumber - 1];
+  const anchor = useRef<HTMLDivElement>(null);
+  const [boxes, setBoxes] = React.useState<PdfBox[]>();
+  useEffect(() => {
+    const el = anchor.current;
+    setBoxes(undefined);
+    if (!el || !doc) return;
+    let active = true;
+    const io = new IntersectionObserver(entries => {
+      if (!entries.some(e=>e.isIntersecting)) return;
+      io.disconnect();
+      void pageFigures(doc, page).then(result => { if (active) setBoxes(result); });
+    }, { rootMargin: "400px" });
+    io.observe(el);
+    return () => { active = false; io.disconnect(); };
+  }, [doc, page]);
+
+  // Associate drawn objects with the closest caption on the same page.
+  // Each drawing gets one home even when a page has several figures.
+  const owned = (boxes ?? []).filter(box => {
+    const x = box.x_pt + box.width_pt / 2;
+    const y = box.y_pt + box.height_pt / 2;
+    let best = Infinity, owner: number | undefined;
+    nodes.forEach((n,i) => {
+      const b = n.bbox;
+      if (b && x >= b.x_pt && x <= b.x_pt+b.width_pt && y >= b.y_pt && y <= b.y_pt+b.height_pt) {
+        best = 0;
+        owner = i;
+        return;
+      }
+      const c = n.caption_box;
+      if (!c) return;
+      const dx = Math.max(0, c.x_pt - x, x - c.x_pt - c.width_pt);
+      const dy = Math.min(Math.abs(c.y_pt - box.y_pt), Math.abs(c.y_pt - box.y_pt - box.height_pt));
+      const distance = dy + 2 * dx;
+      if (distance < best && distance < 150) { best = distance; owner = i; }
+    });
+    return owner === index;
+  });
+  const node = index === undefined ? undefined : nodes[index];
+  let figure = node;
+  if (node && owned.length) {
+    const parts = node.bbox ? [...owned,node.bbox] : owned;
+    const x = Math.min(...parts.map(b=>b.x_pt)), y = Math.min(...parts.map(b=>b.y_pt));
+    figure = { ...node, has_bbox: true, bbox: { x_pt:x, y_pt:y,
+      width_pt: Math.max(...parts.map(b=>b.x_pt+b.width_pt))-x,
+      height_pt: Math.max(...parts.map(b=>b.y_pt+b.height_pt))-y } };
+  }
+  return <div ref={anchor} className="figure-slot">
+    {figure ? <Complex node={figure} /> : owned.map((bbox,i) =>
+      <Complex key={i} node={{kind:"complex_block", role:"Figure", has_bbox:true, bbox, page_number:pageNumber}} />)}
+  </div>;
+}
 
 function Complex({ node }: { node: ComplexBlock }) {
   const s = useContext(EvidenceContext)!;
@@ -30,8 +89,8 @@ function Complex({ node }: { node: ComplexBlock }) {
     rect_pt: { x: box.x_pt, y: box.y_pt, width: box.width_pt, height: box.height_pt },
   };
   return (
-    <figure className="reflow-figure" aria-label={node.caption_text ?? node.role}>
-      <RegionImage target={target} onClick={go} />
+    <figure style={{"--crop-ratio": box.width_pt / box.height_pt} as React.CSSProperties} className="reflow-figure" aria-label={node.caption_text ?? node.role}>
+      <RegionImage target={target} large onClick={go} />
       <button className="flat-btn" onClick={() => void takeEvidence(s, { target, fields: {} }, "image")}>
         复制图片
       </button>
@@ -237,6 +296,13 @@ export function PdfReflowReader(props: Props) {
       </Tag>
     );
   }
+  const figures = new Map<number, ComplexBlock[]>();
+  for (const n of doc.nodes) {
+    if (n.kind !== "complex_block") continue;
+    const group = figures.get(n.page_number) ?? [];
+    group.push(n);
+    figures.set(n.page_number, group);
+  }
   const seen = new Set<number>();
   return (
     <div
@@ -281,7 +347,11 @@ export function PdfReflowReader(props: Props) {
                   ))}
                 </div>
               ))}
-              {node.kind === "complex_block" ? <Complex node={node} /> : renderText(node, i)}
+              {starts.map(p => <FigureSlot key={"page"+p} pageNumber={p} nodes={figures.get(p) ?? []} />)}
+              {node.kind === "complex_block"
+                ? <FigureSlot pageNumber={node.page_number} nodes={figures.get(node.page_number)!}
+                    index={figures.get(node.page_number)!.indexOf(node)} />
+                : renderText(node, i)}
             </React.Fragment>
           );
         })}

@@ -222,11 +222,11 @@ describe("@tracecraft/core WP1 acceptance suite", () => {
     expect(store.listCodings("p1")).toHaveLength(1);
   });
 
-  it("enforces cold-start >= 5 gate, immutable staging.jsonl folding, retract Undo, and EvalGen 2x2 stats", async () => {
+  it("keeps reading rounds independent of staging, immutable staging.jsonl folding, retract Undo, and EvalGen 2x2 stats", async () => {
     await store.initProject("EvalProj", { slug: "eval-proj" });
     const code = await store.addCode("eval-proj", { name: "工具报错硬编" });
 
-    // Create 5 distinct sources, mark 4 reviewed + 1 deferred => still only 4 human-coded sources!
+    // No source has received a code, regardless of legacy file flags.
     const sources: SourceMeta[] = [];
     for (let i = 0; i < 5; i++) {
       const res = await store.saveImportedSource({
@@ -244,25 +244,16 @@ describe("@tracecraft/core WP1 acceptance suite", () => {
       });
     }
 
-    // Should reject without force=true because deferred does not count toward cold-start 5!
-    expect(() =>
-      store.addStagingItem({
-        project_slug: "eval-proj",
-        source_id: sources[0].source_id,
-        kind: "code_suggestion",
-        agent: "claude-code",
-        suggested_code_id: code.code_id,
-        rationale: "too early",
-      }),
-    ).toThrow(/Cold-start guard/);
-
-    // Mark 5th source as reviewed => cold-start gate passes!
+    const [round] = await store.recordReading("eval-proj", { name: "教学案例" });
+    await store.recordReading("eval-proj", { round_id: round.id, source_id: sources[0].source_id, status: "skip" });
+    expect(store.countHumanCodedSources("eval-proj")).toBe(0);
     await store.updateSourceState("eval-proj", sources[4].source_id, {
       review_state: "reviewed",
       verdict: "fail",
     });
 
     const stg = store.addStagingItem({
+      force: true,
       project_slug: "eval-proj",
       source_id: sources[0].source_id,
       kind: "code_suggestion",

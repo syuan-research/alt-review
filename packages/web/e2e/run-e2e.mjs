@@ -151,6 +151,18 @@ const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 
 await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: baseUrl });
+async function readerSetting(id) {
+  const summary = page.locator('summary[aria-label="阅读设置"]');
+  if (!(await page.getByTestId(id).isVisible())) await summary.click();
+  await page.getByTestId(id).click();
+  if (await page.locator('details[open] > summary[aria-label="阅读设置"]').isVisible()) await summary.click();
+}
+async function workspaceAction(id) {
+  if (await page.locator(".workspace-menu:not([open])").isVisible()) {
+    await page.locator(".workspace-menu summary").click();
+  }
+  await page.getByTestId(id).click();
+}
 const clipboardText = () => page.evaluate(() => navigator.clipboard.readText());
 const consoleErrors = [];
 const pageErrors = [];
@@ -267,7 +279,7 @@ try {
   await page.getByTestId(`tool-toggle-${toolResultBlock.block_id}`).click();
 
   // 7. Toggle AI ON -> verify clean pale-blue card (no dashed border, no internal ID) -> inline dismiss (ZERO dialog) -> Undo!
-  await page.getByTestId("toggle-ai-btn").click();
+  await readerSetting("toggle-ai-btn");
   const aiCard = page.locator('[data-testid^="ai-card-"]').first();
   await aiCard.waitFor();
   const aiStyle = await aiCard.evaluate((el) => ({
@@ -290,11 +302,11 @@ try {
   assert.equal(dialogEvents.length, 0, "Must NEVER trigger window.prompt / browser dialog");
 
   // Undo dismiss -> AI card comes back!
-  await page.getByTestId("undo-btn").click();
+  await workspaceAction("undo-btn");
   await page.locator('[data-testid^="ai-card-"]').first().waitFor();
 
   // 8. Panel folding + coupled Left/Right nav snap + DSH expand + Option 1 Scan-All Margin toggle
-  await page.getByTestId("toggle-scan-margin").click();
+  await readerSetting("toggle-scan-margin");
   await page.getByTestId("margin-turn-2").waitFor();
 
   const navPair = page.getByTestId("coupled-nav-pair");
@@ -320,7 +332,7 @@ try {
   assert.ok(unfoldedW >= 175, "Clicking folded strip must expand column");
 
   // 9. Toggle Eval Mode ON -> EvalGen Per-Criteria Grading + Pass/Fail + Reload Persistence
-  await page.getByTestId("toggle-eval-mode-btn").click();
+  await readerSetting("toggle-eval-mode-btn");
   await page.locator(".verdict-group").waitFor();
   await page.getByTestId("tab-criteria").click();
   await page.getByTestId("add-criterion-btn").click();
@@ -337,7 +349,7 @@ try {
   }
 
   // 10. Save lightweight snapshot
-  await page.getByTestId("snapshot-btn").click();
+  await workspaceAction("snapshot-btn");
   await page.getByTestId("snapshot-popover").locator("input").first().fill("初轮验收快照");
   await page.getByTestId("snapshot-popover").getByRole("button", { name: "保存快照" }).click();
   await page.getByTestId("snapshot-popover").getByText("初轮验收快照").waitFor();
@@ -351,7 +363,7 @@ try {
   assert.equal(await page.locator(".thumb-btn.up-on").count(), 1, "EvalGen pass grade must persist after reload");
 
   // 12. Ctrl+K cross-project search
-  await page.getByTestId("open-search-btn").click();
+  await workspaceAction("open-search-btn");
   await page.getByTestId("search-palette").locator("input").fill("制度先在性");
   await page.getByTestId("search-palette").getByText("访谈观察笔记", { exact: true }).waitFor();
   await page.getByTestId("search-palette").getByText("访谈观察笔记", { exact: true }).click();
@@ -478,23 +490,20 @@ try {
   await page.getByTestId("return-reading-pos-pill").locator(".back-btn").click();
   await page.waitForSelector("#turn-1 .turn-main.focused");
 
-  // 17. WP-B: Reviewed continued-session check-update -> ImportConflictModal -> append_in_progress + persistent append divider
-  await page.getByTestId("whisper-corner").getByRole("button", { name: "已看", exact: true }).click();
-  await page.waitForFunction(() =>
-    document.querySelector('button[title="标记已看 (Space)"]')?.classList.contains("on"),
-  );
+  // 17. A reading round survives a separate, explicitly confirmed source update.
+  await page.locator("summary").filter({hasText:"轮次"}).first().click();
+  await page.getByPlaceholder("这轮看什么？").fill("课堂案例");
+  await page.getByPlaceholder("这轮看什么？").press("Enter");
+  await page.getByLabel("课堂案例", {exact:true}).selectOption("read");
+  await page.keyboard.press("Escape");
   // Append a new user/assistant exchange to the source JSONL on disk
   fs.appendFileSync(
     traceFile,
     JSON.stringify({ role: "user", content: "续聊追问：请举一个经验研究例子。" }) + "\n",
     "utf8",
   );
-  allowExpected409 = true;
-  await page.getByTestId("check-source-update-btn").click();
-  await page.getByTestId("import-conflict-modal").waitFor();
-  allowExpected409 = false;
-  await page.getByTestId("conflict-append-in-progress").click();
-  await page.getByTestId("import-conflict-modal").waitFor({ state: "detached" });
+  await readerSetting("check-source-update-btn");
+  await page.getByTestId("left-col-1").getByText("有更新", {exact:true}).click();
   await page.locator('[data-testid^="append-divider-turn-"]').waitFor();
   // Reload to confirm append_markers divider persists on disk!
   await page.reload({ waitUntil: "networkidle" });
@@ -515,7 +524,7 @@ try {
     });
   }, { slug: project.slug, codeId: code2.code_id, qid: outerQid });
 
-  await page.getByTestId("mode-sheet-btn").click();
+  await workspaceAction("mode-sheet-btn");
   await page.getByTestId("analysis-sheet").waitFor();
   await page.getByTestId("sheet-codings-table").waitFor();
   // Default Side-Peek drawer opens on row click
@@ -536,14 +545,14 @@ try {
   await page.waitForSelector("#turn-2");
 
   // 19. WP-C: Graded Trash (Move to trash -> Purge 2nd-confirmation preview -> Snapshot restore prompt -> Restore)
-  await page.getByTestId("snapshot-btn").click();
+  await workspaceAction("snapshot-btn");
   await page.getByTestId("snapshot-popover").locator("input").first().fill("回收站测试快照");
   await page.getByTestId("snapshot-popover").getByRole("button", { name: "保存快照" }).click();
   await page.getByTestId("snapshot-popover").getByText("回收站测试快照").waitFor();
   await page.keyboard.press("Escape");
 
   // Move social-theory-trace to trash via Triage table
-  await page.getByTestId("mode-sheet-btn").click();
+  await workspaceAction("mode-sheet-btn");
   await page.getByTestId("sheet-view-triage").click();
   await page.getByTestId(`triage-trash-${importedTrace.meta.source_id}`).click();
   await page.waitForFunction((sid) => !document.querySelector(`[data-testid="sheet-triage-row-${sid}"]`), importedTrace.meta.source_id);
@@ -557,7 +566,7 @@ try {
   await page.keyboard.press("Escape");
 
   // Restore snapshot -> verify SnapshotRestoreReportModal surfaces trashed referenced source -> restore it in 1 click!
-  await page.getByTestId("snapshot-btn").click();
+  await workspaceAction("snapshot-btn");
   await page.getByTestId("snapshot-popover").getByRole("button", { name: "恢复", exact: true }).first().click();
   await page.getByTestId("snapshot-popover").getByRole("button", { name: "确认恢复", exact: true }).click();
   await page.getByTestId("snapshot-restore-report-modal").waitFor();
@@ -566,7 +575,7 @@ try {
   await page.getByTestId(`sheet-triage-row-${importedTrace.meta.source_id}`).waitFor();
 
   // 20. WP-D: CodeTree project-wide counts, Code cleanup check via overflow menu, Merge Preview (|A ∪ B|) + Merge + Undo
-  await page.getByTestId("mode-reader-btn").click();
+  await workspaceAction("mode-reader-btn");
   await page.getByTestId("code-tree-menu-btn").click();
   await page.getByTestId("code-health-btn").click();
   await page.getByTestId("code-health-panel").waitFor();
@@ -585,11 +594,11 @@ try {
   await page.getByTestId("left-col-2").getByRole("button", { name: "确定", exact: true }).click();
   await page.waitForFunction((id) => !document.querySelector(`[data-testid="code-row-${id}"]`), tempCodeId);
   // Undo merge -> temp code must come right back!
-  await page.getByTestId("undo-btn").click();
+  await workspaceAction("undo-btn");
   await page.getByTestId(`code-row-${tempCodeId}`).waitFor();
 
   // 21. WP-D: TipTap Rich Markdown Memo Workspace (WYSIWYG + Raw Source + [[quote]] Evidence Chip jump)
-  await page.getByTestId("mode-memo-btn").click();
+  await workspaceAction("mode-memo-btn");
   await page.getByTestId("memo-workspace").waitFor();
   await page.getByTestId("memo-new-btn").click();
   await page.getByTestId("memo-new-form").locator("input").first().fill("理论张力综合备忘");
@@ -623,7 +632,7 @@ try {
   await page.getByTestId("judge-imbalance-warning").waitFor();
 
   // 23. WP-G: Independent Dual-Trace Side-by-Side Reader (swap + independent right-pane undo)
-  await page.getByTestId("mode-dual-btn").click();
+  await workspaceAction("mode-dual-btn");
   await page.getByTestId("dual-trace-reader").waitFor();
   await page.getByTestId("dual-pane-left").waitFor();
   await page.getByTestId("dual-pane-right").waitFor();
@@ -645,8 +654,8 @@ try {
   await page.waitForFunction(() => !document.querySelector('[data-testid="dual-undo-right"]'));
 
   // 24. WP-G: Per-Item Snapshot Diff & Cherry-Pick Modal
-  await page.getByTestId("mode-reader-btn").click();
-  await page.getByTestId("snapshot-btn").click();
+  await workspaceAction("mode-reader-btn");
+  await workspaceAction("snapshot-btn");
   await page.getByTestId("snapshot-popover").locator('[data-testid^="snapshot-diff-btn-"]').first().click();
   await page.getByTestId("snapshot-diff-modal").waitFor();
   await page.getByTestId("snapshot-diff-tab-codes").click();
@@ -673,7 +682,7 @@ try {
     },
     { slug: project.slug, expected: beforeQuots + 1 },
   );
-  await page.getByTestId("undo-btn").click();
+  await workspaceAction("undo-btn");
   await page.waitForFunction(
     async ({ slug, expected }) => {
       const res = await fetch(`/api/projects/${slug}/annotations`);
@@ -717,15 +726,8 @@ try {
   await page.getByTestId("check-updates-btn").click();
   await page.waitForTimeout(250);
 
-  // 27. Whisper-corner Alt Theory ComposerDeck-style fold handle, right-tail double-click fold, & compact tray restore
-  await page.getByTestId("whisper-fold-handle").click();
-  await page.getByTestId("whisper-tray").waitFor();
-  await page.getByTestId("whisper-tray").click();
-  await page.getByTestId("whisper-corner").waitFor();
-  await page.getByTestId("whisper-tail-blank").dblclick();
-  await page.getByTestId("whisper-tray").waitFor();
-  await page.getByTestId("whisper-tray").click();
-  await page.getByTestId("whisper-corner").waitFor();
+  // 27. Reader controls share one bar, including after a mode change.
+  await page.locator(".reader-tools").waitFor();
 
   // 28. v0.2.1: Direct Save-creates-code in CodePicker + Click-on-Highlight floating bar + Inline Code Badges
   await page.locator("#turn-4 .turn-main").click();
@@ -737,10 +739,10 @@ try {
   await page.getByTestId("left-col-2").getByText("即时新建直存码").waitFor();
 
   await page.locator(".code-inline-badge").first().waitFor(); // default short
-  await page.getByTestId("code-label-mode-btn").click(); // short -> full
+  await readerSetting("code-label-mode-btn"); // short -> full
   await page.locator(".code-inline-badge").first().waitFor();
-  await page.getByTestId("code-label-mode-btn").click(); // full -> none
-  await page.getByTestId("code-label-mode-btn").click(); // none -> short
+  await readerSetting("code-label-mode-btn"); // full -> none
+  await readerSetting("code-label-mode-btn"); // none -> short
   await page.locator(".code-inline-badge").first().waitFor();
 
   await page.locator(`mark.span-hl[data-qid="${outerQid}"]`).first().click();
@@ -764,7 +766,7 @@ try {
     { qid: outerQid, prev: beforeResizeText },
   );
   await page.keyboard.press("Escape");
-  await page.getByTestId("undo-btn").click();
+  await workspaceAction("undo-btn");
   await page.waitForFunction(
     ({ qid, prev }) => {
       const el = document.querySelector(`mark.span-hl[data-qid="${qid}"]`);
@@ -794,13 +796,13 @@ try {
   // 30. v0.2.1: Reader x Memo coexistence (RightRail Memo tab + Dual-Pane Memo side-by-side)
   await page.getByTestId("tab-memo").click();
   await page.getByTestId("right-rail-memo-workspace").waitFor();
-  await page.getByTestId("mode-dual-btn").click();
+  await workspaceAction("mode-dual-btn");
   await page.getByTestId("dual-mode-memo").click();
   await page.getByTestId("dual-memo-workspace").waitFor();
-  await page.getByTestId("mode-reader-btn").click();
+  await workspaceAction("mode-reader-btn");
 
   // 31. v0.2.1: Toggle Eval Mode OFF + Document mode hides Pass/Fail & 用户 role + global narrow Alt Theory scrollbars
-  await page.getByTestId("toggle-eval-mode-btn").click();
+  await readerSetting("toggle-eval-mode-btn");
   await page.getByTestId("left-col-1").getByText("访谈观察笔记").click();
   await page.waitForFunction(() => document.querySelector(".doc-title")?.textContent?.includes("访谈观察笔记"));
   assert.equal(await page.locator(".verdict-group").count(), 0, "Eval Mode OFF must hide Pass/Fail verdict buttons");
@@ -810,14 +812,7 @@ try {
   const scrollbarWidth = await page.evaluate(() => getComputedStyle(document.querySelector(".stage-scroll")).scrollbarWidth);
   assert.equal(scrollbarWidth, "thin", "Global Alt Theory narrow scrollbar-width: thin must apply everywhere");
 
-  // 32. v0.2.2: Compact 2-row sharp-corner whisper-corner, empty Memo card auto-grow, Code Memo menu, cross-block multi_span, & fork-resegment
-  // (a) Compact <=2-row sharp-corner whisper-corner
-  const wcBox = await page.getByTestId("whisper-corner").boundingBox();
-  assert.ok(wcBox && wcBox.height <= 64, `whisper-corner must stay <= 2 compact rows (got height=${wcBox?.height})`);
-  assert.ok(wcBox && wcBox.width <= 520, `whisper-corner must stay compact width (got width=${wcBox?.width})`);
-  const wcRadius = await page.evaluate(() => getComputedStyle(document.querySelector('[data-testid="whisper-corner"]')).borderRadius);
-  assert.equal(wcRadius, "0px", "Retro sharp-corner style must have border-radius: 0px on whisper-corner");
-
+  // 32. Memo sizing, code menus, cross-block selections and resegmentation.
   // (b) CodeTree right-click -> "写 Code Memo" opens Code Memo right in RightRail without leaving Reader
   await page.getByTestId(`code-row-${code1.code_id}`).click({ button: "right" });
   await page.getByTestId("ctx-open-code-memo").click();
@@ -981,7 +976,7 @@ try {
   assert.equal(await page.getByTestId("source-filter-panel").count(), 0, "Source filter panel must be collapsed by default");
   await page.getByTestId("toggle-source-filter-btn").click();
   await page.getByTestId("source-filter-panel").waitFor();
-  await page.getByTestId("source-filter-panel").getByRole("button", { name: "未看" }).click();
+  await page.getByTestId("source-filter-panel").locator("input").fill("Test");
   await page.getByTestId("source-filter-fold-bar").click();
   await page.getByTestId("source-filter-active-pill").waitFor();
   await page.getByTestId("source-filter-active-pill").getByRole("button", { name: "清空筛选" }).click();
@@ -1232,7 +1227,7 @@ try {
   if (await whisperTray.isVisible()) {
     await whisperTray.click();
   }
-  await page.getByTestId("mode-organize-btn").click();
+  await workspaceAction("mode-organize-btn");
   await page.getByTestId("code-organize-workbench").waitFor();
   await page.getByTestId("org-canvas-view").waitFor();
 
@@ -1480,7 +1475,7 @@ try {
   assert.equal(await cap1.evaluate(el => getComputedStyle(el).pointerEvents), "auto");
 
   // (d) Switch to Text View -> verifies literal verbatim rendering (preserves '# Literal Heading' without Markdown stripping) & switch back
-  await page.getByTestId("pdf-switch-text-btn").click();
+  await readerSetting("pdf-switch-text-btn");
   await page.getByTestId("pdf-literal-block-page-1").waitFor();
   const literalInfo = await page.getByTestId("pdf-literal-block-page-1").evaluate((el) => ({
     textContent: el.textContent ?? "",

@@ -225,6 +225,12 @@ export interface AgentStartedRunDto {
 const enc = encodeURIComponent;
 
 export const api = {
+  readingRounds(slug: string, change?: { name: string } | {
+    round_id: string; source_id: string; status: "read" | "skip" | "later" | "clear"
+  }) {
+    return request<import("@tracecraft/core").ReadingRound[]>(`/api/projects/${enc(slug)}/reading-rounds`,
+      change ? { method: "POST", body: JSON.stringify(change) } : undefined);
+  },
   // Global routes
   listProjects(): Promise<ProjectConfig[]> {
     return request("/api/projects");
@@ -363,8 +369,8 @@ export const api = {
       signal: opts?.signal,
     });
   },
-  checkSourceUpdates(slug: string): Promise<{ sources: SourceUpdateStatusDto[] }> {
-    return request(`/api/projects/${enc(slug)}/sources/check-updates`);
+  checkSourceUpdates(slug: string, source?: string): Promise<{ sources: SourceUpdateStatusDto[] }> {
+    return request(`/api/projects/${enc(slug)}/sources/check-updates` + (source ? "?source_id=" + enc(source) : ""));
   },
   previewImportTarget(slug: string, target: string): Promise<ImportPreviewDto> {
     return request(`/api/projects/${enc(slug)}/import/preview?target=${enc(target)}`);

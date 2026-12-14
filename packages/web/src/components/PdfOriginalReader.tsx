@@ -1,3 +1,5 @@
+import { dragQuote } from "../utils/quoteDrag.js";
+import { createPortal } from "react-dom";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as pdfjsLib from "pdfjs-dist";
 import type {
@@ -78,7 +80,7 @@ export interface PdfOriginalReaderProps {
   filterCodeId: string | null;
   jumpRequest: PdfJumpRequest | null;
   onFocusPage: (pageNumber: number) => void;
-  onReflow: () => void;
+  toolbarHost: HTMLElement | null;
   onClearSelection: () => void;
   onDropCodeOnPending: (codeId: string) => void;
   onSelectTarget: (target: TextSpanTarget | MultiSpanTarget | PdfRegionTarget, rect: DOMRect) => void;
@@ -813,6 +815,8 @@ const PdfPageSlot: React.FC<PdfPageSlotProps> = React.memo(
                           className={`code-inline-badge${
                             dragHoverKey === `badge:${qid}:${c.id}` ? " drop-code-replace" : ""
                           }`}
+                          draggable
+                          onDragStart={e => dragQuote(e.dataTransfer, qid, quotation.source_id)}
                           data-code-badge="1"
                           data-code-id={c.id}
                           style={{
@@ -938,6 +942,7 @@ const PdfPageSlot: React.FC<PdfPageSlotProps> = React.memo(
                         <span
                           key={`reg-b-${qid}-${c.id}`}
                           className="code-inline-badge"
+                          draggable onDragStart={e => dragQuote(e.dataTransfer, qid, q.source_id)}
                           style={{
                             background: hexToSoftBg(c.color, 0.9),
                             color: "#fff",
@@ -954,6 +959,7 @@ const PdfPageSlot: React.FC<PdfPageSlotProps> = React.memo(
                     ) : (
                       <span
                         className="code-inline-badge"
+                          draggable onDragStart={e => dragQuote(e.dataTransfer, qid, q.source_id)}
                         style={{ background: "rgba(70,106,148,0.88)", color: "#fff", borderColor: "#466a94" }}
                         onClick={(e) => {
                           e.stopPropagation();
@@ -1034,7 +1040,7 @@ export const PdfOriginalReader: React.FC<PdfOriginalReaderProps> = ({
   filterCodeId,
   jumpRequest,
   onFocusPage,
-  onReflow,
+  toolbarHost,
   onSelectTarget,
   onClearSelection,
   onDropCodeOnPending,
@@ -1398,7 +1404,7 @@ export const PdfOriginalReader: React.FC<PdfOriginalReaderProps> = ({
 
   return (
     <div className="pdf-reader-shell" data-testid="pdf-original-reader">
-      {/* Compact Retro PDF Toolbar */}
+      {toolbarHost && createPortal(
       <div className="pdf-toolbar" data-testid="pdf-toolbar">
         <div className="pdf-tb-grp">
           <button
@@ -1411,7 +1417,7 @@ export const PdfOriginalReader: React.FC<PdfOriginalReaderProps> = ({
             ‹
           </button>
           <span className="pdf-tb-page" data-testid="pdf-page-indicator">
-            p.{currentPage} / {pageCount}
+            {currentPage} / {pageCount}
           </span>
           <button
             type="button"
@@ -1459,7 +1465,7 @@ export const PdfOriginalReader: React.FC<PdfOriginalReaderProps> = ({
             onClick={() => setToolMode("text")}
             title="划选原文文字标注（随时按住 Alt 拖动也可直接框选区域）"
           >
-            划文字
+            划词
           </button>
           <button
             type="button"
@@ -1468,7 +1474,7 @@ export const PdfOriginalReader: React.FC<PdfOriginalReaderProps> = ({
             onClick={() => setToolMode((m) => (m === "region" ? "text" : "region"))}
             title="在原页上框选图/表/公式/扫描页区域（快捷键：按住 Alt 拖拽，Esc 退出）"
           >
-            框选区域
+            框选
           </button>
         </div>
 
@@ -1485,18 +1491,8 @@ export const PdfOriginalReader: React.FC<PdfOriginalReaderProps> = ({
               {upgradingCanonical ? "升级中…" : "升级双栏读序"}
             </button>
           )}
-          <button type="button" className="flat-btn" data-testid="pdf-switch-reflow" onClick={onReflow}>重排</button>
-          <button
-            type="button"
-            className="flat-btn"
-            data-testid="pdf-switch-text-btn"
-            onClick={onSwitchToTextView}
-            title="切换到文本流视图"
-          >
-            原始文本流
-          </button>
         </div>
-      </div>
+      </div>, toolbarHost)}
 
       {/* Main Scroll Viewport */}
       {loadState === "unavailable" ? (

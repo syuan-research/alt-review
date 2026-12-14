@@ -109,6 +109,12 @@ const DEFAULT_CODE_PALETTE = [
 
 const COLD_START_MIN_HUMAN_SOURCES = 5;
 
+export interface ReadingRound {
+  id: string;
+  name: string;
+  files: Record<string, "read" | "later" | "skip">;
+}
+
 export interface WorkspaceStoreOptions {
   dataRoot: string;
   indexPath?: string;
@@ -160,7 +166,7 @@ export interface AddStagingItemInput {
   role?: ExemplarRole;
   rationale: string;
   fields?: OpenFields;
-  /** Bypass the >= 5 human-coded sources cold-start gate when user explicitly asks. */
+  /** Allow an explicit trial before five files have been coded. */
   force?: boolean;
 }
 
@@ -1447,6 +1453,32 @@ export class WorkspaceStore {
     });
   }
 
+  listReadingRounds(slug: string) {
+    this.assertProjectExists(slug);
+    return readJsonlSync<ReadingRound>(path.join(this.projectDir(slug), "reading-rounds.jsonl")).items;
+  }
+
+  async recordReading(slug: string, change: { name: string } | {
+    round_id: string; source_id: string; status: "read" | "later" | "skip" | "clear";
+  }) {
+    this.assertProjectExists(slug);
+    return this.writeQueue.enqueue(this.projectLock(slug), () => {
+      const rounds = this.listReadingRounds(slug);
+      if ("name" in change) {
+        if (!change.name.trim()) throw new StoreError("INVALID_INPUT", "请填写轮次名称");
+        rounds.unshift({ id: makeId("round"), name: change.name.trim(), files: {} });
+      } else {
+        const round = rounds.find(r => r.id === change.round_id);
+        if (!round) throw new StoreError("NOT_FOUND", "找不到该轮次");
+        this.getSourceMeta(slug, change.source_id);
+        if (change.status === "clear") delete round.files[change.source_id];
+        else round.files[change.source_id] = change.status;
+      }
+      writeJsonlAtomicSync(path.join(this.projectDir(slug), "reading-rounds.jsonl"), rounds);
+      return rounds;
+    });
+  }
+
   async updateSourceState(
     projectSlug: string,
     sourceId: string,
@@ -2667,22 +2699,12 @@ export class WorkspaceStore {
   /* ==================== STAGING (APPEND-ONLY) & CALIBRATION ==================== */
 
   countHumanCodedSources(projectSlug: string): number {
-    const metas = this.listSourceMetas(projectSlug);
-    const codedIds = new Set(this.listCodings(projectSlug).map((c) => c.source_id));
-    let count = 0;
-    for (const m of metas) {
-      if (m.review_state === "deferred") continue;
-      if (m.review_state === "reviewed" || codedIds.has(m.source_id)) {
-        count++;
-      }
-    }
-    return count;
+    const coded = new Set(this.listCodings(projectSlug).filter(c => c.code_ids.length > 0).map(c => c.source_id));
+    return this.listSourceMetas(projectSlug).filter(m => coded.has(m.source_id)).length;
   }
 
   /**
    * Append an immutable AI proposal to `staging.jsonl`.
-   * Enforces the >= 5 human-coded sources cold-start guard (from EvalGen / evals-skills)
-   * unless `force: true` is explicitly passed by the user.
    */
   addStagingItem(input: AddStagingItemInput): StagingItem {
     this.assertProjectExists(input.project_slug);
@@ -2709,7 +2731,7 @@ export class WorkspaceStore {
       if (humanCount < COLD_START_MIN_HUMAN_SOURCES) {
         throw new StoreError(
           "CONFLICT",
-          `Cold-start guard: project "${input.project_slug}" has only ${humanCount}/${COLD_START_MIN_HUMAN_SOURCES} human-coded trajectories. Annotate at least ${COLD_START_MIN_HUMAN_SOURCES} distinct sources first (or pass force=true for a single-trace trial).`,
+          `Cold-start guard: project "${input.project_slug}" has only ${humanCount}/${COLD_START_MIN_HUMAN_SOURCES} coded files. Annotate at least ${COLD_START_MIN_HUMAN_SOURCES} distinct sources first (or pass force=true for a single-file trial).`,
         );
       }
     }
@@ -3159,17 +3181,15 @@ export class WorkspaceStore {
     const codebook = this.getCodebook(projectSlug);
 
     const activeCodes = codebook.codes.filter((c) => !c.merged_into);
-    const latestCodeUpdate = activeCodes.reduce(
-      (max, c) => (c.updated_at > max ? c.updated_at : max),
-      "",
-    );
     const needsReviewCodeIds = new Set(
       activeCodes.filter((c) => c.needs_review).map((c) => c.code_id),
     );
 
     const codingCountBySource = new Map<string, number>();
+    const tagged = new Map<string, number>();
     const sourcesWithNeedsReviewCode = new Set<string>();
     for (const c of codings) {
+      if (c.code_ids.length) tagged.set(c.source_id, (tagged.get(c.source_id) ?? 0) + 1);
       codingCountBySource.set(c.source_id, (codingCountBySource.get(c.source_id) ?? 0) + 1);
       if (c.code_ids.some((id) => needsReviewCodeIds.has(id))) {
         sourcesWithNeedsReviewCode.add(c.source_id);
@@ -3197,16 +3217,13 @@ export class WorkspaceStore {
       else unreviewed++;
 
       const cc = codingCountBySource.get(m.source_id) ?? 0;
-      if (m.review_state !== "deferred" && (m.review_state === "reviewed" || cc > 0)) {
+      if (tagged.has(m.source_id)) {
         humanCoded++;
       }
       const pendingAi = pendingAiBySource.get(m.source_id) ?? 0;
       totalPending += pendingAi;
 
-      const needsDriftRereview =
-        m.review_state === "reviewed" &&
-        (Boolean(m.reviewed_at && latestCodeUpdate && latestCodeUpdate > m.reviewed_at) ||
-          sourcesWithNeedsReviewCode.has(m.source_id));
+      const needsDriftRereview = sourcesWithNeedsReviewCode.has(m.source_id);
 
       return {
         source_id: m.source_id,
@@ -3224,6 +3241,7 @@ export class WorkspaceStore {
         turn_count: m.turn_count,
         block_count: m.block_count,
         coding_count: cc,
+        coded_segment_count: tagged.get(m.source_id) ?? 0,
         pending_ai_count: pendingAi,
         needs_drift_rereview: needsDriftRereview,
         updated_at: m.updated_at,
@@ -3307,12 +3325,7 @@ export class WorkspaceStore {
     }));
 
     const candidate_rereview_sources = metas
-      .filter(
-        (m) =>
-          m.review_state === "reviewed" &&
-          !codedSourceIds.has(m.source_id) &&
-          (!m.reviewed_at || m.reviewed_at < code.updated_at || Boolean(code.needs_review)),
-      )
+      .filter(m => code.needs_review && codedSourceIds.has(m.source_id))
       .map((m) => ({
         source_id: m.source_id,
         title: m.title,
@@ -3721,7 +3734,7 @@ export class WorkspaceStore {
   /**
    * Cherry-pick a subset of codes/sources from a snapshot into the live workspace.
    * Non-conflicting annotations merge losslessly; conflicting edits on the same quotation
-   * default to staging a `merge_conflict` item for human review (bypassing cold-start guard).
+   * default to staging a `merge_conflict` item for human review.
    */
   async importFromSnapshot(
     projectSlug: string,
