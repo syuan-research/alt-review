@@ -25,6 +25,7 @@ interface LeftSourceNavProps {
   onOpenExportHtml?: () => void;
   onOpenExportQdpx?: () => void;
   onOpenTrash?: () => void;
+  onOpenSourceFile: (source: SourceListItemDto) => Promise<void>;
   onTrashSource?: (source: SourceListItemDto) => Promise<void>;
   onAssignSourceGroup?: (sourceId: string, group: string | null) => Promise<void>;
   sources: SourceListItemDto[];
@@ -59,6 +60,7 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
     onOpenExportHtml,
     onOpenExportQdpx,
     onOpenTrash,
+    onOpenSourceFile,
     onTrashSource,
     onAssignSourceGroup,
     sources,
@@ -218,7 +220,6 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
             e.dataTransfer.effectAllowed = "move";
           }}
           onContextMenu={(e) => {
-            if (!onAssignSourceGroup && !onTrashSource) return;
             e.preventDefault();
             e.stopPropagation();
             const menuW = 168;
@@ -680,6 +681,14 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
             data-testid="source-ctx-menu"
             style={{ position: "fixed", left: srcCtxMenu.x, top: srcCtxMenu.y, zIndex: 1200 }}
           >
+            <button type="button" className="ctx-item" onClick={(e) => {
+              e.stopPropagation();
+              const target = srcCtxMenu.source;
+              setSrcCtxMenu(null);
+              void onOpenSourceFile(target);
+            }}>
+              打开源文件
+            </button>
             {onAssignSourceGroup && (
               <>
                 {existingGroups.map((g) => {

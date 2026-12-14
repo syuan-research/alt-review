@@ -39,7 +39,7 @@ import type {
 } from "@tracecraft/core";
 import { buildOutlineMarks } from "@tracecraft/core/outline";
 import { api, isImportConflictError } from "./api.js";
-import { extractDesktopFilePaths } from "./desktop.js";
+import { extractDesktopFilePaths, getDesktopBridge } from "./desktop.js";
 import { AnalysisSheet } from "./components/AnalysisSheet.js";
 import { CodeDetailPanel } from "./components/CodeDetailPanel.js";
 import { CodeOrganizeWorkbench } from "./components/CodeOrganizeWorkbench.js";
@@ -1013,6 +1013,42 @@ export const App: React.FC = () => {
     },
     [showToast],
   );
+
+  const handleOpenSourceFile = useCallback(async (source: SourceListItemDto) => {
+    if (!activeSlug) return;
+    try {
+      const { meta } = await api.getSourceAnnotations(activeSlug, source.source_id);
+      const ref = meta.raw_ref;
+      const localPath = ref?.original_path ?? (ref?.archived_path ? undefined : ref?.path);
+      const desktop = getDesktopBridge();
+      let localError: string | undefined;
+      if (localPath && desktop) {
+        const open = ["markdown", "txt"].includes(meta.harness)
+          ? desktop.openInEditor ?? desktop.openPath
+          : desktop.openPath;
+        const result = await open?.(localPath);
+        if (result?.ok) {
+          if ("revealedOnly" in result && result.revealedOnly) showToast("已在文件管理器中定位源文件");
+          return;
+        }
+        localError = result?.error;
+      }
+      if (!ref?.archived_path) {
+        throw new Error(localError ?? (localPath ? "请在桌面版打开源文件" : "这份材料没有可打开的源文件"));
+      }
+      const response = await fetch(api.sourceOriginalUrl(activeSlug, source.source_id));
+      if (!response.ok) throw new Error(localError ?? "无法读取归档原件");
+      const url = URL.createObjectURL(await response.blob());
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = (localPath ?? ref.archived_path).split(/[\\/]/).at(-1) || meta.title;
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showToast("已下载归档原件");
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "无法打开源文件", true);
+    }
+  }, [activeSlug, showToast]);
 
   const handleOpenWorkingDoc = useCallback(() => {
     if (!activeSlug) return;
@@ -2861,6 +2897,7 @@ export const App: React.FC = () => {
         onOpenExportHtml={() => setExportHtmlOpen(true)}
         onOpenExportQdpx={() => setExportQdpxOpen(true)}
         onOpenTrash={() => setTrashOpen(true)}
+        onOpenSourceFile={handleOpenSourceFile}
         onTrashSource={handleTrashSource}
         onAssignSourceGroup={handleAssignSourceGroup}
         sources={summary?.sources ?? []}
