@@ -58,6 +58,7 @@ export function SegmentPassage({slug, quote, context, rangeText, onSelect, onErr
     const host = event.currentTarget;
     if (!host.contains(range.startContainer) || !host.contains(range.endContainer)) return;
     const rect = range.getBoundingClientRect();
+    justSelected.current = true;
     const offsets = Array.from(host.querySelectorAll<HTMLElement>("[data-part]")).flatMap(el => {
       if (!range.intersectsNode(el)) return [];
       const offset = (node:Node, n:number, fallback:number) => {
@@ -73,7 +74,6 @@ export function SegmentPassage({slug, quote, context, rangeText, onSelect, onErr
       return end > start ? [{index:Number(el.dataset.part),start,end,text}] : [];
     });
     if (!offsets.length) return;
-    justSelected.current = true;
     s.removeAllRanges();
     try {
       const d = detail ?? await api.getSourceDetail(slug,quote.source_id);

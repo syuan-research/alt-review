@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import type { ProjectConfig, SourceListItemDto, TurnOutlineEntry } from "@tracecraft/core";
-import { ChevronIcon, GearIcon } from "./Icons.js";
+import { ChevronIcon } from "./Icons.js";
 import type { PdfOutlineNode } from "./PdfOriginalReader.js";
 import { ResizableRail } from "./ResizableRail.js";
 import { roleLabel } from "../utils.js";
@@ -339,7 +339,7 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
             aria-label="项目操作与设置"
             aria-expanded={menuOpen}
           >
-            <GearIcon size={13} />
+            <span aria-hidden="true">•••</span>
             {(changedSourceIds?.size ?? 0) > 0 && <span className="menu-dot" />}
           </button>
           <button

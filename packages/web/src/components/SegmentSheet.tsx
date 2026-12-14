@@ -163,7 +163,12 @@ export function SegmentSheet({slug,sources,codes,codings,quotes,locations,initia
     checked={checked.includes(row.c.coding_id)} onClick={e=>e.stopPropagation()}
     onChange={()=>setChecked(toggle(checked,row.c.coding_id))}/>;
   const more = (r:Row) => <button className="sg-more" aria-label="选段操作" onClick={e=>open(e,"row",r)}>•••</button>;
-  const passage = (r:Row,context:boolean) => <div className="sg-passage">
+  const passage = (r:Row,context:boolean) => <div className="sg-passage"
+    title={compare ? undefined : context ? "收起上下文" : "展开上下文"}
+    onClick={e=>{
+      if (compare || (e.target as Element).closest("button,a") || window.getSelection()?.toString()) return;
+      setExpanded(ids=>toggle(ids,r.c.coding_id));
+    }}>
     <SegmentPassage slug={slug} quote={r.q} context={context} rangeText={r.loc?.excerpt}
       onSelect={(target,rect)=>{focus(r);edit(r.c.source_id,target,null,[],"",rect);}} onError={error}/>
     {showNotes && r.c.memo && <button className="sg-note" onClick={e=>{e.stopPropagation();editRow(r,e.currentTarget.getBoundingClientRect(),e.currentTarget);}}>{r.c.memo}</button>}
@@ -274,7 +279,6 @@ export function SegmentSheet({slug,sources,codes,codings,quotes,locations,initia
         : {top:menu.rect.bottom+5,maxHeight:window.innerHeight-menu.rect.bottom-16})}}>
       {rowMenu ? <>
         <button onClick={()=>editRow(rowMenu,menu.rect)}>编辑编码和 Memo</button>
-        {!compare && <button onClick={()=>{setExpanded(toggle(expanded,rowMenu.c.coding_id));setMenu(undefined);}}>展开 / 收起上下文</button>}
         <button onClick={()=>{focus(rowMenu);setMenu(undefined);jump(rowMenu.c.source_id,{quotationId:rowMenu.q.quotation_id});}}>在阅读器中打开</button>
         <SourceEvidence sourceId={rowMenu.c.source_id}><EvidenceActions menu quote={rowMenu.q} coding={rowMenu.c} close={()=>setMenu(undefined)}/></SourceEvidence>
       </> : menu.kind==="filter" ? <>
