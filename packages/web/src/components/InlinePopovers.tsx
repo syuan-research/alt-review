@@ -1,3 +1,4 @@
+import { EvidenceActions } from "./EvidenceActions.js";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type {
   AnchoredQuotationDto,
@@ -1313,7 +1314,7 @@ export const HighlightActionPopover: React.FC<HighlightActionPopoverProps> = ({
   onInsertIntoMemo,
   onDelete,
 }) => {
-  const left = Math.max(12, Math.min(window.innerWidth - 360, rect.left));
+  const left = Math.max(12, Math.min(window.innerWidth - 520, rect.left));
   const top = rect.top > 56 ? rect.top - 42 : rect.bottom + 8;
   const codeNames = coding.code_ids
     .map((id) => codeMap.get(id)?.name)
@@ -1343,6 +1344,7 @@ export const HighlightActionPopover: React.FC<HighlightActionPopoverProps> = ({
           {codeNames.length > 1 ? ` +${codeNames.length - 1}` : ""}
         </span>
       )}
+      <EvidenceActions quote={quotation} coding={coding} />
       <button
         type="button"
         data-testid="hl-action-edit-codes"

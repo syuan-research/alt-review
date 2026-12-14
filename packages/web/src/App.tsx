@@ -1,3 +1,6 @@
+import { usePdfSource } from "./utils/usePdfSource.js";
+import { PdfReflowReader } from "./components/PdfReflowReader.js";
+import { EvidenceActions, EvidenceContext, takeEvidence } from "./components/EvidenceActions.js";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   AnchoredQuotationDto,
@@ -252,9 +255,9 @@ export const App: React.FC = () => {
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [resegmentingDoc, setResegmentingDoc] = useState(false);
   const [upgradingPdf, setUpgradingPdf] = useState(false);
-  const [pdfViewMode, setPdfViewMode] = useState<"original" | "text">("original");
-  const originalPdf = sourceMeta?.harness === "pdf" && pdfViewMode === "original";
-  const [pdfOutline, setPdfOutline] = useState<PdfOutlineNode[]>([]);
+  const [pdfViewMode, setPdfViewMode] = useState<"original" | "reflow" | "text">("original");
+  const structuredPdf = sourceMeta?.harness === "pdf" && pdfViewMode !== "text";
+  const pdf = usePdfSource(activeSlug, sourceMeta, blocks);
   const [pdfJumpRequest, setPdfJumpRequest] = useState<PdfJumpRequest | null>(null);
   const pdfJumpSeqRef = useRef(0);
   const triggerPdfJump = useCallback((req: Omit<PdfJumpRequest, "seq">) => {
@@ -602,7 +605,7 @@ export const App: React.FC = () => {
         document.getElementById(`turn-${targetTurn}`)?.scrollIntoView({ block: "center" });
       }, 40);
     }
-    setPdfOutline([]);
+    setPdfJumpRequest(null);
     if (detail.meta.harness === "pdf") {
       setPdfViewMode("original");
       if (pendingQuotation?.quotationId || forced !== null) {
@@ -1379,12 +1382,12 @@ export const App: React.FC = () => {
         }
         if (targetTurn !== undefined) {
           const resolvedTurn = targetTurn;
-          if (sourceMeta?.harness === "pdf" && pdfViewMode === "original") {
+          if (sourceMeta?.harness === "pdf" && pdfViewMode !== "text") {
             triggerPdfJump({ pageNumber: resolvedTurn, quotationId: opts?.quotationId });
           } else {
             window.setTimeout(() => jumpToTurn(resolvedTurn), 50);
           }
-        } else if (sourceMeta?.harness === "pdf" && pdfViewMode === "original" && opts?.quotationId) {
+        } else if (sourceMeta?.harness === "pdf" && pdfViewMode !== "text" && opts?.quotationId) {
           triggerPdfJump({ quotationId: opts.quotationId });
         }
       }
@@ -1557,7 +1560,7 @@ export const App: React.FC = () => {
 
   const scrollToQuotationMark = useCallback(
     (qid: string) => {
-      if (sourceMeta?.harness === "pdf" && pdfViewMode === "original") {
+      if (sourceMeta?.harness === "pdf" && pdfViewMode !== "text") {
         triggerPdfJump({ quotationId: qid });
         return;
       }
@@ -1633,7 +1636,7 @@ export const App: React.FC = () => {
           return;
         }
       }
-      if (originalPdf) {
+      if (structuredPdf) {
         showToast("请先划选文字、框选区域或点击高亮。整页编码请用右栏的「+ 编码」。");
         return;
       }
@@ -1657,7 +1660,7 @@ export const App: React.FC = () => {
         existing?.coding.memo ?? "",
       );
     },
-    [pendingSelection, activeQuotationId, originalPdf, focusedTurnTarget, activeSlug, activeSourceId, codeMap, allAnnotations, handleUpsertCoding, showToast],
+    [pendingSelection, activeQuotationId, structuredPdf, focusedTurnTarget, activeSlug, activeSourceId, codeMap, allAnnotations, handleUpsertCoding, showToast],
   );
 
   // ---- Staging Decisions + Undo ----
@@ -2491,9 +2494,12 @@ export const App: React.FC = () => {
       if (hit.source_id !== activeSourceId || hit.project_slug !== activeSlug) {
         await loadFullSource(hit.project_slug, hit.source_id);
       }
-      window.setTimeout(() => jumpToTurn(hit.turn_idx), 60);
+      if (hit.source_id === activeSourceId && hit.project_slug === activeSlug && structuredPdf) {
+        pendingJumpTurnRef.current = null;
+        triggerPdfJump({pageNumber: hit.turn_idx});
+      } else window.setTimeout(() => jumpToTurn(hit.turn_idx), 60);
     },
-    [activeSlug, activeSourceId, loadProjectMeta, loadFullSource, jumpToTurn],
+    [activeSlug, activeSourceId, loadProjectMeta, loadFullSource, jumpToTurn, structuredPdf, triggerPdfJump],
   );
 
   // ---- Global Keyboard Shortcuts ----
@@ -2593,12 +2599,12 @@ export const App: React.FC = () => {
         e.preventDefault();
         const idx = turns.findIndex((t) => t.turn_idx === focusedTurn);
         const next = turns[Math.min(turns.length - 1, idx + 1)];
-        if (next) jumpToTurn(next.turn_idx);
+        if (next) structuredPdf ? triggerPdfJump({ pageNumber: next.turn_idx }) : jumpToTurn(next.turn_idx);
       } else if (e.key === "k") {
         e.preventDefault();
         const idx = turns.findIndex((t) => t.turn_idx === focusedTurn);
         const prev = turns[Math.max(0, idx - 1)];
-        if (prev) jumpToTurn(prev.turn_idx);
+        if (prev) structuredPdf ? triggerPdfJump({ pageNumber: prev.turn_idx }) : jumpToTurn(prev.turn_idx);
       } else if (e.key === "J") {
         e.preventDefault();
         void handleStepSource(1);
@@ -2622,11 +2628,11 @@ export const App: React.FC = () => {
         });
       } else if (e.key === "c") {
         e.preventDefault();
-        if (originalPdf && pendingSelection) {
+        if (structuredPdf && pendingSelection) {
           openCodePicker(pendingSelection.target, null, pendingSelection.rect);
           return;
         }
-        if (originalPdf && window.getSelection()?.toString().trim()) return;
+        if (structuredPdf && window.getSelection()?.toString().trim()) return;
         if (!focusedTurnTarget) return;
         const el = document.getElementById(`turn-${focusedTurn}`);
         const rect = el?.getBoundingClientRect() ?? new DOMRect(window.innerWidth / 2 - 160, 140, 10, 10);
@@ -2662,7 +2668,7 @@ export const App: React.FC = () => {
     turns,
     focusedTurn,
     focusedTurnTarget,
-    originalPdf,
+    structuredPdf,
     sourceMeta,
     jumpToTurn,
     handleStepSource,
@@ -2709,7 +2715,23 @@ export const App: React.FC = () => {
 
   const progress = summary?.progress;
 
+  const PdfReader = pdfViewMode === "reflow" ? PdfReflowReader : PdfOriginalReader;
+  const switchPdf = (mode: typeof pdfViewMode, page = focusedTurn, id = activeQuotationId) => {
+    setPdfViewMode(mode);
+    setHighlightAction(null);
+    const quote = id ? quotationMap.get(id) : undefined;
+    const pageNumber = quote && !quote.evidence?.located_segments.some(segment => blockToTurn.get(segment.block_id) === page)
+      ? targetFirstTurn(quote.target, blockToTurn) ?? page : page;
+    if (mode === "text") window.setTimeout(() => jumpToTurn(pageNumber), 50);
+    else triggerPdfJump({pageNumber, quotationId: id ?? undefined});
+  };
+  const evidence = { slug:activeSlug,meta:sourceMeta,blocks,pdf,codeMap,toast:showToast,
+    jump:(page:number,id?:string) => {
+      setActiveQuotationId(id ?? null);
+      switchPdf("original",page,id ?? null);
+    }};
   return (
+    <EvidenceContext.Provider value={evidence}>
     <div
       className="shell"
       onClick={closeTransientPopovers}
@@ -2769,13 +2791,14 @@ export const App: React.FC = () => {
         focusedTurn={focusedTurn}
         isDocument={isCurrentDocument}
         isPdf={sourceMeta?.harness === "pdf"}
-        pdfOutline={pdfOutline}
+        pdfOutline={pdf.outline}
         onJumpPdfOutline={(node) => {
           setCenterMode("reader");
           if (node.pageNumber !== null) {
-            if (sourceMeta?.harness === "pdf" && pdfViewMode === "original") {
+            if (sourceMeta?.harness === "pdf" && pdfViewMode !== "text") {
               triggerPdfJump({
                 pageNumber: node.pageNumber,
+                nodeIndex: node.nodeIndex,
                 destTop: node.destTop,
                 destLeft: node.destLeft,
               });
@@ -2785,7 +2808,7 @@ export const App: React.FC = () => {
           }
         }}
         onJumpTurn={(turnIdx) => {
-          if (sourceMeta?.harness === "pdf" && pdfViewMode === "original") {
+          if (sourceMeta?.harness === "pdf" && pdfViewMode !== "text") {
             triggerPdfJump({ pageNumber: turnIdx });
           } else {
             jumpToTurn(turnIdx);
@@ -3022,15 +3045,14 @@ export const App: React.FC = () => {
               {centerMode === "reader" && (
                 <>
                   {sourceMeta.harness === "pdf" && (
-                    <button
-                      type="button"
-                      className={`w-pill${pdfViewMode === "original" ? " on" : ""}`}
-                      data-testid="pdf-view-mode-btn"
-                      onClick={() => setPdfViewMode((v) => (v === "original" ? "text" : "original"))}
-                      title="在 PDF 原页视图与文本流视图之间切换（共享同一份编码与 Memo）"
-                    >
-                      {pdfViewMode === "original" ? "PDF:原页" : "PDF:文本流"}
-                    </button>
+                    <>
+                      {(["original","reflow","text"] as const).map(mode => <button type="button" key={mode}
+                        className={"w-pill"+(pdfViewMode===mode?" on":"")}
+                        data-testid={mode==="original"?"pdf-view-mode-btn":"pdf-view-"+mode}
+                        onClick={()=>switchPdf(mode)}>
+                        {mode==="original"?"原页":mode==="reflow"?"重排":"原始文本流"}
+                      </button>)}
+                    </>
                   )}
                   <button
                     type="button"
@@ -3289,9 +3311,10 @@ export const App: React.FC = () => {
 
         {/* Main Viewport + Bound Navigation Pair */}
         <div className="stage-wrap">
-          {sourceMeta?.harness === "pdf" && pdfViewMode === "original" && activeSlug && activeSourceId ? (
-            <PdfOriginalReader
-              projectSlug={activeSlug}
+          {sourceMeta?.harness === "pdf" && pdfViewMode !== "text" && activeSlug && activeSourceId ? (
+            <PdfReader
+              key={activeSourceId}
+              pdf={pdf}
               sourceId={activeSourceId}
               meta={sourceMeta}
               blocks={blocks}
@@ -3305,7 +3328,7 @@ export const App: React.FC = () => {
               filterCodeId={filterCodeId}
               jumpRequest={pdfJumpRequest}
               onFocusPage={handleFocusTurn}
-              onOutlineLoaded={setPdfOutline}
+              onReflow={() => switchPdf("reflow")}
               onClearSelection={() => {
                 setPendingSelection(null);
                 setActiveQuotationId(null);
@@ -3325,7 +3348,7 @@ export const App: React.FC = () => {
                 void handleDropCodeOnQuotation(qid, cid, mode, replaceCid)
               }
               onUpdateRegionTarget={handleUpdateRegionTarget}
-              onSwitchToTextView={() => setPdfViewMode("text")}
+              onSwitchToTextView={() => switchPdf("text")}
               onUpgradeCanonical={handleUpgradePdfCanonical}
               upgradingCanonical={upgradingPdf}
               onToast={showToast}
@@ -3609,7 +3632,7 @@ export const App: React.FC = () => {
           className="sel-bar"
           data-testid="selection-bar"
           style={{
-            left: Math.max(12, Math.min(window.innerWidth - 460, pendingSelection.rect.left)),
+            left: Math.max(12, Math.min(window.innerWidth - 630, pendingSelection.rect.left)),
             top: Math.max(12, pendingSelection.rect.top - 42),
           }}
           onMouseDown={(e) => {
@@ -3667,16 +3690,9 @@ export const App: React.FC = () => {
                 onChange={(e) => setQuickMemoDraft(e.target.value)}
                 onKeyDown={(e) => {
                   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c" && !quickMemoDraft) {
-                    const text =
-                      pendingSelection.target.kind === "text_span"
-                        ? pendingSelection.target.exact
-                        : pendingSelection.target.kind === "multi_span"
-                          ? pendingSelection.target.segments.map((s) => s.exact).join("\n")
-                          : "";
-                    if (text) {
-                      e.preventDefault();
-                      void navigator.clipboard.writeText(text).then(() => showToast("已复制选中文本"));
-                    }
+                    e.preventDefault();
+                    const target = pendingSelection.target;
+                    void takeEvidence(evidence, {target,fields:{}}, target.kind === "pdf_region" ? "image" : "raw");
                     return;
                   }
                   if (e.key === "Enter" && !e.nativeEvent.isComposing) {
@@ -3706,6 +3722,7 @@ export const App: React.FC = () => {
               >
                 保存 Memo
               </button>
+              <EvidenceActions quote={{target: pendingSelection.target, fields:{}}} />
             </>
           )}
           <button
@@ -4045,5 +4062,6 @@ export const App: React.FC = () => {
         </div>
       )}
     </div>
+    </EvidenceContext.Provider>
   );
 };

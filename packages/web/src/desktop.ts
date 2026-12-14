@@ -1,5 +1,6 @@
 export interface TracecraftDesktopBridge {
   isDesktop: true;
+  writeClipboardImage?: (base64: string) => Promise<boolean>;
   platform: string;
   getPathForFile: (file: File) => string;
   pickDirectory: () => Promise<{ cancelled: boolean; path: string | null }>;

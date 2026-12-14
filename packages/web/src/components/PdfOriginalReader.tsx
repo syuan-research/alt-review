@@ -21,7 +21,8 @@ import {
   selectionTarget,
   type CanonicalRange,
 } from "@tracecraft/core/evidence";
-import { api } from "../api.js";
+import { PAGE_PIXELS, pdfBoxToViewportRect } from "../utils/pdfCrop.js";
+import type { PdfResource } from "../utils/usePdfSource.js";
 import type { CodeDropMode, CodeLabelDisplayMode, QuotationHighlightMeta } from "./MarkdownText.js";
 
 function hexToSoftBg(hex: string, alpha = 0.2): string {
@@ -45,6 +46,7 @@ function shortCodeLabel(name: string): string {
 pdfjsLib.GlobalWorkerOptions.workerSrc = "/pdfjs/pdf.worker.min.mjs";
 
 export interface PdfOutlineNode {
+  nodeIndex?: number;
   title: string;
   pageNumber: number | null;
   destTop: number | null;
@@ -53,6 +55,7 @@ export interface PdfOutlineNode {
 }
 
 export interface PdfJumpRequest {
+  nodeIndex?: number;
   seq: number;
   pageNumber?: number;
   quotationId?: string;
@@ -60,8 +63,8 @@ export interface PdfJumpRequest {
   destLeft?: number | null;
 }
 
-interface PdfOriginalReaderProps {
-  projectSlug: string;
+export interface PdfOriginalReaderProps {
+  pdf: PdfResource;
   sourceId: string;
   meta: SourceMeta;
   blocks: SourceBlockPreviewDto[];
@@ -75,7 +78,7 @@ interface PdfOriginalReaderProps {
   filterCodeId: string | null;
   jumpRequest: PdfJumpRequest | null;
   onFocusPage: (pageNumber: number) => void;
-  onOutlineLoaded: (items: PdfOutlineNode[]) => void;
+  onReflow: () => void;
   onClearSelection: () => void;
   onDropCodeOnPending: (codeId: string) => void;
   onSelectTarget: (target: TextSpanTarget | MultiSpanTarget | PdfRegionTarget, rect: DOMRect) => void;
@@ -109,7 +112,7 @@ interface TextLayerRegistryEntry {
   viewport: pdfjsLib.PageViewport;
 }
 
-const MAX_CANVAS_PIXEL_BUDGET = 18_000_000;
+const MAX_CANVAS_PIXEL_BUDGET = PAGE_PIXELS;
 const PAGE_GAP = 16;
 
 function isPageV2(page: PdfPageLayout): page is PdfPageLayoutV2 {
@@ -139,40 +142,6 @@ function readDraggedCodeId(e: React.DragEvent): string {
   if (custom) return custom;
   const plain = e.dataTransfer.getData("text/plain").trim();
   return plain.startsWith("code_") ? plain : "";
-}
-
-/** Project unrotated CropBox-relative PDF box (multiplied by user_unit) into viewport CSS rect. */
-function pdfBoxToViewportRect(
-  box: PdfBox | { x: number; y: number; width: number; height: number },
-  page: PdfPageLayout,
-  viewport: pdfjsLib.PageViewport,
-): RectBox {
-  const vb = getPageViewBox(page);
-  const uu = getPageUserUnit(page);
-  const xPt = "x_pt" in box ? box.x_pt : box.x;
-  const yPt = "y_pt" in box ? box.y_pt : box.y;
-  const wPt = "width_pt" in box ? box.width_pt : box.width;
-  const hPt = "height_pt" in box ? box.height_pt : box.height;
-  const x1 = vb[0] + xPt / uu;
-  const y1 = vb[1] + yPt / uu;
-  const x2 = x1 + wPt / uu;
-  const y2 = y1 + hPt / uu;
-  const corners = [
-    viewport.convertToViewportPoint(x1, y1),
-    viewport.convertToViewportPoint(x2, y1),
-    viewport.convertToViewportPoint(x1, y2),
-    viewport.convertToViewportPoint(x2, y2),
-  ];
-  const xs = corners.map((c) => c[0]);
-  const ys = corners.map((c) => c[1]);
-  const left = Math.min(...xs);
-  const top = Math.min(...ys);
-  return {
-    left,
-    top,
-    width: Math.max(2, Math.max(...xs) - left),
-    height: Math.max(2, Math.max(...ys) - top),
-  };
 }
 
 /** Convert viewport CSS rect on a page back to unrotated CropBox-relative PDF points (× user_unit). */
@@ -358,7 +327,7 @@ function mapRangeOnPageToCanonical(
 }
 
 /** Recursively resolve PDF.js outline items into page numbers + optional XYZ coordinates. */
-async function resolveOutlineTree(
+export async function resolveOutlineTree(
   doc: pdfjsLib.PDFDocumentProxy,
   items: Awaited<ReturnType<pdfjsLib.PDFDocumentProxy["getOutline"]>>,
 ): Promise<PdfOutlineNode[]> {
@@ -540,7 +509,7 @@ const PdfPageSlot: React.FC<PdfPageSlotProps> = React.memo(
             return;
           }
           loadedPage = page;
-          const vp = page.getViewport({ scale: scale * uu });
+          const vp = page.getViewport({ scale });
           if (cancelled) return;
           setViewport(vp);
 
@@ -569,7 +538,7 @@ const PdfPageSlot: React.FC<PdfPageSlotProps> = React.memo(
           const tlContainer = textLayerRef.current;
           if (tlContainer && pageLayout.has_text_layer) {
             tlContainer.replaceChildren();
-            tlContainer.style.setProperty("--total-scale-factor", String(vp.scale));
+            tlContainer.style.setProperty("--total-scale-factor", String(vp.scale * uu));
             tlContainer.style.setProperty("--scale-round-x", "1px");
             tlContainer.style.setProperty("--scale-round-y", "1px");
             const textContent = await page.getTextContent({
@@ -745,7 +714,7 @@ const PdfPageSlot: React.FC<PdfPageSlotProps> = React.memo(
         style={{
           width: cssWidth,
           height: cssHeight,
-          ["--total-scale-factor" as string]: activeViewport ? String(activeViewport.scale) : String(scale * uu),
+          ["--total-scale-factor" as string]: String(scale * uu),
           ["--scale-round-x" as string]: "1px",
           ["--scale-round-y" as string]: "1px",
         }}
@@ -1051,7 +1020,7 @@ PdfPageSlot.displayName = "PdfPageSlot";
 /* ==================== MAIN PDF ORIGINAL READER ==================== */
 
 export const PdfOriginalReader: React.FC<PdfOriginalReaderProps> = ({
-  projectSlug,
+  pdf,
   sourceId,
   meta,
   blocks,
@@ -1065,7 +1034,7 @@ export const PdfOriginalReader: React.FC<PdfOriginalReaderProps> = ({
   filterCodeId,
   jumpRequest,
   onFocusPage,
-  onOutlineLoaded,
+  onReflow,
   onSelectTarget,
   onClearSelection,
   onDropCodeOnPending,
@@ -1081,12 +1050,8 @@ export const PdfOriginalReader: React.FC<PdfOriginalReaderProps> = ({
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const pageElsRef = useRef<Map<number, HTMLDivElement>>(new Map());
   const textLayersRef = useRef<Map<number, TextLayerRegistryEntry>>(new Map());
-  const docSeqRef = useRef(0);
-
-  const [layout, setLayout] = useState<PdfLayout | null>(null);
-  const [pdfDoc, setPdfDoc] = useState<pdfjsLib.PDFDocumentProxy | null>(null);
-  const [loadState, setLoadState] = useState<"loading" | "ready" | "unavailable">("loading");
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const {layout,doc:pdfDoc=null,error:loadError}=pdf;
+  const loadState = loadError ? "unavailable" : pdfDoc ? "ready" : "loading";
 
   const [scale, setScale] = useState<number>(1.15);
   const [fitWidthApplied, setFitWidthApplied] = useState(false);
@@ -1121,78 +1086,6 @@ export const PdfOriginalReader: React.FC<PdfOriginalReaderProps> = ({
       window.removeEventListener("blur", onBlur);
     };
   }, [toolMode]);
-
-  // Load PdfLayout + PDF.js document (with clean destroy on source switch)
-  useEffect(() => {
-    const seq = ++docSeqRef.current;
-    let cancelled = false;
-    let loadingTask: pdfjsLib.PDFDocumentLoadingTask | null = null;
-    let loadedDoc: pdfjsLib.PDFDocumentProxy | null = null;
-
-    setLoadState("loading");
-    setLoadError(null);
-    setLayout(null);
-    setPdfDoc(null);
-    setFitWidthApplied(false);
-    setCurrentPage(1);
-    setVisiblePages(new Set([1, 2]));
-    onOutlineLoaded([]);
-
-    (async () => {
-      try {
-        const lay = await api.getSourcePdfLayout(projectSlug, sourceId);
-        if (cancelled || docSeqRef.current !== seq) return;
-        setLayout(lay);
-
-        const url = api.sourceOriginalUrl(projectSlug, sourceId);
-        loadingTask = pdfjsLib.getDocument({
-          url,
-          cMapUrl: "/pdfjs/cmaps/",
-          cMapPacked: true,
-          standardFontDataUrl: "/pdfjs/standard_fonts/",
-          wasmUrl: "/pdfjs/wasm/",
-          iccUrl: "/pdfjs/iccs/",
-          disableRange: false,
-          disableStream: false,
-          verbosity: 0,
-        });
-        const doc = await loadingTask.promise;
-        if (cancelled || docSeqRef.current !== seq) {
-          void loadingTask.destroy();
-          return;
-        }
-        loadedDoc = doc;
-        setPdfDoc(doc);
-        setLoadState("ready");
-
-        // Lazy outline load (guarded by seq)
-        try {
-          const rawOutline = await doc.getOutline();
-          if (cancelled || docSeqRef.current !== seq) return;
-          const resolved = await resolveOutlineTree(doc, rawOutline);
-          if (!cancelled && docSeqRef.current === seq) {
-            onOutlineLoaded(resolved);
-          }
-        } catch {
-          // Outline optional
-        }
-      } catch (err) {
-        if (cancelled || docSeqRef.current !== seq) return;
-        setLoadState("unavailable");
-        setLoadError(err instanceof Error ? err.message : "原件 PDF 加载失败");
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-      textLayersRef.current.clear();
-      if (loadingTask) {
-        void loadingTask.destroy();
-      } else if (loadedDoc) {
-        void loadedDoc.cleanup();
-      }
-    };
-  }, [projectSlug, sourceId, onOutlineLoaded]);
 
   // Fit-width initial scale once layout + scroll container are measured
   const applyFitWidth = useCallback(() => {
@@ -1346,8 +1239,10 @@ export const PdfOriginalReader: React.FC<PdfOriginalReaderProps> = ({
   }, [pendingTarget, blockMap]);
 
   // Jump-to-page / quotation with two-axis (vertical + horizontal) centering and generation guard
+  const scrollGeneration = useRef(0);
   const scrollToPage = useCallback(
-    (pageNum: number, opts?: { destTop?: number | null; destLeft?: number | null; quotationId?: string }) => {
+    async (pageNum: number, opts?: PdfJumpRequest) => {
+      const generation = ++scrollGeneration.current;
       const container = scrollRef.current;
       const pageEl = pageElsRef.current.get(pageNum);
       if (!container || !pageEl || !layout) return;
@@ -1356,6 +1251,14 @@ export const PdfOriginalReader: React.FC<PdfOriginalReaderProps> = ({
       setVisiblePages((prev) => new Set([...prev, pageNum]));
       onFocusPage(pageNum);
 
+      let viewport: pdfjsLib.PageViewport | undefined;
+      if (pdfDoc && (opts?.quotationId || opts?.nodeIndex != null)) {
+        try {
+          const page = await pdfDoc.getPage(pageNum);
+          viewport = page.getViewport({ scale });
+        } catch { /* The page position is still available if the original cannot render. */ }
+        if (generation !== scrollGeneration.current || scrollRef.current !== container) return;
+      }
       // Coarse vertical jump first
       const cRect = container.getBoundingClientRect();
       const pRect = pageEl.getBoundingClientRect();
@@ -1369,32 +1272,18 @@ export const PdfOriginalReader: React.FC<PdfOriginalReaderProps> = ({
         const pageWidthPx = pRect.width;
         const pageHeightPx = pRect.height;
 
-        if (opts?.quotationId) {
-          const q = quotations.find((item) => item.quotation_id === opts.quotationId);
-          if (q?.target.kind === "pdf_region" && q.target.page_number === pageNum) {
-            const xNorm = q.target.rect_pt.x / Math.max(1, pageLayout.width_pt);
-            const yFromTop =
-              1 - (q.target.rect_pt.y + q.target.rect_pt.height) / Math.max(1, pageLayout.height_pt);
-            targetTop =
-              container.scrollTop + (pRect.top - cRect.top) + yFromTop * pageHeightPx - cRect.height * 0.25;
-            targetLeft =
-              container.scrollLeft + (pRect.left - cRect.left) + xNorm * pageWidthPx - cRect.width * 0.25;
-          } else if (q?.evidence?.located_segments.length) {
-            const seg =
-              q.evidence.located_segments.find((s) => s.block_id === pageLayout.block_id) ??
-              q.evidence.located_segments[0];
-            const firstRun = pageLayout.runs.find(
-              (r) => r.end_offset > seg.start_offset && r.start_offset < seg.end_offset,
-            );
-            if (firstRun) {
-              const xNorm = firstRun.x_pt / Math.max(1, pageLayout.width_pt);
-              const yFromTop =
-                1 - (firstRun.y_pt + firstRun.height_pt) / Math.max(1, pageLayout.height_pt);
-              targetTop =
-                container.scrollTop + (pRect.top - cRect.top) + yFromTop * pageHeightPx - cRect.height * 0.28;
-              targetLeft =
-                container.scrollLeft + (pRect.left - cRect.left) + xNorm * pageWidthPx - cRect.width * 0.28;
-            }
+        if (viewport && (opts?.quotationId || opts?.nodeIndex != null)) {
+          const q = quotations.find(item => item.quotation_id === opts.quotationId);
+          const node = opts.nodeIndex == null ? undefined : pdf.reflow?.nodes[opts.nodeIndex];
+          const seg = node && node.kind !== "complex_block" ? node.slices[0]
+            : q?.evidence?.located_segments.find(s => s.block_id === pageLayout.block_id);
+          const box = q?.target.kind === "pdf_region" && q.target.page_number === pageNum
+            ? q.target.rect_pt
+            : seg && pageLayout.runs.find(r => r.end_offset > seg.start_offset && r.start_offset < seg.end_offset);
+          if (box) {
+            const point = pdfBoxToViewportRect(box, pageLayout, viewport);
+            targetTop = container.scrollTop + pRect.top - cRect.top + point.top - cRect.height * 0.25;
+            targetLeft = container.scrollLeft + pRect.left - cRect.left + point.left - cRect.width * 0.25;
           }
         } else if (typeof opts?.destTop === "number") {
           const yFromTop = 1 - ((opts.destTop - vb[1]) * uu) / Math.max(1, pageLayout.height_pt);
@@ -1414,12 +1303,13 @@ export const PdfOriginalReader: React.FC<PdfOriginalReaderProps> = ({
         behavior: "smooth",
       });
     },
-    [layout, quotations, onFocusPage],
+    [layout, quotations, onFocusPage, pdfDoc, pdf.reflow, scale],
   );
 
+  const lastJump = useRef<number | null>(null);
   // React to incoming jump requests (outline click, memo jump, right rail click)
   useEffect(() => {
-    if (!jumpRequest || !layout) return;
+    if (!jumpRequest || !layout || !pdfDoc || !fitWidthApplied || lastJump.current === jumpRequest.seq) return;
     let targetPage = jumpRequest.pageNumber;
     if (!targetPage && jumpRequest.quotationId) {
       const q = quotations.find((item) => item.quotation_id === jumpRequest.quotationId);
@@ -1436,12 +1326,9 @@ export const PdfOriginalReader: React.FC<PdfOriginalReaderProps> = ({
       }
     }
     if (!targetPage) return;
-    scrollToPage(targetPage, {
-      quotationId: jumpRequest.quotationId,
-      destTop: jumpRequest.destTop,
-      destLeft: jumpRequest.destLeft,
-    });
-  }, [jumpRequest, layout, quotations, scrollToPage]);
+    lastJump.current = jumpRequest.seq;
+    void scrollToPage(targetPage, jumpRequest);
+  }, [jumpRequest, layout, quotations, scrollToPage, fitWidthApplied, pdfDoc]);
 
   const handleRegisterTextLayer = useCallback(
     (pageNum: number, entry: TextLayerRegistryEntry | null) => {
@@ -1598,6 +1485,7 @@ export const PdfOriginalReader: React.FC<PdfOriginalReaderProps> = ({
               {upgradingCanonical ? "升级中…" : "升级双栏读序"}
             </button>
           )}
+          <button type="button" className="flat-btn" data-testid="pdf-switch-reflow" onClick={onReflow}>重排</button>
           <button
             type="button"
             className="flat-btn"
@@ -1605,7 +1493,7 @@ export const PdfOriginalReader: React.FC<PdfOriginalReaderProps> = ({
             onClick={onSwitchToTextView}
             title="切换到文本流视图"
           >
-            切到文本流
+            原始文本流
           </button>
         </div>
       </div>

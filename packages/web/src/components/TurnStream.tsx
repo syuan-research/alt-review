@@ -1,3 +1,4 @@
+import { EvidenceActions, RegionThumbnail } from "./EvidenceActions.js";
 import React, { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type {
   AnchoredQuotationDto,
@@ -650,6 +651,7 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
           </form>
         )}
 
+        <RegionThumbnail quote={quotation} />
         <div className="wc-foot">
           <span
             className="wc-excerpt-label"
@@ -718,10 +720,10 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
                 }
                 const rect = e.currentTarget.getBoundingClientRect();
                 const right = Math.max(8, window.innerWidth - rect.right);
-                const openDown = rect.bottom + 210 <= window.innerHeight || rect.top < 220;
+                const openDown = rect.bottom + 360 <= window.innerHeight || rect.top < window.innerHeight / 2;
                 setMoreMenuPos(
                   openDown
-                    ? { top: Math.min(window.innerHeight - 210, rect.bottom + 4), right }
+                    ? { top: rect.bottom + 4, right }
                     : { bottom: Math.max(8, window.innerHeight - rect.top + 4), right },
                 );
               }}
@@ -738,8 +740,10 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
                   right: moreMenuPos.right,
                   left: "auto",
                   zIndex: 80,
+                  maxHeight: moreMenuPos.top != null ? window.innerHeight-moreMenuPos.top-10 : window.innerHeight-(moreMenuPos.bottom??0)-10, overflowY: "auto",
                 }}
               >
+                <EvidenceActions quote={quotation} coding={coding} menu close={()=>setMoreMenuPos(null)} />
                 {onStartTrim && (quotation.target.kind === "text_span" || quotation.target.kind === "multi_span") && (
                   <button
                     type="button"

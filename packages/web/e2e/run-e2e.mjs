@@ -150,6 +150,8 @@ const { chromium } = await loadPlaywright();
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 
+await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: baseUrl });
+const clipboardText = () => page.evaluate(() => navigator.clipboard.readText());
 const consoleErrors = [];
 const pageErrors = [];
 const dialogEvents = [];
@@ -1208,6 +1210,9 @@ try {
     throw new Error("Missing 'Imported via' text in Quick Note");
   });
   await page.getByTestId("selection-bar").waitFor();
+  await page.getByTestId("evidence-raw").click();
+  await page.getByText("已复制片段", {exact:true}).waitFor();
+  assert.equal(await clipboardText(), "Imported via");
   await page.getByTestId("code-row-" + code1.code_id).hover();
   await page.getByTestId("code-apply-btn-" + code1.code_id).click();
   const badgeOnQuick = page.locator(`#turn-1 .code-inline-badge[data-code-id="${code1.code_id}"]`).first();
@@ -1279,6 +1284,9 @@ try {
     newParent.code_id,
     "leafNode should be reparented under new parent",
   );
+  // Keep the optional floating utility tray out of the workbench's Undo button.
+  const foldWhisper = page.getByTestId("whisper-fold-handle");
+  if (await foldWhisper.isVisible()) await foldWhisper.click();
   await page.getByTestId("org-undo-btn").click();
   await page.waitForFunction(
     () => !document.querySelector('[data-testid="org-toast"]')?.textContent?.includes("失败"),
@@ -1303,16 +1311,19 @@ try {
   // Create a 2-page synthetic PDF (page 1 with text + '# Literal Heading' + Outline bookmark; page 2 scanned/blank)
   const pdfPath = path.join(tmpRoot, "phase3-sample.pdf");
   {
-    const streamText = "BT /F1 12 Tf\n1 0 0 1 50 720 Tm (# Literal Heading) Tj\n1 0 0 1 50 690 Tm (Sample academic text on page one) Tj\n1 0 0 1 50 660 Tm (Repeated academic text here) Tj\nET";
+    const streamText = "BT /F1 12 Tf\n1 0 0 1 50 720 Tm (# Literal Heading) Tj\n1 0 0 1 50 690 Tm (Sample academic text on page one) Tj\n1 0 0 1 50 660 Tm (Repeated academic text here) Tj\nET\n/Figure <</MCID 0>> BDC\nBT /F1 12 Tf 1 0 0 1 50 560 Tm (Diagram) Tj ET\nEMC";
     const objs = [
-      "<< /Type /Catalog /Pages 2 0 R /Outlines 6 0 R >>",
+      "<< /Type /Catalog /Pages 2 0 R /Outlines 6 0 R /StructTreeRoot 9 0 R /MarkInfo << /Marked true >> >>",
       "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
-      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 8 0 R >>",
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 8 0 R /StructParents 0 >>",
       "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
       "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
       "<< /Type /Outlines /First 7 0 R /Last 7 0 R /Count 1 >>",
       "<< /Title (Section 1 Intro) /Parent 6 0 R /Dest [3 0 R /XYZ 50 720 0] >>",
       `<< /Length ${streamText.length} >>\nstream\n${streamText}\nendstream`,
+      "<< /Type /StructTreeRoot /K [10 0 R] /ParentTree 11 0 R >>",
+      "<< /Type /StructElem /S /Figure /P 9 0 R /Pg 3 0 R /K 0 >>",
+      "<< /Nums [0 [10 0 R]] >>",
     ];
     let body = "%PDF-1.4\n";
     const offs = objs.map((obj, idx) => {
@@ -1432,6 +1443,12 @@ try {
   await page.mouse.move(capBox.x + 220, capBox.y + 200, { steps: 6 });
   await page.mouse.up();
   await page.getByTestId("selection-quick-memo").waitFor();
+  const expectPng = async () => page.waitForFunction(async () =>
+    (await navigator.clipboard.read()).some(item => item.types.includes("image/png")));
+  await page.keyboard.press("Control+c");
+  await expectPng();
+  await page.getByTestId("evidence-region_text").click();
+  await page.waitForFunction(async () => (await navigator.clipboard.readText()).includes("academic text"));
   await page.keyboard.type("PDF图表框选批注");
   await page.keyboard.press("Enter");
   await page.getByTestId("selection-bar").waitFor({ state: "detached" });
@@ -1440,6 +1457,10 @@ try {
     .listQuotations(project.slug)
     .filter((q) => q.target.kind === "pdf_region");
   assert.ok(pdfRegionsSaved.length >= 1, "Box-select must persist a pdf_region quotation");
+
+  await page.getByTestId("right-col").locator(".region-image img").first().click();
+  await page.getByRole("dialog", {name:"区域预览"}).getByTestId("evidence-image").click();
+  await expectPng();
 
   // Stay in box mode. The drawing layer must yield to code drags, then accept gestures again.
   await page.mouse.move(capBox.x + 60, capBox.y + 235);
@@ -1475,11 +1496,33 @@ try {
   await page.getByTestId("pdf-view-mode-btn").click();
   await page.getByTestId("pdf-original-reader").waitFor();
 
+  await page.getByTestId("pdf-switch-reflow").click();
+  const flow = page.getByTestId("pdf-reflow-reader");
+  await flow.locator(".reflow-figure img").waitFor();
+  assert.equal(await flow.locator('mark[data-qid="'+saved.quotations[0].quotation_id+'"]').innerText(),"academic text");
+  await flow.evaluate(el=>{
+    const span = [...el.querySelectorAll("[data-start]")].find(s=>s.textContent.includes("on page one"));
+    const start = span.textContent.indexOf("on page one");
+    const selection = window.getSelection();
+    selection.setBaseAndExtent(span.firstChild,start,span.firstChild,start+11);
+    span.dispatchEvent(new MouseEvent("mouseup",{bubbles:true}));
+  });
+  await page.getByTestId("selection-quick-memo").waitFor();
+  await page.getByTestId("copy-options").click();
+  await page.getByTestId("evidence-clean").click();
+  await page.waitForFunction(async ()=>(await navigator.clipboard.readText())==="on page one");
+  await code1Row.dragTo(flow.locator("mark.pending-highlight").first());
+  await page.getByTestId("selection-bar").waitFor({state:"detached"});
+  const fromFlow = pdfDetail().quotations.find(q=>q.target.exact==="on page one");
+  assert.ok(fromFlow);
+  if(await whisperTray2.isVisible()) await whisperTray2.click();
+  await page.getByTestId("pdf-view-mode-btn").click();
+  await page.getByTestId("pdf-hl-"+fromFlow.quotation_id).first().waitFor();
   assert.equal(consoleErrors.length, 0, `Console errors: ${consoleErrors.join("; ")}`);
   assert.equal(pageErrors.length, 0, `Page errors: ${pageErrors.join("; ")}`);
   assert.equal(dialogEvents.length, 0, `Browser dialogs triggered: ${dialogEvents.join("; ")}`);
 
-  console.log("WP4 + WP-B..G + Track F5 + v0.2.1..v0.3-Phase3-Round4A Playwright E2E: ALL 37 ASSERTION GROUPS PASSED (0 console/page/dialog errors).");
+  console.log("WP4 + WP-B..G + Track F5 + v0.2.1..v0.3-Phase3-Round4B Playwright E2E: ALL 37 ASSERTION GROUPS PASSED (0 console/page/dialog errors).");
 } finally {
   await browser.close();
   server.close();

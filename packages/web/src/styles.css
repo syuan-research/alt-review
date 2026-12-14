@@ -4996,3 +4996,37 @@ mark.pending-highlight {
   color: var(--text-2);
   max-width: 420px;
 }
+
+/* Derived PDF reading and evidence tools */
+.reflow-reader { min-width: 0; scroll-padding: 76px 0 30px; }
+.reflow-reader article { max-width: 740px; margin: 0 auto; color: var(--ink); font-size: var(--fs-md); line-height: 1.68; overflow-wrap: anywhere; }
+.reflow-reader p { margin: .65em 0; white-space: pre-wrap; }
+.reflow-reader :is(h1, h2, h3, h4, h5, h6) { font-size: var(--fs-lg); line-height: 1.4; margin: 1.25em 0 .6em; }
+.reflow-reader h1 { font-size: var(--fs-xl); }
+.reflow-reader .flow-caption { font-size: var(--fs-base); color: var(--text-2); }
+.reflow-reader .flow-list_item { margin: .3em 0; padding-left: 1.3em; text-indent: -1.3em; }
+.reflow-boundary { border-top: 1px solid var(--hairline); margin-top: 2em; display: flex; flex-wrap: wrap; gap: 8px; }
+.reflow-boundary:empty { display: none; }
+.reflow-boundary button, .reflow-link { color: var(--steel); font-size: var(--fs-sm); padding: 6px 0; user-select: none; }
+.reflow-boundary button:hover { text-decoration: underline; }
+.reflow-reader mark.active { outline: 1px solid var(--steel); }
+.reflow-figure { margin: 1em 0; text-align: center; }
+.region-image { display: block; width: 100%; margin: 6px 0; padding: 0; min-height: 34px; color: var(--text-2); background: var(--surface); cursor: zoom-in; }
+.region-image img { display: block; max-width: 100%; max-height: 155px; margin: 0 auto; object-fit: contain; }
+.reflow-figure .region-image img, .crop-preview img { max-height: 70vh; }
+.crop-shade { display: grid; position: fixed; inset: 0; z-index: 155; place-items: center; background: rgba(0,0,0,.37); }
+.crop-preview { padding: 12px; background: var(--surface); max-width: 92vw; box-shadow: var(--shadow-pop); }
+.crop-preview > div { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.crop-preview .dropdown-item { width: auto; }
+.evidence-dropdown { width: max-content; min-width: 155px; }
+.sel-bar { max-width: calc(100vw - 24px); flex-wrap: wrap; }
+.sel-bar > .flat-btn { background: transparent; border: 0; }
+
+/* The expanded controls must not cover the PDF toolbar. */
+.center:has(.pdf-reader-shell) > .whisper-corner {
+  position: relative;
+  top: 0;
+  right: 0;
+  align-self: flex-end;
+  flex-shrink: 0;
+}

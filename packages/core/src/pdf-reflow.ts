@@ -160,7 +160,7 @@ export function buildPdfReflowDocument(blocks: readonly NormalizedBlock[], layou
   const doc: PdfReflowDocument = { status: "ready", nodes: [], omitted_regions: [] };
   if (layout.version !== 2 || layout.canonical_version !== "band-v2") return { ...doc, status: "legacy-v1" };
   const byId = new Map(blocks.map((b) => [b.block_id, b]));
-  if (layout.pages.some((p) => p.mapping_status !== "exact" || !byId.has(p.block_id)))
+  if (layout.pages.some((p) => (p.has_text_layer && p.mapping_status !== "exact") || !byId.has(p.block_id)))
     return { ...doc, status: "degraded" };
   const pages = layout.pages.map((page) => (page.has_text_layer ? pageLines(byId.get(page.block_id)!, page) : []));
   const margins = new Map<string, Set<number>>();
@@ -173,10 +173,28 @@ export function buildPdfReflowDocument(blocks: readonly NormalizedBlock[], layou
       seen.add(l.page.page_number);
       margins.set(l.margin, seen);
     }
+  // Dense tables can outnumber body lines on a page. Use the document's text-weighted
+  // median as the floor so ordinary paragraphs do not turn into dozens of headings.
+  const weights = new Map<number, number>();
+  let total = 0;
+  for (const page of layout.pages)
+    for (const r of page.runs) {
+      const count = r.end_offset - r.start_offset;
+      weights.set(r.font_size_pt, (weights.get(r.font_size_pt) ?? 0) + count);
+      total += count;
+    }
+  let bodySize = 0;
+  for (const [size, weight] of [...weights].sort(([a], [b]) => a - b)) {
+    total -= 2 * weight;
+    if (total <= 0) {
+      bodySize = size;
+      break;
+    }
+  }
   let prev: Line | undefined;
   for (const [index, page] of layout.pages.entries()) {
     const lines = pages[index],
-      size = median(lines.map((l) => l.size));
+      size = Math.max(bodySize, median(lines.map((l) => l.size)));
     const objects = (page.complex_blocks ?? []).map((o) => ({ ...o, added: false }));
     const addObject = (obj: (typeof objects)[number] | undefined, role: string, label?: string) => {
       if (obj) obj.added = true;
@@ -190,6 +208,7 @@ export function buildPdfReflowDocument(blocks: readonly NormalizedBlock[], layou
       });
     };
     if (!page.has_text_layer) addObject(undefined, "Scan");
+    let visible = !page.has_text_layer;
     for (const l of lines) {
       if (
         (l.margin && ((margins.get(l.margin)?.size ?? 0) >= 2 || /^[-–—]?\s*\d+\s*[-–—]?$/.test(l.text))) ||
@@ -210,12 +229,18 @@ export function buildPdfReflowDocument(blocks: readonly NormalizedBlock[], layou
         });
         continue;
       }
+      visible = true;
       const kind = classify(l, size);
       const object = objects.find((o) =>
         l.runs.some(
           (r) => o.structure_path.length && o.structure_path.every((p, i) => p === r.structure_path?.[i]),
         ),
       );
+      if (!object && /^(Figure|Formula|Table)$/.test(l.tag ?? "") && kind !== "caption") {
+        if (!prev || prev.path !== l.path) addObject(undefined, l.tag!);
+        prev = l;
+        continue;
+      }
       if (object && kind !== "caption") {
         if (!object.added) addObject(object, object.role);
         prev = undefined;
@@ -259,6 +284,7 @@ export function buildPdfReflowDocument(blocks: readonly NormalizedBlock[], layou
       prev = l;
     }
     for (const o of objects) if (!o.added) addObject(o, o.role);
+    if (!visible && !objects.length) addObject(undefined, "Page");
   }
   return doc;
 }
@@ -309,14 +335,9 @@ function excerpts(nodes: ReflowText[], ranges: readonly CanonicalRange[]) {
 }
 export function extractCleanTextForRanges(doc: PdfReflowDocument, ranges: readonly CanonicalRange[]) {
   const nodes = textNodes(doc);
-  return ranges
-    .map((r) =>
-      excerpts(nodes, [r])
-        .map((e) => e.text)
-        .join("\n\n"),
-    )
-    .filter(Boolean)
-    .join(omission);
+  return excerpts(nodes, ranges)
+    .map((e) => e.text)
+    .join("\n\n");
 }
 
 type CopyOptions = {
@@ -364,6 +385,20 @@ export function formatEvidenceCopyPayload(opts: CopyOptions) {
     if (!i || t.kind !== "multi_span") return true;
     const prev = ranges[i - 1],
       next = ranges[i];
+    if (
+      reflow?.nodes.some(
+        (n) =>
+          n.kind !== "complex_block" &&
+          n.slices.some(
+            (s, j) =>
+              s.block_id === prev.block_id &&
+              s.end_offset === prev.end_offset &&
+              n.slices[j + 1]?.block_id === next.block_id &&
+              n.slices[j + 1].start_offset === next.start_offset,
+          ),
+      )
+    )
+      return true;
     return selected[i] === selected[i - 1]
       ? prev.end_offset === next.start_offset
       : blocks.indexOf(selected[i]) === blocks.indexOf(selected[i - 1]) + 1 &&
