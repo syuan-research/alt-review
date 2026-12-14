@@ -115,6 +115,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await res.json()) as T;
 }
 
+export type SegmentLocation = { first:number; last:number; excerpt?:string };
+export type CodeChange = {coding_id:string; before:string[]; after:string[]};
+
 export interface DiscoveredSessionDto {
   import_target: string;
   harness: "alt-theory" | "codex" | "agy" | "zcode" | "markdown" | "generic-jsonl";
@@ -273,10 +276,18 @@ export const api = {
   },
   getProjectAnnotations(
     slug: string,
-    opts?: { include_trashed?: boolean },
-  ): Promise<{ quotations: Quotation[]; codings: Coding[]; exemplars: CodeExemplar[] }> {
-    const qs = opts?.include_trashed ? "?include_trashed=true" : "";
-    return request(`/api/projects/${enc(slug)}/annotations${qs}`);
+    opts?: { include_trashed?: boolean; locations?: boolean },
+  ): Promise<{ quotations: Quotation[]; codings: Coding[]; exemplars: CodeExemplar[];
+    locations?:Record<string, SegmentLocation> }> {
+    const qs = new URLSearchParams();
+    if (opts?.include_trashed) qs.set("include_trashed", "true");
+    if (opts?.locations) qs.set("locations", "true");
+    return request(`/api/projects/${enc(slug)}/annotations?${qs}`);
+  },
+  changeCodingCodes(slug:string, changes:CodeChange[]): Promise<{updated:number}> {
+    return request(`/api/projects/${enc(slug)}/codings/codes`, {
+      method:"POST", body:JSON.stringify({changes}),
+    });
   },
   trashSource(slug: string, sourceId: string): Promise<SourceMeta> {
     return request(`/api/projects/${enc(slug)}/sources/${enc(sourceId)}/trash`, {

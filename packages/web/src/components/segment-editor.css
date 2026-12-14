@@ -1,0 +1,32 @@
+.segment-editor {
+  position: fixed; z-index: 120; width: min(582px, calc(100vw - 16px));
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+  gap: 14px; padding: 12px; color: var(--ink); background: var(--surface);
+  border: 1px solid var(--hairline); border-radius: 6px;
+  box-shadow: 0 6px 24px rgb(0 0 0 / .15); max-height: calc(100vh - 16px); overflow: auto;
+}
+.segment-notes,.segment-codes { display: flex; min-width: 0; flex-direction: column; gap: 8px }
+.segment-editor .flat-input { font-size: 14px; width: 100%; min-width: 0; color:var(--ink); padding: 6px 8px }
+.segment-notes textarea.flat-input { height: 110px; min-height: 85px; flex: 1 0 auto; resize: vertical; line-height: 1.6 }
+.segment-options, .segment-actions, .segment-find { display: flex; gap: 5px; align-items: center }
+.segment-options,.segment-actions { flex-wrap: wrap }
+.segment-options { max-height: 124px; overflow: auto; align-content: start }
+.segment-tag { display: inline-flex; gap: 5px; align-items: center; background: var(--panel);
+  color: var(--ink); border-radius: 3px; padding: 5px 7px; font-size: 13px; overflow-wrap: anywhere; text-align:left }
+.segment-tag:hover { box-shadow: inset 0 0 0 1px var(--steel) }
+.segment-tag[aria-pressed=true] { color:var(--steel); background:color-mix(in srgb,var(--steel) 13%,var(--surface)) }
+.segment-tag[aria-pressed=true]::after { content:'✓' }
+.segment-actions .flat-btn, .segment-find .flat-btn { font-size: 13px; white-space: nowrap }
+.segment-actions .copy-more { margin-left: auto; padding: 5px 7px }
+.evidence-dropdown .danger { color: var(--danger,#a83535) }
+@media (max-width: 540px) {
+  .segment-editor { width:min(390px,calc(100vw - 16px)); grid-template-columns: minmax(0,1fr); gap:10px }
+  .segment-options { max-height: 100px }
+}
+.selection-confirm { position:fixed; z-index:120; background:var(--surface); box-shadow:var(--shadow-card); padding:5px }
+
+@media (min-width:541px) {
+  .segment-editor .segment-options { display:grid; grid-template-columns:minmax(0,1fr); gap:2px; max-height:154px }
+  .segment-editor .segment-tag:not([aria-pressed=true]) {background:var(--surface)}
+  .segment-editor .segment-tag[aria-pressed=true]::after { margin-left:auto }
+}

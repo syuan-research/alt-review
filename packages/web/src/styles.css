@@ -1886,31 +1886,6 @@ mark.pending-highlight {
 
 /* ==================== LIGHTWEIGHT INLINE & ANCHORED POPOVERS (ZERO window.prompt) ==================== */
 
-.sel-bar {
-  position: fixed;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  background: var(--ink);
-  color: var(--surface);
-  padding: 4px 6px;
-  border-radius: 0;
-  font-size: var(--fs-sm);
-  z-index: 60;
-  box-shadow: var(--shadow-pop);
-}
-
-.sel-bar button {
-  color: var(--surface);
-  padding: 2px 7px;
-  border-radius: 0;
-  font-size: var(--fs-sm);
-}
-
-.sel-bar button:hover {
-  background: rgba(255, 255, 255, 0.16);
-}
-
 .anchored-pop {
   position: fixed;
   width: 320px;
@@ -3359,9 +3334,7 @@ mark.pending-highlight {
   padding: 10px 12px;
 }
 
-.highlight-action-bar {
-  z-index: 60;
-}
+
 
 /* Direct QDA/PDF-style highlight drag-resize handles (real 12px grab hitbox, net 0px horizontal layout shift) */
 .hl-drag-handle {
@@ -5014,8 +4987,6 @@ mark.pending-highlight {
 .crop-preview > div { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .crop-preview .dropdown-item { width: auto; }
 .evidence-dropdown { width: max-content; min-width: 155px; }
-.sel-bar { max-width: calc(100vw - 24px); flex-wrap: wrap; }
-.sel-bar > .flat-btn { background: transparent; border: 0; }
 
 
 .reader-tools, .reader-common, .reader-modes, .workspace-links, .round-choice, .round-panel form {
@@ -5082,7 +5053,6 @@ mark.pending-highlight {
   .reader-modes { padding: 0; margin: 0; }
   .pdf-toolbar, .pdf-tb-grp { gap: 1px; }
 }
-.sel-bar .flat-input { color: var(--ink); caret-color: var(--ink); }
 
 .previewing-text :is(.stage-scroll, .dual-pane-scroll, .pdf-scroll-stage) ::selection { background: transparent; }
 .selection-preview { position: fixed; inset: 0; pointer-events: none; z-index: 19; }

@@ -153,6 +153,34 @@ function safeRelativeUploadPath(raw: string): string {
   return parts.join(path.sep);
 }
 
+// Keep the ordinary annotations poll cheap. The sheet needs block positions and range excerpts.
+function sheetLocations(store: WorkspaceStore, project: string, quotes: Quotation[]) {
+  const locations: Record<string, {first:number; last:number; excerpt?:string}> = {};
+  const groups = new Map<string, Quotation[]>();
+  for (const q of quotes) {
+    if (!groups.has(q.source_id)) groups.set(q.source_id, []);
+    groups.get(q.source_id)!.push(q);
+  }
+  for (const [id, group] of groups) {
+    const blocks = store.getSourceBlocks(project, id);
+    const byId = new Map(blocks.map((b,i) => [b.block_id, i]));
+    for (const q of group) {
+      const t = q.target;
+      if (t.kind === "whole_source") continue;
+      const start = t.kind === "multi_span" ? t.segments[0].block_id :
+        t.kind === "block_range" ? t.start_block_id : t.block_id;
+      const end = t.kind === "multi_span" ? t.segments.at(-1)!.block_id :
+        t.kind === "block_range" ? t.end_block_id : start;
+      const a = byId.get(start), b = byId.get(end);
+      if (a === undefined || b === undefined) continue;
+      const position = (i:number) => Number(blocks[i].fields?.page_number ?? blocks[i].turn_idx);
+      locations[q.quotation_id] = {first:position(a), last:position(b),
+        excerpt:t.kind === "block_range" ? blocks.slice(a,b+1).map(block => block.content).join("\n") : undefined};
+    }
+  }
+  return locations;
+}
+
 function byteRange(header: string, size: number) {
   const match = /^bytes=(\d*)-(\d*)$/i.exec(header.trim());
   if (!match || (!match[1] && !match[2])) return null;
@@ -381,8 +409,10 @@ async function api(
       case "annotations": {
         const includeTrashed = query.get("include_trashed") === "true";
         const allowed = new Set(store.listSources(project, { include_trashed: includeTrashed }).map((s) => s.source_id));
+        const quotations = store.listQuotations(project).filter(q => allowed.has(q.source_id));
         json(res, 200, {
-          quotations: store.listQuotations(project).filter((q) => allowed.has(q.source_id)),
+          quotations,
+          locations: query.has("locations") ? sheetLocations(store, project, quotations) : undefined,
           codings: store.listCodings(project).filter((c) => allowed.has(c.source_id)),
           exemplars: store.listExemplars(project, { include_trashed: includeTrashed }),
         });
@@ -878,6 +908,17 @@ async function api(
     }
   }
   if (resource === "codings" && !operation) {
+    if (id === "codes" && method === "POST") {
+      const {changes} = await body(req);
+      if (!Array.isArray(changes)) throw new InputError("Expected coding changes.");
+      json(res, 200, await store.changeCodingCodes(project, changes.map(item => {
+        const row = object(item, "Change");
+        const before = texts(row.before, "before"), after = texts(row.after, "after");
+        if (!before || !after) throw new InputError("Expected before and after codes.");
+        return { coding_id: required(row.coding_id, "Coding"), before, after };
+      })));
+      return;
+    }
     if (!id && (method === "POST" || method === "PUT")) {
       const input = await body(req);
       const source = sourceId(text(input.source_id));

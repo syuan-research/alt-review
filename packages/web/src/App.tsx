@@ -2,7 +2,9 @@ import { useSelectionPreview } from "./utils/useSelectionPreview.js";
 import { RoundMenu, useReadingRounds } from "./components/ReadingRounds.js";
 import { usePdfSource } from "./utils/usePdfSource.js";
 import { PdfReflowReader } from "./components/PdfReflowReader.js";
-import { EvidenceActions, EvidenceContext, takeEvidence } from "./components/EvidenceActions.js";
+import { SegmentEditor } from "./components/SegmentEditor.js";
+import { SourceEvidence } from "./components/SourceEvidence.js";
+import { EvidenceContext } from "./components/EvidenceActions.js";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   AnchoredQuotationDto,
@@ -19,6 +21,7 @@ import type {
   PdfRegionTarget,
   ProjectConfig,
   ProjectSummaryDto,
+  Quotation,
   QuotationTarget,
   ResolvedStagingItem,
   RestoreSnapshotResult,
@@ -66,9 +69,7 @@ import {
   ImportDialog,
 } from "./components/ImportDialog.js";
 import {
-  CodePickerPopover,
   DismissNoisePopover,
-  HighlightActionPopover,
   ImportConflictModal,
   OverlapDisambiguationPopover,
   SearchPalette,
@@ -111,6 +112,9 @@ interface PendingSelectionState {
 }
 
 interface CodePickerState {
+  anchor?: HTMLElement;
+  coding?: Coding;
+  quote?: Quotation;
   rect: DOMRect;
   sourceId?: string;
   target: QuotationTarget;
@@ -140,9 +144,13 @@ export const App: React.FC = () => {
   const [rightWidth, setRightWidth] = useState(314);
   const [rightTab, setRightTab] = useState<RightTab>("focus");
   const [centerMode, setCenterMode] = useState<"reader" | "dual" | "sheet" | "memo" | "code" | "organize">("reader");
+  const [returnProject, setReturnProject] = useState<string | null>(null);
   const prevRailsBeforeOrganizeRef = useRef<{ left1: boolean; left2: boolean } | null>(null);
   const switchCenterMode = useCallback(
     (next: "reader" | "dual" | "sheet" | "memo" | "code" | "organize") => {
+      setPendingSelection(null);
+      setHighlightAction(null);
+      setCodePicker(null);
       setCenterMode((prev) => {
         if (next === "organize" && prev !== "organize") {
           prevRailsBeforeOrganizeRef.current = { left1: left1Folded, left2: left2Folded };
@@ -272,7 +280,7 @@ export const App: React.FC = () => {
 
   // ---- Popovers & Overlays (ZERO window.prompt) ----
   const [pendingSelection, setPendingSelection] = useState<PendingSelectionState | null>(null);
-  const [quickMemoDraft, setQuickMemoDraft] = useState("");
+  const selectionDropRef = useRef<((id:string) => void) | null>(null);
   const [codePicker, setCodePicker] = useState<CodePickerState | null>(null);
   const [dismissPop, setDismissPop] = useState<DismissPopState | null>(null);
   const [stageCodePop, setStageCodePop] = useState<StageCodePopState | null>(null);
@@ -575,6 +583,7 @@ export const App: React.FC = () => {
     setTrimmingQuotationId(null);
     setOverlapPop(null);
     setPendingSelection(null);
+    setCodePicker(null);
     setRangeFilter(null);
     const validTurns = new Set(detail.turn_outline.map((t) => t.turn_idx));
     const fallbackTurn = detail.turn_outline[0]?.turn_idx ?? 1;
@@ -1406,12 +1415,16 @@ export const App: React.FC = () => {
     (
       sourceId: string,
       target: QuotationTarget,
-      existingQuotationId: string,
+      existingQuotationId: string | null,
       existingCodeIds: string[],
       existingMemo: string,
       anchorRect: DOMRect,
+      coding?: Coding,
+      quote?: Quotation,
+      anchor?: HTMLElement,
     ) => {
       setCodePicker({
+        coding, quote, anchor,
         rect: anchorRect,
         sourceId,
         target,
@@ -1483,8 +1496,10 @@ export const App: React.FC = () => {
           setActiveQuotationId(res.quotation.quotation_id);
         }
         await refreshLight(activeSlug, activeSourceId);
+        return true;
       } catch (err) {
         showToast(err instanceof Error ? err.message : "保存批注失败", true);
+        return false;
       }
     },
     [activeSlug, activeSourceId, codingByQuotation, pushUndo, refreshLight, showToast],
@@ -1529,10 +1544,10 @@ export const App: React.FC = () => {
   );
 
   const handleDeleteCoding = useCallback(
-    async (codingId: string) => {
-      if (!activeSlug || !activeSourceId) return;
-      const targetCoding = codings.find((c) => c.coding_id === codingId);
-      const targetQuote = targetCoding ? quotationMap.get(targetCoding.quotation_id) : undefined;
+    async (codingId: string, row?: {coding?:Coding;quote?:Quotation}) => {
+      if (!activeSlug) return;
+      const targetCoding = row?.coding ?? codings.find((c) => c.coding_id === codingId);
+      const targetQuote = row?.quote ?? (targetCoding ? quotationMap.get(targetCoding.quotation_id) : undefined);
       try {
         const deleted = await api.deleteCoding(activeSlug, codingId);
         const slug = activeSlug;
@@ -1606,14 +1621,8 @@ export const App: React.FC = () => {
         return;
       }
       // If text is currently selected in the reader, apply directly to that selection!
-      if (pendingSelection && !pendingSelection.truncatedBlockId) {
-        const target = pendingSelection.target;
-        const codeName = codeMap.get(codeId)?.name ?? codeId;
-        setPendingSelection(null);
-        setQuickMemoDraft("");
-        window.getSelection()?.removeAllRanges();
-        await handleUpsertCoding(target, null, [codeId], "");
-        showToast(`已将「${codeName}」应用到当前选区`);
+      if (pendingSelection && !pendingSelection.truncatedBlockId && selectionDropRef.current) {
+        selectionDropRef.current?.(codeId);
         return;
       }
       // If a segment/quotation is currently active (e.g. right after coding a selection or clicking a highlight),
@@ -1977,7 +1986,8 @@ export const App: React.FC = () => {
     justSelectedAtRef.current = Date.now();
     // Clear browser's native ::selection so React's uniform <mark class="pending-hl"> takes over cleanly across bullets/blocks
     sel.removeAllRanges();
-    setQuickMemoDraft("");
+    setCodePicker(null);
+    setHighlightAction(null);
     setPendingSelection({
       target: extracted.target,
       rect: extracted.rect,
@@ -2048,36 +2058,9 @@ export const App: React.FC = () => {
     [codingByQuotation, quotationMap, codeMap, handleUpsertCoding, handleUpdateCodingInline, showToast],
   );
 
-  const handleDropCodeOnPending = useCallback(
-    async (codeId: string) => {
-      if (!activeSlug || !activeSourceId || !pendingSelection || pendingSelection.truncatedBlockId) {
-        return;
-      }
-      const codeName = codeMap.get(codeId)?.name ?? codeId;
-      try {
-        const res = await api.upsertCoding(activeSlug, {
-          source_id: activeSourceId,
-          target: pendingSelection.target,
-          code_ids: [codeId],
-          memo: "",
-        });
-        setPendingSelection(null);
-        setActiveQuotationId(res.quotation.quotation_id);
-        pushUndo({
-          label: `撤销编码「${codeName}」`,
-          undo: async () => {
-            await api.deleteCoding(activeSlug, res.coding.coding_id);
-            await refreshLight(activeSlug, activeSourceId);
-          },
-        });
-        await refreshLight(activeSlug, activeSourceId);
-        showToast(`已为选区添加编码「${codeName}」`);
-      } catch (err) {
-        showToast(err instanceof Error ? err.message : "拖入编码失败", true);
-      }
-    },
-    [activeSlug, activeSourceId, pendingSelection, codeMap, pushUndo, refreshLight, showToast],
-  );
+  const handleDropCodeOnPending = useCallback((id: string) => {
+    selectionDropRef.current?.(id);
+  }, []);
 
   const handleFocusMarginQuotation = useCallback((qid: string) => {
     setOverlapPop(null);
@@ -2105,6 +2088,7 @@ export const App: React.FC = () => {
         return;
       }
       setOverlapPop(null);
+      setPendingSelection(null);
       setActiveQuotationId(qid);
       if (anchorRect) {
         setHighlightAction({ rect: anchorRect, quotationId: qid });
@@ -2288,19 +2272,6 @@ export const App: React.FC = () => {
       showToast(err instanceof Error ? err.message : "更新边界失败", true);
     }
   }, [activeSlug, activeSourceId, trimmingQuotationId, pendingSelection, quotationMap, pushUndo, refreshLight, showToast]);
-
-  const handleQuickUncodedNote = useCallback(async (memoText = "") => {
-    if (!pendingSelection) return;
-    const target = pendingSelection.target;
-    const cleanMemo = memoText.trim();
-    setPendingSelection(null);
-    setQuickMemoDraft("");
-    window.getSelection()?.removeAllRanges();
-    await handleUpsertCoding(target, null, [], cleanMemo);
-    setRightTab("focus");
-    setRightFolded(false);
-    showToast(cleanMemo ? "已保存选段与 Segment Memo" : "已保存为仅 Memo 片段，可在右栏补充 Memo 或随时添加编码");
-  }, [pendingSelection, handleUpsertCoding, showToast]);
 
   const handleOpenCodeMemo = useCallback(
     async (code: CodeNode) => {
@@ -2530,7 +2501,6 @@ export const App: React.FC = () => {
         setStageCodePop(null);
         setSnapshotPopRect(null);
         setPendingSelection(null);
-        setQuickMemoDraft("");
         setTrimmingQuotationId(null);
         setOverlapPop(null);
         setHighlightAction(null);
@@ -2550,6 +2520,11 @@ export const App: React.FC = () => {
         return;
       }
       if (isTyping || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (centerMode === "sheet" && e.key === "u" && !codePicker) {
+        e.preventDefault();
+        void handleUndo();
+        return;
+      }
       // Guard reader single-key shortcuts when not in Reader or any modal/drawer overlay is open
       if (
         centerMode !== "reader" ||
@@ -2681,6 +2656,10 @@ export const App: React.FC = () => {
   const readerTools = useRef<HTMLDivElement>(null);
   const [compactNav, setCompactNav] = useState(true);
   const inReader = centerMode === "reader" && Boolean(sourceMeta);
+  const returnToSheet = centerMode === "reader" && !!activeSlug && activeSlug === returnProject;
+  useEffect(() => {
+    if (centerMode !== "reader" || activeSlug !== returnProject) setReturnProject(null);
+  }, [centerMode, activeSlug, returnProject]);
   useEffect(() => {
     const bar = readerTools.current;
     if (!bar) return;
@@ -2717,6 +2696,24 @@ export const App: React.FC = () => {
       setActiveQuotationId(id ?? null);
       switchPdf("original",page,id ?? null);
     }};
+  const closeEditor = () => {
+    setCodePicker(null);
+    setPendingSelection(null);
+    setHighlightAction(null);
+    setMultiSelectedTurns(new Set());
+  };
+  const clicked = inReader && !resizingHighlight && !overlapPop && highlightAction
+    ? quotationMap.get(highlightAction.quotationId) : undefined;
+  const clickedCoding = clicked && codingByQuotation.get(clicked.quotation_id);
+  const editor: CodePickerState | null = (centerMode === "sheet" || inReader ? codePicker : null) ??
+    (inReader && pendingSelection && !pendingSelection.truncatedBlockId && !trimmingQuotationId
+      ? { ...pendingSelection, existingQuotationId:null, existingCodeIds:[], existingMemo:"" }
+      : clicked && clickedCoding && highlightAction
+        ? { rect:highlightAction.rect, target:clicked.target, existingQuotationId:clicked.quotation_id,
+            existingCodeIds:clickedCoding.code_ids, existingMemo:clickedCoding.memo }
+        : null);
+  const editingCoding = editor?.coding ?? (editor?.existingQuotationId && !editor.sourceId
+    ? codingByQuotation.get(editor.existingQuotationId) : undefined);
   const workspaceActions = (
     <>
             {activeSlug && (
@@ -2741,7 +2738,7 @@ export const App: React.FC = () => {
                 >
                   双轨
                 </button>
-                <button
+                {!returnToSheet && <button
                   type="button"
                   className={`w-pill${centerMode === "sheet" ? " on" : ""}`}
                   onClick={() => switchCenterMode("sheet")}
@@ -2749,7 +2746,7 @@ export const App: React.FC = () => {
                   title="打开多视图分析总表（片段表 / 文件 / 单 Code 聚焦）"
                 >
                   总表
-                </button>
+                </button>}
                 <button
                   type="button"
                   className={`w-pill${centerMode === "memo" ? " on" : ""}`}
@@ -2845,6 +2842,7 @@ export const App: React.FC = () => {
       onDrop={(e) => void handleGlobalDrop(e)}
     >
       {/* Left Column 1: Projects, Sources, Turn Outline */}
+      {centerMode !== "sheet" && <>
       <LeftSourceNav
         folded={left1Folded}
         onFoldChange={setLeft1Folded}
@@ -2930,10 +2928,15 @@ export const App: React.FC = () => {
         onOpenOrganize={() => switchCenterMode("organize")}
       />
 
+      </>}
       {/* Shared reader row. Only the active view supplies format-specific controls. */}
       <main className="center">
         {inReader && sourceMeta ? (
           <div ref={readerTools} className="reader-tools" key={sourceMeta.source_id} onClick={e=>e.stopPropagation()}>
+            {returnToSheet && <button className="w-pill" data-testid="mode-sheet-btn" onClick={()=>{
+              closeEditor();
+              switchCenterMode("sheet");
+            }}>← 总表</button>}
             {sourceMeta.harness === "pdf" && (
               <div className="reader-modes">
                 {(["original", "reflow"] as const).map(mode => (
@@ -3020,7 +3023,7 @@ export const App: React.FC = () => {
               </details>
             </div>
           </div>
-        ) : (
+        ) : centerMode === "sheet" ? null : (
           <>
         {/* Whisper-quiet top-right utility pill with Alt Theory ComposerDeck-style fold handle + 30s auto-hide */}
         {whisperAway ? (
@@ -3041,9 +3044,7 @@ export const App: React.FC = () => {
                 ? "阅读器"
                 : centerMode === "dual"
                   ? "双轨"
-                  : centerMode === "sheet"
-                    ? "总表"
-                    : centerMode === "memo"
+                  : centerMode === "memo"
                       ? "Memo"
                       : centerMode === "organize"
                         ? "整理台"
@@ -3119,6 +3120,38 @@ export const App: React.FC = () => {
           </>
         )}
 
+        {(centerMode === "sheet" || returnToSheet) && activeSlug && (
+          <div hidden={centerMode !== "sheet"} style={{height:"100%",minHeight:0}}>
+          <AnalysisSheet
+            navigation={centerMode==="sheet" ? workspaceActions : null} onUndo={pushUndo} toast={showToast}
+            reading={reading}
+            key={activeSlug}
+            projectSlug={activeSlug}
+            sources={summary?.sources ?? []}
+            codes={codes}
+            dataVersion={dataVersion}
+            shortcutsDisabled={Boolean(
+              centerMode !== "sheet" ||
+              trashOpen ||
+                snapshotRestoreReport ||
+                importDialogOpen ||
+                importConflict ||
+                searchOpen ||
+                helpOpen ||
+                workingDocOpen ||
+                codePicker,
+            )}
+            initialFocusCodeId={filterCodeId}
+            onJumpToReader={(srcId, opts) => {
+              setReturnProject(activeSlug);
+              void handleJumpFromSheet(srcId, opts);
+            }}
+            onDataMutated={() => refreshLight(activeSlug, activeSourceId)}
+            onTrashSource={handleTrashSource}
+            onOpenCodePicker={handleOpenSheetCodePicker}
+          />
+          </div>
+        )}
         {/* Center Workspace: Dual-Trace / Multi-View Analysis Sheet / Memo Workspace / Single-Code Detail / Reader Stage */}
         {centerMode === "dual" && activeSlug ? (
           <DualTraceReader
@@ -3145,29 +3178,7 @@ export const App: React.FC = () => {
             }
           />
         ) : centerMode === "sheet" && activeSlug ? (
-          <AnalysisSheet
-            reading={reading}
-            key={activeSlug}
-            projectSlug={activeSlug}
-            sources={summary?.sources ?? []}
-            codes={codes}
-            dataVersion={dataVersion}
-            shortcutsDisabled={Boolean(
-              trashOpen ||
-                snapshotRestoreReport ||
-                importDialogOpen ||
-                importConflict ||
-                searchOpen ||
-                helpOpen ||
-                workingDocOpen ||
-                codePicker,
-            )}
-            initialFocusCodeId={filterCodeId}
-            onJumpToReader={(srcId, opts) => void handleJumpFromSheet(srcId, opts)}
-            onDataMutated={() => refreshLight(activeSlug, activeSourceId)}
-            onTrashSource={handleTrashSource}
-            onOpenCodePicker={handleOpenSheetCodePicker}
-          />
+          null
         ) : centerMode === "memo" && activeSlug ? (
           <MemoWorkspace
             key={activeSlug}
@@ -3300,12 +3311,12 @@ export const App: React.FC = () => {
                 setPendingSelection(null);
                 setActiveQuotationId(null);
                 setHighlightAction(null);
-                setQuickMemoDraft("");
               }}
               onSelectTarget={(target, rect) => {
                 setActiveQuotationId(null);
                 justSelectedAtRef.current = Date.now();
-                setQuickMemoDraft("");
+                setCodePicker(null);
+                setHighlightAction(null);
                 setPendingSelection({ target, rect });
               }}
               onClickQuotation={handleClickQuotation}
@@ -3512,7 +3523,7 @@ export const App: React.FC = () => {
       </main>
 
       {/* Right Unified Rail: Margin Focus / EvalGen Per-Criteria / All & Batch Inbox / Local Agent */}
-      <RightRail
+      {centerMode !== "sheet" && <RightRail
         projectSlug={activeSlug}
         activeSourceId={activeSourceId}
         activeSourceTitle={sourceMeta?.title ?? null}
@@ -3585,148 +3596,50 @@ export const App: React.FC = () => {
         onGradeCriterion={handleGradeCriterion}
         hasSource={Boolean(sourceMeta)}
         focusedTurnTarget={focusedTurnTarget}
-      />
+      />}
 
-      {/* Floating Selection Bar (`pending-highlight` guard keeps selection visible!) */}
-      {pendingSelection && !codePicker && (
-        <div
-          className="sel-bar"
-          data-testid="selection-bar"
-          style={{
-            left: Math.max(12, Math.min(window.innerWidth - 630, pendingSelection.rect.left)),
-            top: Math.max(12, pendingSelection.rect.top - 42),
-          }}
-          onMouseDown={(e) => {
-            if ((e.target as HTMLElement).tagName !== "INPUT") e.preventDefault();
-          }}
-          onClick={(e) => e.stopPropagation()}
-          onDragOver={(e) => {
-            if (!e.dataTransfer.types.includes("application/x-tracecraft-code")) return;
-            e.preventDefault();
-            e.stopPropagation();
-            e.dataTransfer.dropEffect = "copy";
-          }}
-          onDrop={(e) => {
-            const cid =
-              e.dataTransfer.getData("application/x-tracecraft-code") ||
-              (e.dataTransfer.getData("text/plain").trim().startsWith("code_")
-                ? e.dataTransfer.getData("text/plain").trim()
-                : "");
-            if (!cid) return;
-            e.preventDefault();
-            e.stopPropagation();
-            void handleDropCodeOnPending(cid);
-          }}
-        >
+      {inReader && pendingSelection && !codePicker && (pendingSelection.truncatedBlockId || trimmingQuotationId) && (
+        <div className="selection-confirm" style={{
+          left: Math.max(8, Math.min(window.innerWidth - 230, pendingSelection.rect.left)),
+          top: Math.max(8, pendingSelection.rect.top - 42),
+        }} onClick={e => e.stopPropagation()}>
           {pendingSelection.truncatedBlockId ? (
-            <button
-              type="button"
-              onClick={async () => {
-                const bid = pendingSelection.truncatedBlockId!;
-                setPendingSelection(null);
-                await handleLoadFullBlock(bid);
-                showToast("已加载完整工具结果，请重新划词标注");
-              }}
-            >
-              先加载完整内容再标注
-            </button>
-          ) : trimmingQuotationId ? (
-            <button
-              type="button"
-              data-testid="confirm-trim-btn"
-              onClick={() => void handleConfirmTrim()}
-            >
-              确认更新边界
-            </button>
-          ) : (
-            <>
-              <input
-                type="text"
-                className="flat-input"
-                data-testid="selection-quick-memo"
-                autoFocus
-                style={{ width: 210, height: 24, fontSize: 12, padding: "2px 6px", background: "var(--surface)" }}
-                placeholder="直接打字写 Segment Memo（回车保存）"
-                value={quickMemoDraft}
-                onChange={(e) => setQuickMemoDraft(e.target.value)}
-                onKeyDown={(e) => {
-                  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c" && !quickMemoDraft) {
-                    e.preventDefault();
-                    const target = pendingSelection.target;
-                    void takeEvidence(evidence, {target,fields:{}}, target.kind === "pdf_region" ? "image" : "raw");
-                    return;
-                  }
-                  if (e.key === "Enter" && !e.nativeEvent.isComposing) {
-                    e.preventDefault();
-                    void handleQuickUncodedNote(quickMemoDraft);
-                  } else if (e.key === "Escape") {
-                    e.preventDefault();
-                    setPendingSelection(null);
-                    setQuickMemoDraft("");
-                    window.getSelection()?.removeAllRanges();
-                  }
-                }}
-              />
-              <button
-                type="button"
-                data-testid="selection-code-btn"
-                onClick={() => {
-                  openCodePicker(pendingSelection.target, null, pendingSelection.rect);
-                }}
-              >
-                + 编码
-              </button>
-              <button
-                type="button"
-                data-testid="selection-uncoded-note-btn"
-                onClick={() => void handleQuickUncodedNote(quickMemoDraft)}
-              >
-                保存 Memo
-              </button>
-              <EvidenceActions quote={{target: pendingSelection.target, fields:{}}} />
-            </>
-          )}
-          <button
-            type="button"
-            onClick={() => {
+            <button className="flat-btn" onClick={async () => {
+              const bid = pendingSelection.truncatedBlockId!;
               setPendingSelection(null);
-              setQuickMemoDraft("");
-              window.getSelection()?.removeAllRanges();
-            }}
-          >
-            取消
-          </button>
+              await handleLoadFullBlock(bid);
+              showToast("已加载完整内容，请重新划词标注");
+            }}>先加载完整内容再标注</button>
+          ) : <button className="flat-btn primary" data-testid="confirm-trim-btn"
+            onClick={() => void handleConfirmTrim()}>确认更新边界</button>}
         </div>
       )}
 
-      {/* Anchored Code Picker Popover */}
-      {codePicker && (
-        <CodePickerPopover
-          rect={codePicker.rect}
-          target={codePicker.target}
-          existingCodeIds={codePicker.existingCodeIds}
-          existingMemo={codePicker.existingMemo}
-          codes={codes}
-          onClose={() => {
-            setCodePicker(null);
-            setPendingSelection(null);
-            setMultiSelectedTurns(new Set());
-          }}
-          onSave={(codeIds, memo) =>
-            handleUpsertCoding(
-              codePicker.target,
-              codePicker.existingQuotationId,
-              codeIds,
-              memo,
-              undefined,
-              codePicker.sourceId,
-              codePicker.existingQuotationId
-                ? { code_ids: codePicker.existingCodeIds, memo: codePicker.existingMemo }
-                : undefined,
-            )
-          }
-          onQuickAddCode={handleQuickAddCode}
-        />
+      {editor && (
+        <SourceEvidence key={editor.sourceId ?? activeSourceId} sourceId={editor.sourceId}>
+          <SegmentEditor
+            key={editor.existingQuotationId ?? JSON.stringify(editor.target)}
+            rect={editor.rect} anchorElement={editor.anchor} target={editor.target}
+            quotationId={editor.existingQuotationId} coding={editingCoding}
+            existingCodeIds={editor.existingCodeIds} existingMemo={editor.existingMemo}
+            codes={codes} focusMemo={!codePicker || !editor.existingQuotationId && !!editor.sourceId} dropRef={selectionDropRef}
+            onClose={closeEditor}
+            onSave={async (ids, memo) => {
+              const saved = await handleUpsertCoding(editor.target, editor.existingQuotationId,
+                ids, memo, undefined, editor.sourceId, editor.existingQuotationId
+                  ? {code_ids:editor.existingCodeIds, memo:editor.existingMemo} : undefined);
+              if (saved && pendingSelection && !ids.length) {
+                setRightTab("focus");
+                setRightFolded(false);
+              }
+              return saved;
+            }}
+            onDelete={editingCoding ? () => handleDeleteCoding(editingCoding.coding_id, editor) : undefined}
+            onTrim={!editor.sourceId && editingCoding && (editor.target.kind === "text_span" || editor.target.kind === "multi_span")
+              ? () => handleStartTrim(editingCoding.quotation_id) : undefined}
+            onQuickAddCode={handleQuickAddCode}
+          />
+        </SourceEvidence>
       )}
 
       {/* Inline Dismiss-Noise Rationale Popover (ZERO window.prompt) */}
@@ -3896,43 +3809,6 @@ export const App: React.FC = () => {
         />
       )}
 
-      {/* Click-on-Highlight Floating Action Bar */}
-      {highlightAction &&
-        !resizingHighlight &&
-        !codePicker &&
-        !overlapPop &&
-        (() => {
-          const q = quotationMap.get(highlightAction.quotationId);
-          const c = codingByQuotation.get(highlightAction.quotationId);
-          if (!q || !c) return null;
-          return (
-            <HighlightActionPopover
-              rect={highlightAction.rect}
-              quotation={q}
-              coding={c}
-              codeMap={codeMap}
-              onEditCodes={() => {
-                const r = highlightAction.rect;
-                setHighlightAction(null);
-                openCodePicker(q.target, q.quotation_id, r);
-              }}
-              onStartTrim={
-                q.target.kind === "text_span" || q.target.kind === "multi_span"
-                  ? () => {
-                      setHighlightAction(null);
-                      handleStartTrim(q.quotation_id);
-                    }
-                  : undefined
-              }
-              onDelete={async () => {
-                setHighlightAction(null);
-                await handleDeleteCoding(c.coding_id);
-              }}
-              onClose={() => setHighlightAction(null)}
-            />
-          );
-        })()}
-
       {/* Overlap Span Disambiguation Popover */}
       {overlapPop && (
         <OverlapDisambiguationPopover
@@ -3947,6 +3823,7 @@ export const App: React.FC = () => {
           codeMap={codeMap}
           onSelect={(qid) => {
             setActiveQuotationId(qid);
+            setHighlightAction({rect:overlapPop.rect, quotationId:qid});
             setRightTab("focus");
             setRightFolded(false);
           }}

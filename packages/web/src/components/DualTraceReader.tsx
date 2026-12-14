@@ -13,7 +13,8 @@ import type {
   TextSpanTarget,
 } from "@tracecraft/core";
 import { api } from "../api.js";
-import { CodePickerPopover } from "./InlinePopovers.js";
+import { SegmentEditor } from "./SegmentEditor.js";
+import { SourceEvidence } from "./SourceEvidence.js";
 import { MemoWorkspace } from "./MemoWorkspace.js";
 import { type CodeLabelDisplayMode, type QuotationHighlightMeta } from "./MarkdownText.js";
 import { TurnRow, type TurnAnnotationItem } from "./TurnStream.js";
@@ -158,7 +159,7 @@ const DualTracePane: React.FC<DualTracePaneProps> = ({
     void refreshAnnotations(projectSlug, sourceId);
   }, [projectSlug, sourceId, dataVersion, refreshAnnotations]);
 
-  // Dismiss floating selection bar / picker on Escape
+  // Only one pane owns the floating editor at a time.
   useEffect(() => {
     if (!pendingSpan && !codePicker) return;
     const onKey = (e: KeyboardEvent) => {
@@ -167,8 +168,17 @@ const DualTracePane: React.FC<DualTracePaneProps> = ({
         setCodePicker(null);
       }
     };
+    const outside = (e:PointerEvent) => {
+      if ((e.target as HTMLElement).closest(".segment-editor,.evidence-dropdown")) return;
+      setPendingSpan(null);
+      setCodePicker(null);
+    };
+    document.addEventListener("pointerdown",outside);
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown",outside);
+      window.removeEventListener("keydown", onKey);
+    };
   }, [pendingSpan, codePicker]);
 
   const turns = useMemo(() => groupBlocksByTurn(blocks), [blocks]);
@@ -324,6 +334,7 @@ const DualTracePane: React.FC<DualTracePaneProps> = ({
         await onDataMutated();
       } catch (err) {
         onToast(`保存批注失败：${err instanceof Error ? err.message : String(err)}`);
+        return false;
       }
     },
     [projectSlug, sourceId, codePicker, codingByQuotation, refreshAnnotations, onDataMutated, onToast],
@@ -445,9 +456,8 @@ const DualTracePane: React.FC<DualTracePaneProps> = ({
     if (!extracted) return;
     sel.removeAllRanges();
     setPendingSpan({ target: extracted.target, rect: extracted.rect });
-  }, [sourceId]);
-
-
+    handleOpenCodePicker(extracted.target, null, extracted.rect);
+  }, [sourceId, handleOpenCodePicker]);
 
   return (
     <section className="dual-pane" data-testid={`dual-pane-${paneId}`}>
@@ -551,7 +561,11 @@ const DualTracePane: React.FC<DualTracePaneProps> = ({
                 onLoadFullBlock={handleLoadFullBlock}
                 onFocusTurn={setFocusedTurn}
                 onToggleMultiSelect={NOOP}
-                onClickQuotation={(qid) => setActiveQuotationId(qid)}
+                onClickQuotation={(qid, _, rect) => {
+                  setActiveQuotationId(qid);
+                  const q = quotations.find(item => item.quotation_id === qid);
+                  if (q && rect) { setPendingSpan(null); handleOpenCodePicker(q.target, qid, rect); }
+                }}
                 onResizeQuotation={handleResizeQuotation}
                 onOpenCodePicker={handleOpenCodePicker}
                 onUpdateCoding={handleUpdateCoding}
@@ -565,31 +579,15 @@ const DualTracePane: React.FC<DualTracePaneProps> = ({
         )}
       </div>
 
-      {pendingSpan && !codePicker && (
-        <div
-          className="sel-bar"
-          style={{
-            left: Math.min(window.innerWidth - 220, Math.max(12, pendingSpan.rect.left)),
-            top: Math.max(12, pendingSpan.rect.top - 36),
-          }}
-          data-testid={`dual-sel-bar-${paneId}`}
-          onMouseDown={(e) => e.preventDefault()}
-        >
-          <button
-            type="button"
-            className="sel-btn primary"
-            onClick={() => handleOpenCodePicker(pendingSpan.target, null, pendingSpan.rect)}
-          >
-            添加编码 / Memo
-          </button>
-          <button type="button" className="sel-btn" onClick={() => setPendingSpan(null)}>
-            取消
-          </button>
-        </div>
-      )}
-
       {codePicker && (
-        <CodePickerPopover
+        <SourceEvidence sourceId={sourceId}>
+        <SegmentEditor
+          key={codePicker.existingQuotationId ?? JSON.stringify(codePicker.target)}
+          quotationId={codePicker.existingQuotationId}
+          focusMemo={!!pendingSpan}
+          onDelete={codePicker.existingQuotationId && codingByQuotation.has(codePicker.existingQuotationId)
+            ? () => handleDeleteCoding(codingByQuotation.get(codePicker.existingQuotationId!)!.coding_id) : undefined}
+          coding={codePicker.existingQuotationId ? codingByQuotation.get(codePicker.existingQuotationId) : undefined}
           rect={codePicker.rect}
           target={codePicker.target}
           codes={codes}
@@ -602,6 +600,7 @@ const DualTracePane: React.FC<DualTracePaneProps> = ({
           onSave={handleSaveCodePicker}
           onQuickAddCode={onCreateCode}
         />
+        </SourceEvidence>
       )}
     </section>
   );

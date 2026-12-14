@@ -2279,6 +2279,32 @@ export class WorkspaceStore {
     });
   }
 
+  /** One write for the entire selection. Memo edits are independent of code membership. */
+  async changeCodingCodes(slug: string, changes: {coding_id:string; before:string[]; after:string[]}[]) {
+    this.assertProjectExists(slug);
+    return this.writeQueue.enqueue(this.projectLock(slug), () => {
+      const codes = this.getCodebook(slug).codes;
+      const codings = this.listCodings(slug);
+      const byId = new Map(codings.map(c => [c.coding_id, c]));
+      const now = nowIso();
+      for (const change of changes) {
+        const c = byId.get(change.coding_id);
+        if (!c || JSON.stringify(c.code_ids) !== JSON.stringify(change.before)) {
+          throw new StoreError("CONFLICT", "选段编码已变化，请刷新后再操作");
+        }
+        const added = change.after.filter(id => !c.code_ids.includes(id));
+        if (added.some(id => !codes.some(code => code.code_id === id && !code.merged_into))) {
+          throw new StoreError("INVALID_INPUT", "编码已不存在或已合并");
+        }
+        assertCodable(codes, added);
+        c.code_ids = [...new Set(change.after)];
+        c.updated_at = now;
+      }
+      writeJsonlAtomicSync(this.codingsPath(slug), codings);
+      return { updated: changes.length };
+    });
+  }
+
   async upsertCoding(
     projectSlug: string,
     req: UpsertCodingRequest,

@@ -56,6 +56,7 @@ export async function takeEvidence(s: State, q: Evidence, op: Operation, coding?
       s.toast("已复制选段引用");
       return;
     }
+    if (!s.meta) throw Error("正在读取选段所在文件");
     if (t.kind === "pdf_region") {
       if (op === "jump") {
         s.jump(t.page_number, q.quotation_id);
@@ -125,8 +126,9 @@ interface Props {
   coding?: Coding;
   menu?: boolean;
   close?: () => void;
+  extraActions?: React.ReactNode;
 }
-export function EvidenceActions({ quote, coding, menu, close }: Props) {
+export function EvidenceActions({ quote, coding, menu, close, extraActions }: Props) {
   const state = useContext(EvidenceContext);
   const [popup, setPopup] = useState<DOMRect | null>(null);
   useEffect(() => {
@@ -159,7 +161,7 @@ export function EvidenceActions({ quote, coding, menu, close }: Props) {
       {label}
     </button>
   );
-  const primary = region ? action("image", "复制图片") : action("raw", menu ? "复制原文" : "复制");
+  const primary = region ? action("image", "复制图片") : action("raw", "复制原文");
   const choices = region ? (
     <>
       {menu && action("region_text", "复制区域文字")}
@@ -174,7 +176,7 @@ export function EvidenceActions({ quote, coding, menu, close }: Props) {
       {action("for_agent", "复制给外部 Agent")}
     </>
   );
-  const extras = <>{choices}{quote.quotation_id && action("reference", "复制选段引用")}</>;
+  const extras = <>{choices}{quote.quotation_id && action("reference", "复制选段引用")}{extraActions}</>;
   if (menu)
     return (
       <>
@@ -187,14 +189,15 @@ export function EvidenceActions({ quote, coding, menu, close }: Props) {
       {primary}
       <button
         type="button"
-        aria-label="更多复制方式"
+        className="copy-more"
+        aria-label="更多操作"
         data-testid="copy-options"
         onClick={(e) => {
           e.stopPropagation();
           setPopup(popup ? null : e.currentTarget.getBoundingClientRect());
         }}
       >
-        ▾
+        •••
       </button>
       {region && action("region_text", "复制文字")}
       {popup &&
@@ -204,9 +207,9 @@ export function EvidenceActions({ quote, coding, menu, close }: Props) {
             style={{
               position: "fixed",
               left: Math.max(6, Math.min(window.innerWidth - 205, popup.left - 60)),
-              top: popup.bottom + 150 < window.innerHeight ? popup.bottom + 6 : "auto",
-              bottom: popup.bottom + 150 < window.innerHeight ? "auto" : window.innerHeight - popup.top + 5,
-              zIndex: 160,
+              top: popup.bottom + 245 < window.innerHeight ? popup.bottom + 6 : "auto",
+              bottom: popup.bottom + 245 < window.innerHeight ? "auto" : window.innerHeight - popup.top + 5,
+              zIndex: 160, maxHeight: Math.max(popup.top,window.innerHeight-popup.bottom)-12, overflowY:"auto",
             }}
             onMouseDown={(e) => e.preventDefault()}
             onClick={(e) => e.stopPropagation()}

@@ -11,7 +11,9 @@ import type {
   SourceListItemDto,
   WorkbenchSourceDetailDto,
 } from "@tracecraft/core";
-import { api } from "../api.js";
+import { SegmentSheet } from "./SegmentSheet.js";
+import type { UndoEntry } from "../utils.js";
+import { api, type SegmentLocation } from "../api.js";
 import { groupBlocksByTurn, roleLabel, targetTouchesTurn } from "../utils.js";
 
 export type SheetView = "codings" | "triage" | "code-focus";
@@ -19,6 +21,9 @@ export type SheetLayoutMode = "peek" | "split";
 
 interface AnalysisSheetProps {
   projectSlug: string;
+  onUndo: (item:UndoEntry)=>void;
+  toast:(text:string,error?:boolean)=>void;
+  navigation:React.ReactNode;
   reading: ReturnType<typeof useReadingRounds>;
   sources: SourceListItemDto[];
   codes: CodeNode[];
@@ -31,10 +36,13 @@ interface AnalysisSheetProps {
   onOpenCodePicker: (
     sourceId: string,
     target: QuotationTarget,
-    existingQuotationId: string,
+    existingQuotationId: string | null,
     existingCodeIds: string[],
     existingMemo: string,
     anchorRect: DOMRect,
+    coding?: Coding,
+    quote?: Quotation,
+    anchor?: HTMLElement,
   ) => void;
 }
 
@@ -72,7 +80,7 @@ function collectDescendantCodeIds(codes: readonly CodeNode[], rootId: string): S
 }
 
 export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
-  projectSlug,
+  projectSlug, onUndo, toast, navigation,
   reading,
   sources,
   codes,
@@ -88,8 +96,8 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
   const codeMap = useMemo(() => new Map(codes.map((c) => [c.code_id, c])), [codes]);
   const sourceMap = useMemo(() => new Map(sources.map((s) => [s.source_id, s])), [sources]);
 
-  const [view, setView] = useState<SheetView>(initialFocusCodeId ? "code-focus" : "codings");
-  const [layoutMode, setLayoutMode] = useState<SheetLayoutMode>("peek");
+  const [view, setView] = useState<SheetView>("codings");
+  const [layoutMode, setLayoutMode] = useState<SheetLayoutMode>("split");
 
   // Project-wide annotations loaded in ONE single request (zero N+1!)
   const [quotations, setQuotations] = useState<Quotation[]>([]);
@@ -99,8 +107,7 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
 
   // Filters
   const [query, setQuery] = useState("");
-  const [codeFilter, setCodeFilter] = useState<string>("");
-  const [sourceFilter, setSourceFilter] = useState<string>("");
+  const [locations,setLocations] = useState<Record<string,SegmentLocation>>({});
   const [harnessFilter, setHarnessFilter] = useState<string>("");
   const [showAllRounds, setShowAllRounds] = useState(false);
   const activeRound = reading.rounds.find(r => r.id === reading.id) ?? reading.rounds[0];
@@ -120,16 +127,6 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
   const [previewDetail, setPreviewDetail] = useState<WorkbenchSourceDetailDto | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
 
-  // Local memo draft edits per coding row
-  const [memoDrafts, setMemoDrafts] = useState<Record<string, string>>({});
-
-  useEffect(() => {
-    if (initialFocusCodeId) {
-      setFocusCodeId(initialFocusCodeId);
-      setView("code-focus");
-    }
-  }, [initialFocusCodeId]);
-
   useEffect(() => {
     if (!focusCodeId && activeCodes.length > 0) {
       setFocusCodeId(activeCodes[0].code_id);
@@ -141,16 +138,15 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
     let cancelled = false;
     setLoading(true);
     api
-      .getProjectAnnotations(projectSlug)
+      .getProjectAnnotations(projectSlug,{locations:true})
       .then((res) => {
         if (cancelled) return;
+        setLocations(res.locations ?? {});
         setQuotations(res.quotations);
         setCodings(res.codings);
         setExemplars(res.exemplars);
       })
-      .catch(() => {
-        // non-fatal
-      })
+      .catch(e => {if (!cancelled) toast(e.message,true);})
       .finally(() => {
         if (!cancelled) setLoading(false);
       });
@@ -192,36 +188,6 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
     }
     return map;
   }, [codings, quotationMap]);
-
-  // ---- View 1: Filtered Codings / Quotations ----
-  const filteredCodings = useMemo(() => {
-    const branchIds =
-      codeFilter && codeFilter !== "__uncoded__"
-        ? collectDescendantCodeIds(codes, codeFilter)
-        : null;
-    const needle = query.trim().toLowerCase();
-    return codings.filter((c) => {
-      const src = sourceMap.get(c.source_id);
-      if (!src) return false;
-      if (sourceFilter && c.source_id !== sourceFilter) return false;
-      if (harnessFilter && src.harness !== harnessFilter) return false;
-      if (codeFilter === "__uncoded__" && c.code_ids.length > 0) return false;
-      if (branchIds && !c.code_ids.some((id) => branchIds.has(id))) return false;
-      if (needle) {
-        const qText = quotationPreviewText(quotationMap.get(c.quotation_id)).toLowerCase();
-        const cNames = c.code_ids.map((id) => codeMap.get(id)?.name ?? "").join(" ").toLowerCase();
-        if (
-          !qText.includes(needle) &&
-          !c.memo.toLowerCase().includes(needle) &&
-          !src.title.toLowerCase().includes(needle) &&
-          !cNames.includes(needle)
-        ) {
-          return false;
-        }
-      }
-      return true;
-    });
-  }, [codings, codes, codeFilter, sourceFilter, harnessFilter, query, sourceMap, quotationMap, codeMap]);
 
   // ---- View 2: Filtered Sources / Triage ----
   const filteredSources = useMemo(() => {
@@ -274,7 +240,7 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
 
   // Load detail for Side-Peek or Split-Screen reader preview
   const activePreviewSourceId = selectedSourceId;
-  const showDetailPane = layoutMode === "split" || peekOpen;
+  const showDetailPane = view !== "codings" && (layoutMode === "split" || peekOpen);
 
   useEffect(() => {
     if (!showDetailPane || !activePreviewSourceId) return;
@@ -346,27 +312,6 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [view, shortcutsDisabled, filteredSources, selectedSourceId, onJumpToReader]);
-
-  const handleSaveMemoInline = useCallback(
-    async (c: Coding) => {
-      const draft = memoDrafts[c.coding_id];
-      if (draft === undefined) return;
-      setMemoDrafts((prev) => {
-        const next = { ...prev };
-        delete next[c.coding_id];
-        return next;
-      });
-      if (draft === c.memo) return;
-      await api.upsertCoding(projectSlug, {
-        source_id: c.source_id,
-        quotation_id: c.quotation_id,
-        code_ids: c.code_ids,
-        memo: draft,
-      });
-      await onDataMutated();
-    },
-    [memoDrafts, projectSlug, onDataMutated],
-  );
 
   const handleUpdateSourceField = useCallback(
     async (sourceId: string, patch: { review_state?: ReviewState; verdict?: BinaryVerdict | null }) => {
@@ -508,7 +453,7 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
                             activeQuotation.quotation_id,
                             activeCoding.code_ids,
                             activeCoding.memo,
-                            e.currentTarget.getBoundingClientRect(),
+                            e.currentTarget.getBoundingClientRect(), activeCoding, activeQuotation,
                           );
                         }}
                       >
@@ -575,7 +520,7 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
               data-testid="sheet-view-codings"
               onClick={() => setView("codings")}
             >
-              标注片段 ({codings.length})
+              选段
             </button>
             <button
               type="button"
@@ -595,34 +540,18 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
               data-testid="sheet-view-code-focus"
               onClick={() => setView("code-focus")}
             >
-              单 Code 聚焦
+              编码案例
             </button>
           </div>
 
-          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-            <button
-              type="button"
-              className={`flat-btn${layoutMode === "peek" ? " primary" : ""}`}
-              data-testid="sheet-layout-peek"
-              onClick={() => setLayoutMode("peek")}
-              title="默认侧抽屉预览（点击行滑出上下文）"
-            >
-              Side-Peek
-            </button>
-            <button
-              type="button"
-              className={`flat-btn${layoutMode === "split" ? " primary" : ""}`}
-              data-testid="sheet-layout-split"
-              onClick={() => setLayoutMode("split")}
-              title="左右分屏对照（左表 + 右侧联动阅读上下文）"
-            >
-              分屏对照
-            </button>
-          </div>
+          <nav className="sheet-nav">{navigation}</nav>
         </div>
 
-        {/* Context-aware Notion/Feishu filter bar */}
-        <div className="sheet-filters">
+        {view !== "codings" && <div className="sheet-filters">
+          <div className="sheet-view-tabs">
+            <button className="sheet-view-tab" aria-pressed={layoutMode==="peek"} onClick={()=>setLayoutMode("peek")}>侧览</button>
+            <button className="sheet-view-tab" aria-pressed={layoutMode==="split"} onClick={()=>setLayoutMode("split")}>分屏</button>
+          </div>
           {view !== "code-focus" && (
             <input
               className="flat-input"
@@ -631,39 +560,6 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
-          )}
-
-          {view === "codings" && (
-            <>
-              <select
-                className="flat-select"
-                style={{ width: 150 }}
-                value={codeFilter}
-                onChange={(e) => setCodeFilter(e.target.value)}
-                data-testid="sheet-code-filter"
-              >
-                <option value="">全部编码（含子树）</option>
-                <option value="__uncoded__">仅看无编码 Memo</option>
-                {activeCodes.map((c) => (
-                  <option key={c.code_id} value={c.code_id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
-              <select
-                className="flat-select"
-                style={{ width: 150 }}
-                value={sourceFilter}
-                onChange={(e) => setSourceFilter(e.target.value)}
-              >
-                <option value="">全部文件</option>
-                {sources.map((s) => (
-                  <option key={s.source_id} value={s.source_id}>
-                    {s.title}
-                  </option>
-                ))}
-              </select>
-            </>
           )}
 
           {view === "triage" && <>
@@ -713,104 +609,16 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
               )}
             </>
           )}
-        </div>
+        </div>}
       </header>
 
-      <div className={`sheet-body${layoutMode === "split" ? " split-mode" : ""}`}>
+      {view === "codings" ? <SegmentSheet slug={projectSlug} sources={sources} codes={codes}
+        codings={codings} quotes={quotationMap} locations={locations} initialCode={initialFocusCodeId}
+        refresh={onDataMutated} onUndo={onUndo} toast={toast} jump={onJumpToReader} edit={onOpenCodePicker}
+      /> : <div className={`sheet-body${layoutMode === "split" ? " split-mode" : ""}`}>
         <div className="sheet-table-wrap">
           {loading ? (
             <div style={{ padding: 20, fontSize: "var(--fs-sm)", color: "var(--text-3)" }}>加载中…</div>
-          ) : view === "codings" ? (
-            filteredCodings.length === 0 ? (
-              <div style={{ padding: 20, fontSize: "var(--fs-sm)", color: "var(--text-3)" }}>
-                当前筛选下暂无标注片段。
-              </div>
-            ) : (
-              <table className="sheet-table" data-testid="sheet-codings-table">
-                <thead>
-                  <tr>
-                    <th>摘录 / 目标</th>
-                    <th>编码</th>
-                    <th>Segment Memo（点击可改）</th>
-                    <th>文件</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredCodings.map((c) => {
-                    const q = quotationMap.get(c.quotation_id);
-                    const src = sourceMap.get(c.source_id);
-                    const isSel = selectedCodingId === c.coding_id;
-                    const draft = memoDrafts[c.coding_id] ?? c.memo;
-                    return (
-                      <tr
-                        key={c.coding_id}
-                        className={isSel ? "selected" : undefined}
-                        data-testid={`sheet-coding-row-${c.coding_id}`}
-                        onClick={() => selectCodingRow(c)}
-                      >
-                        <td>
-                          <div className="sheet-excerpt">{quotationPreviewText(q)}</div>
-                        </td>
-                        <td>
-                          <div className="wc-chips">
-                            {c.code_ids.length === 0 ? (
-                              <span className="uncoded-pill">仅 Memo</span>
-                            ) : (
-                              c.code_ids.map((cid) => {
-                                const node = codeMap.get(cid);
-                                return (
-                                  <span key={cid} className="chip">
-                                    <span className="code-dot" style={{ background: node?.color || "var(--steel)" }} />
-                                    <span>{node?.name ?? cid}</span>
-                                  </span>
-                                );
-                              })
-                            )}
-                            {q && (
-                              <button
-                                type="button"
-                                className="chip-add"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  onOpenCodePicker(
-                                    c.source_id,
-                                    q.target,
-                                    q.quotation_id,
-                                    c.code_ids,
-                                    c.memo,
-                                    e.currentTarget.getBoundingClientRect(),
-                                  );
-                                }}
-                              >
-                                {c.code_ids.length === 0 ? "+ 编码" : "+"}
-                              </button>
-                            )}
-                          </div>
-                        </td>
-                        <td onClick={(e) => e.stopPropagation()}>
-                          <input
-                            className="sheet-memo-input"
-                            placeholder="补一条 Memo…"
-                            value={draft}
-                            onChange={(e) =>
-                              setMemoDrafts((prev) => ({ ...prev, [c.coding_id]: e.target.value }))
-                            }
-                            onBlur={() => void handleSaveMemoInline(c)}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter") (e.currentTarget as HTMLInputElement).blur();
-                            }}
-                          />
-                        </td>
-                        <td style={{ whiteSpace: "nowrap" }}>
-                          <div style={{ fontSize: "var(--fs-xs)", color: "var(--ink)" }}>{src?.title ?? c.source_id}</div>
-                          <div style={{ fontSize: "var(--fs-xs)", color: "var(--text-3)" }}>{src?.harness}</div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            )
           ) : view === "triage" ? (
             <table className="sheet-table" data-testid="sheet-triage-table">
               <thead>
@@ -1017,7 +825,7 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
         </div>
 
         {renderDetailPane()}
-      </div>
+      </div>}
     </div>
   );
 };

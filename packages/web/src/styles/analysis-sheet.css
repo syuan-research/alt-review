@@ -10,7 +10,7 @@
 }
 
 .sheet-head {
-  padding: 44px 18px 10px;
+  padding: 6px 14px;
   border-bottom: 1px solid var(--hairline-soft);
   background: var(--canvas);
   display: flex;
@@ -281,3 +281,7 @@
   flex-direction: column;
   gap: 6px;
 }
+
+.sheet-nav {display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+.sheet-nav .w-pill {white-space:nowrap}
+.sheet-view-tab[aria-pressed=true] {background:var(--surface);color:var(--ink)}

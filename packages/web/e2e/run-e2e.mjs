@@ -251,8 +251,7 @@ try {
     stage.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
     stage.dispatchEvent(new MouseEvent("click", { bubbles: true }));
   });
-  await page.waitForSelector('[data-testid="selection-bar"]');
-  await page.getByTestId("selection-code-btn").click();
+  await page.waitForSelector('[data-testid="code-picker-popover"]');
   // Verify pending-highlight remains visible while CodePicker is open!
   assert.equal(await page.locator("mark.pending-highlight").count(), 1, "pending-highlight must survive opening code picker");
   await page.getByTestId("code-picker-popover").getByText("强行折中回避立场").click();
@@ -474,7 +473,7 @@ try {
       }
     }
   });
-  await page.getByTestId("selection-uncoded-note-btn").click();
+  await page.getByTestId("code-picker-save").click();
   await page.locator('[data-testid^="uncoded-note-badge-"]').first().waitFor();
   await page.locator('[data-testid^="promote-code-"]').first().click();
   await page.getByTestId("code-picker-popover").getByText("精准指出张力").click();
@@ -527,12 +526,13 @@ try {
   await workspaceAction("mode-sheet-btn");
   await page.getByTestId("analysis-sheet").waitFor();
   await page.getByTestId("sheet-codings-table").waitFor();
-  // Default Side-Peek drawer opens on row click
-  await page.locator('[data-testid^="sheet-coding-row-"]').first().click();
-  await page.getByTestId("sheet-detail-peek").waitFor();
-  // Toggle to Split-Screen synced reader
+  const firstRow = page.locator('[data-testid^="sheet-coding-row-"]').first();
+  await firstRow.locator('input[type=checkbox]').check();
   await page.getByTestId("sheet-layout-split").click();
   await page.getByTestId("sheet-detail-split").waitFor();
+  assert.ok(await firstRow.locator('input[type=checkbox]').isChecked());
+  await page.getByTestId("sheet-layout-peek").click();
+  assert.ok(await firstRow.locator('input[type=checkbox]').isChecked());
   // Switch to View 2: Triage table
   await page.getByTestId("sheet-view-triage").click();
   await page.getByTestId("sheet-triage-table").waitFor();
@@ -746,7 +746,7 @@ try {
   await page.locator(".code-inline-badge").first().waitFor();
 
   await page.locator(`mark.span-hl[data-qid="${outerQid}"]`).first().click();
-  await page.getByTestId("highlight-action-popover").waitFor();
+  await page.getByTestId("code-picker-popover").waitFor();
   // Verify direct drag-resize handles appear on active highlight and dragging end handle expands span + Undo restores it
   const endHandle = page.getByTestId(`hl-handle-end-${outerQid}`);
   await page.getByTestId(`hl-handle-start-${outerQid}`).waitFor();
@@ -884,8 +884,7 @@ try {
     sel.addRange(range);
     p2.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
   });
-  await page.getByTestId("selection-bar").waitFor();
-  await page.getByTestId("selection-code-btn").click();
+  await page.getByTestId("code-picker-popover").waitFor();
   await page.getByTestId("code-picker-popover").waitFor();
   await page.getByTestId("code-picker-popover").getByText(code1.name).first().click();
   await page.getByTestId("code-picker-save").click();
@@ -1102,7 +1101,7 @@ try {
   await page.keyboard.press("Escape");
   await page.waitForFunction((cid) => !document.querySelector(`[data-testid="code-row-${cid}"]`)?.classList.contains("active"), code1.code_id);
 
-  // (c) Selecting text immediately focuses selection-quick-memo -> typing + Enter saves Segment Memo with zero mouse clicks
+  // (c) Selecting text immediately focuses code-picker-segment-memo -> typing + Enter saves Segment Memo with zero mouse clicks
   await page.evaluate(() => {
     const p = document.querySelector("#turn-1 .t-prose");
     const w = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
@@ -1121,10 +1120,10 @@ try {
       }
     }
   });
-  await page.getByTestId("selection-quick-memo").waitFor();
+  await page.getByTestId("code-picker-segment-memo").waitFor();
   await page.keyboard.type("直接打字写批注");
   await page.keyboard.press("Enter");
-  await page.getByTestId("selection-bar").waitFor({ state: "detached" });
+  await page.getByTestId("code-picker-popover").waitFor({ state: "detached" });
   await page.getByTestId("right-col").getByText("直接打字写批注").waitFor();
 
   // (d) Real mouse dragTo from LeftCodeTree row onto existing highlight mark + sequential + clicks stay on active segment
@@ -1204,7 +1203,7 @@ try {
     }
     throw new Error("Missing 'Imported via' text in Quick Note");
   });
-  await page.getByTestId("selection-bar").waitFor();
+  await page.getByTestId("code-picker-popover").waitFor();
   await page.getByTestId("evidence-raw").click();
   await page.getByText("已复制片段", {exact:true}).waitFor();
   assert.equal(await clipboardText(), "Imported via");
@@ -1379,10 +1378,10 @@ try {
     return expected;
   }, mode);
   const expectedRect = await selectPdfText("repeat");
-  await page.getByTestId("selection-quick-memo").waitFor();
+  await page.getByTestId("code-picker-segment-memo").waitFor();
   await page.keyboard.type("PDF原页划词批注");
   await page.keyboard.press("Enter");
-  await page.getByTestId("selection-bar").waitFor({ state: "detached" });
+  await page.getByTestId("code-picker-popover").waitFor({ state: "detached" });
   const savedHighlight = page.locator(".pdf-hl-rect[data-testid]").first();
   await savedHighlight.waitFor();
   const painted = await savedHighlight.evaluate(el => [el.offsetLeft, el.offsetTop, el.offsetWidth, el.offsetHeight]);
@@ -1397,7 +1396,7 @@ try {
     await page.getByTestId(`code-apply-btn-${code1.code_id}`).click();
   };
   await selectPdfText("lines");
-  await page.getByTestId("selection-bar").waitFor();
+  await page.getByTestId("code-picker-popover").waitFor();
   // Previews only accept events after dragstart. Move the mouse before hit-testing the drop target.
   const dragPdfCode = async (row, target) => {
     await row.hover();
@@ -1410,7 +1409,7 @@ try {
   };
   // Drop on just the second line. The whole selection must be coded, not the line or page.
   await dragPdfCode(code1Row, page.locator(".pdf-hl-rect.pending").nth(1));
-  await page.getByTestId("selection-bar").waitFor({ state: "detached" });
+  await page.getByTestId("code-picker-popover").waitFor({ state: "detached" });
   await page.locator(".pdf-hl-rect[data-testid]").nth(2).waitFor();
   const coded = pdfDetail();
   assert.equal(coded.quotations.length, 2);
@@ -1421,7 +1420,7 @@ try {
 
   await selectPdfText("mismatch");
   await page.getByText(/无法准确定位这段文字/).waitFor();
-  assert.equal(await page.getByTestId("selection-bar").count(), 0);
+  assert.equal(await page.getByTestId("code-picker-popover").count(), 0);
   await applyPdfCode();
   await page.getByText(/请先划选文字/).waitFor();
   assert.deepEqual(pdfDetail().codings, coded.codings, "Failed mapping must not update the prior quotation or code the page");
@@ -1437,7 +1436,7 @@ try {
   await page.mouse.down();
   await page.mouse.move(capBox.x + 220, capBox.y + 200, { steps: 6 });
   await page.mouse.up();
-  await page.getByTestId("selection-quick-memo").waitFor();
+  await page.getByTestId("code-picker-segment-memo").waitFor();
   const expectPng = async () => page.waitForFunction(async () =>
     (await navigator.clipboard.read()).some(item => item.types.includes("image/png")));
   await page.keyboard.press("Control+c");
@@ -1446,7 +1445,7 @@ try {
   await page.waitForFunction(async () => (await navigator.clipboard.readText()).includes("academic text"));
   await page.keyboard.type("PDF图表框选批注");
   await page.keyboard.press("Enter");
-  await page.getByTestId("selection-bar").waitFor({ state: "detached" });
+  await page.getByTestId("code-picker-popover").waitFor({ state: "detached" });
   await page.locator('[data-testid^="pdf-region-"]').first().waitFor();
   const pdfRegionsSaved = store
     .listQuotations(project.slug)
@@ -1463,7 +1462,7 @@ try {
   await page.mouse.move(capBox.x + 220, capBox.y + 290, { steps: 6 });
   await page.mouse.up();
   await dragPdfCode(code1Row, page.locator(".pdf-region-box.pending"));
-  await page.getByTestId("selection-bar").waitFor({ state: "detached" });
+  await page.getByTestId("code-picker-popover").waitFor({ state: "detached" });
   const region = pdfDetail().quotations.find(q => q.target.kind === "pdf_region" &&
     !pdfRegionsSaved.some(old => old.quotation_id === q.quotation_id));
   assert.ok(region, "Dropping on the preview must create a new region");
@@ -1502,12 +1501,12 @@ try {
     selection.setBaseAndExtent(span.firstChild,start,span.firstChild,start+11);
     span.dispatchEvent(new MouseEvent("mouseup",{bubbles:true}));
   });
-  await page.getByTestId("selection-quick-memo").waitFor();
+  await page.getByTestId("code-picker-segment-memo").waitFor();
   await page.getByTestId("copy-options").click();
   await page.getByTestId("evidence-clean").click();
   await page.waitForFunction(async ()=>(await navigator.clipboard.readText())==="on page one");
   await code1Row.dragTo(flow.locator("mark.pending-highlight").first());
-  await page.getByTestId("selection-bar").waitFor({state:"detached"});
+  await page.getByTestId("code-picker-popover").waitFor({state:"detached"});
   const fromFlow = pdfDetail().quotations.find(q=>q.target.exact==="on page one");
   assert.ok(fromFlow);
   if(await whisperTray2.isVisible()) await whisperTray2.click();
