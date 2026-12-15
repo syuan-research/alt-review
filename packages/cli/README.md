@@ -38,7 +38,7 @@ Layout reads rebuild v1 sidecars without changing blocks. Check `layout_version`
 
 The browser-safe `@tracecraft/core/evidence` exports `projectedRanges`, `displayRanges`, `selectionTarget`, anchor helpers and `resolveQuotationEvidence`. Pass ordered, disjoint UTF-16 ranges plus explicitly bridgeable soft seams. Evidence `completeness` (complete, partial, unmatched) stays independent of projection visibility. A `multi_span` can contain disjoint spans on the same page. Use `quotation split <project> <qid> --before-segment <index>` (zero-based first right segment). Historical missing excerpts stay on the left ID.
 
-HTTP targets and CLI JSON `--target` accept `{kind:"pdf_region",block_id:"page-2",page_number:2,rect_pt:{x,y,width,height},raw_sha256,excerpt?}`. Split is unsupported. A changed SHA requires manual confirmation against the new original. Blind reads expose only page number, rectangle and match status. QDPX reports these as `pdf_region_unsupported` and keeps the notes.
+HTTP targets and CLI JSON `--target` accept `{kind:"pdf_region",block_id:"page-2",page_number:2,rect_pt:{x,y,width,height},raw_sha256,excerpt?}`. Split is unsupported. A changed SHA requires manual confirmation against the new original. Blind reads expose only page number, rectangle and match status. QDPX exports matched regions as REFI `<PDFSelection>` (using inherited MediaBox origin offset and outward integer bounds, ordered before `<Representation>`) and falls back to `unexported` while keeping linked notes when unanchored or the original PDF is unavailable.
 
 ## REFI-QDA exchange
 

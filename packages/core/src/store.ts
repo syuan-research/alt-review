@@ -2411,19 +2411,44 @@ export class WorkspaceStore {
       throw new StoreError("INVALID_INPUT", "Expected a non-empty array of annotations.");
     }
     return this.writeQueue.enqueue(this.projectLock(projectSlug), () => {
+      const batchState = {
+        quotations: readJsonlSync<Quotation>(this.quotationsPath(projectSlug)).items,
+        codings: readJsonlSync<Coding>(this.codingsPath(projectSlug)).items,
+        quotationsDirty: false,
+        codingsDirty: false,
+      };
       const results: Array<{ coding: Coding; quotation: Quotation; action: "created" | "updated"; coexisting_on_target: number }> = [];
       for (const req of reqs) {
-        const { coding, quotation, action, coexisting_on_target } = this.writeCodingSync(projectSlug, req, false);
+        const { coding, quotation, action, coexisting_on_target } = this.writeCodingSync(projectSlug, req, false, batchState);
         results.push({ coding, quotation, action, coexisting_on_target });
       }
+      const files = new Map<string, string>();
+      if (batchState.quotationsDirty) {
+        files.set(
+          this.quotationsPath(projectSlug),
+          batchState.quotations.map((item) => JSON.stringify(item)).join("\n") + (batchState.quotations.length ? "\n" : ""),
+        );
+      }
+      if (batchState.codingsDirty) {
+        files.set(
+          this.codingsPath(projectSlug),
+          batchState.codings.map((item) => JSON.stringify(item)).join("\n") + (batchState.codings.length ? "\n" : ""),
+        );
+      }
+      if (files.size > 0) writeFileBatchSync(files, () => undefined);
       return results;
     });
   }
 
-  private writeCodingSync(projectSlug: string, req: UpsertCodingRequest, appendCodes = false) {
+  private writeCodingSync(
+    projectSlug: string,
+    req: UpsertCodingRequest,
+    appendCodes = false,
+    batchState?: { quotations: Quotation[]; codings: Coding[]; quotationsDirty: boolean; codingsDirty: boolean },
+  ) {
     assertCodable(this.getCodebook(projectSlug).codes, req.code_ids);
-    const quotations = readJsonlSync<Quotation>(this.quotationsPath(projectSlug)).items;
-    const codings = readJsonlSync<Coding>(this.codingsPath(projectSlug)).items;
+    const quotations = batchState ? batchState.quotations : readJsonlSync<Quotation>(this.quotationsPath(projectSlug)).items;
+    const codings = batchState ? batchState.codings : readJsonlSync<Coding>(this.codingsPath(projectSlug)).items;
     const now = nowIso();
 
     let quotation: Quotation | undefined;
@@ -2468,7 +2493,8 @@ export class WorkspaceStore {
           fields: {},
         };
         quotations.push(quotation);
-        writeJsonlAtomicSync(this.quotationsPath(projectSlug), quotations);
+        if (batchState) batchState.quotationsDirty = true;
+        else writeJsonlAtomicSync(this.quotationsPath(projectSlug), quotations);
       }
     } else {
       throw new StoreError("INVALID_INPUT", "Either quotation_id or target must be provided.");
@@ -2502,7 +2528,8 @@ export class WorkspaceStore {
       codings.push(coding);
     }
 
-    writeJsonlAtomicSync(this.codingsPath(projectSlug), codings);
+    if (batchState) batchState.codingsDirty = true;
+    else writeJsonlAtomicSync(this.codingsPath(projectSlug), codings);
     return { coding, quotation, previousCoding, action, coexisting_on_target: coexistingOnTarget };
   }
 

@@ -109,7 +109,7 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
     const [q, setQ] = useState("");
     const [onlyCurrentDoc, setOnlyCurrentDoc] = useState(false);
     const [activeGroup, setActiveGroup] = useState<string | null>(null);
-    const [groupStats, setGroupStats] = useState<CodebookStatsDto | null>(null);
+    const [groupStats, setGroupStats] = useState<{ key: string; data: CodebookStatsDto } | null>(null);
     const [showNew, setShowNew] = useState(false);
     const [newAdvancedOpen, setNewAdvancedOpen] = useState(false);
     const [newName, setNewName] = useState("");
@@ -206,6 +206,8 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
       [activeGroup, sourceGroups],
     );
     const activeGroupIdsKey = activeGroupEntry ? activeGroupEntry.sourceIds.join(",") : "";
+    const activeGroupStatsKey = projectSlug && activeGroupEntry ? `${projectSlug}:${activeGroupIdsKey}` : "";
+    const matchedGroupStats = groupStats && groupStats.key === activeGroupStatsKey ? groupStats.data : null;
 
     useEffect(() => {
       setActiveGroup(null);
@@ -220,21 +222,24 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
     }, [activeGroup, activeGroupEntry]);
 
     useEffect(() => {
-      if (!projectSlug || !activeGroupEntry) {
+      if (!projectSlug || !activeGroupEntry || !activeGroupStatsKey) {
         setGroupStats(null);
         return;
       }
       let cancelled = false;
+      const reqKey = activeGroupStatsKey;
       api
         .getCodebookStats(projectSlug, { sourceIds: activeGroupEntry.sourceIds })
         .then((res) => {
-          if (!cancelled) setGroupStats(res);
+          if (!cancelled) setGroupStats({ key: reqKey, data: res });
         })
-        .catch(() => {});
+        .catch(() => {
+          if (!cancelled) setGroupStats(null);
+        });
       return () => {
         cancelled = true;
       };
-    }, [projectSlug, dataVersion, codes.length, activeGroupIdsKey]);
+    }, [projectSlug, dataVersion, codes.length, activeGroupStatsKey]);
 
     const currentDocCounts = useMemo(() => {
       const counts = new Map<string, number>();
@@ -248,11 +253,11 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
 
     const groupStatsByCode = useMemo(() => {
       const m = new Map<string, { own: number; total: number }>();
-      for (const row of groupStats?.codes ?? []) {
+      for (const row of matchedGroupStats?.codes ?? []) {
         m.set(row.code_id, { own: row.own_count, total: row.branch_total_count });
       }
       return m;
-    }, [groupStats]);
+    }, [matchedGroupStats]);
 
     const scopedVisibleIds = useMemo(() => {
       if (onlyCurrentDoc) {
@@ -266,15 +271,15 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
         }
         return keep;
       }
-      if (activeGroupEntry && groupStats) {
+      if (activeGroupEntry && matchedGroupStats) {
         const keep = new Set<string>();
-        for (const row of groupStats.codes) {
+        for (const row of matchedGroupStats.codes) {
           if (row.own_count > 0 || row.branch_total_count > 0) keep.add(row.code_id);
         }
         return keep;
       }
       return null;
-    }, [onlyCurrentDoc, currentDocCounts, activeGroupEntry, groupStats, codeMap]);
+    }, [onlyCurrentDoc, currentDocCounts, activeGroupEntry, matchedGroupStats, codeMap]);
 
     const rows = useMemo(() => {
       let flat = flattenCodeTree(codes);
@@ -782,7 +787,7 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
               </div>
             ) : (
               rows.map(({ node, depth }) => {
-                const st = activeGroupEntry && groupStats
+                const st = activeGroupEntry && matchedGroupStats
                   ? groupStatsByCode.get(node.code_id)
                   : statsByCode.get(node.code_id);
                 const ownCount = onlyCurrentDoc

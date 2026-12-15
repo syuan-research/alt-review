@@ -100,6 +100,18 @@ it("defaults to ~/.tracecraft/data, supports config/status/projects, and runs in
   expect(batchRes.items[0]).toMatchObject({ action: "created", location: "§1", coexisting_on_target: 2 });
   expect(batchRes.items[1]).toMatchObject({ quotation_id: a1.quotation_id, action: "updated", location: "§1" });
 
+  // Atomic rollback: a failing second item must not persist the first item
+  const category = await runCli("code", "add", "OnlyGroup", "--project", "alpha");
+  await runCli("code", "rename", category.code_id, "OnlyGroup", "--project", "alpha", "--is-codable", "false");
+  const badBatchFile = path.join(root, "bad-batch.json");
+  fs.writeFileSync(badBatchFile, JSON.stringify([
+    { target: "blocks:2..2", memo: "Should roll back" },
+    { target: "blocks:2..2", codes: [category.code_id], memo: "Fails non-codable check" },
+  ]));
+  await expect(runCli("annotate-batch", "--project", "alpha", "--source", sourceId, "--file", badBatchFile)).rejects.toThrow();
+  const afterBad = await runCli("annotations", sourceId, "--project", "alpha", "--format", "json");
+  expect(afterBad.annotation_count).toBe(3);
+
   // Unset returns to default ~/.tracecraft/data
   const unset = await runCli("config", "unset", "data-dir");
   expect(unset.effective).toMatchObject({

@@ -123,38 +123,42 @@ async function loadPdfRegionProjector(pdfPath: string, layout: PdfLayout | null)
     const pdfDoc = await PDFDocument.load(bytes, { ignoreEncryption: true, updateMetadata: false });
     const pages = pdfDoc.getPages();
     return (target: PdfRegionTarget) => {
-      const idx = target.page_number - 1;
-      const pdfPage = pages[idx];
-      if (!pdfPage) return undefined;
-      const mediaBox = pdfPage.getMediaBox();
-      const layoutPage = layout?.version === 2 ? layout.pages[idx] : undefined;
-      const rawUserUnit = pdfPage.node.lookupMaybe(PDFName.of("UserUnit"), PDFNumber)?.asNumber();
-      const userUnit = layoutPage?.user_unit ?? (rawUserUnit && rawUserUnit > 0 ? rawUserUnit : 1);
-      let viewX0: number;
-      let viewY0: number;
-      if (layoutPage?.view_box && layoutPage.view_box.length === 4) {
-        viewX0 = layoutPage.view_box[0];
-        viewY0 = layoutPage.view_box[1];
-      } else {
-        const crop = pdfPage.getCropBox();
-        viewX0 = Math.max(mediaBox.x, crop.x);
-        viewY0 = Math.max(mediaBox.y, crop.y);
+      try {
+        const idx = target.page_number - 1;
+        const pdfPage = pages[idx];
+        if (!pdfPage) return undefined;
+        const mediaBox = pdfPage.getMediaBox();
+        const layoutPage = layout?.version === 2 ? layout.pages[idx] : undefined;
+        const rawUserUnit = pdfPage.node.lookupMaybe(PDFName.of("UserUnit"), PDFNumber)?.asNumber();
+        const userUnit = layoutPage?.user_unit ?? (rawUserUnit && rawUserUnit > 0 ? rawUserUnit : 1);
+        let viewX0: number;
+        let viewY0: number;
+        if (layoutPage?.view_box && layoutPage.view_box.length === 4) {
+          viewX0 = layoutPage.view_box[0];
+          viewY0 = layoutPage.view_box[1];
+        } else {
+          const crop = pdfPage.getCropBox();
+          viewX0 = Math.max(mediaBox.x, crop.x);
+          viewY0 = Math.max(mediaBox.y, crop.y);
+        }
+        const dx = (viewX0 - mediaBox.x) * userUnit;
+        const dy = (viewY0 - mediaBox.y) * userUnit;
+        const mediaW = Math.ceil(mediaBox.width * userUnit);
+        const mediaH = Math.ceil(mediaBox.height * userUnit);
+        const x0 = dx + target.rect_pt.x;
+        const y0 = dy + target.rect_pt.y;
+        const x1 = x0 + target.rect_pt.width;
+        const y1 = y0 + target.rect_pt.height;
+        const clamp = (value: number, limit: number) => Math.max(0, Math.min(limit, value));
+        const firstX = clamp(Math.floor(x0), mediaW);
+        const firstY = clamp(Math.floor(y0), mediaH);
+        const secondX = clamp(Math.ceil(x1), mediaW);
+        const secondY = clamp(Math.ceil(y1), mediaH);
+        if (secondX <= firstX || secondY <= firstY) return undefined;
+        return { page: idx, firstX, firstY, secondX, secondY };
+      } catch {
+        return undefined;
       }
-      const dx = (viewX0 - mediaBox.x) * userUnit;
-      const dy = (viewY0 - mediaBox.y) * userUnit;
-      const mediaW = Math.ceil(mediaBox.width * userUnit);
-      const mediaH = Math.ceil(mediaBox.height * userUnit);
-      const x0 = dx + target.rect_pt.x;
-      const y0 = dy + target.rect_pt.y;
-      const x1 = x0 + target.rect_pt.width;
-      const y1 = y0 + target.rect_pt.height;
-      const clamp = (value: number, limit: number) => Math.max(0, Math.min(limit, value));
-      const firstX = clamp(Math.floor(x0), mediaW);
-      const firstY = clamp(Math.floor(y0), mediaH);
-      const secondX = clamp(Math.ceil(x1), mediaW);
-      const secondY = clamp(Math.ceil(y1), mediaH);
-      if (secondX <= firstX || secondY <= firstY) return undefined;
-      return { page: idx, firstX, firstY, secondX, secondY };
     };
   } catch {
     return undefined;

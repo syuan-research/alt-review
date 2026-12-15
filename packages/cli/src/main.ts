@@ -14,7 +14,7 @@ import {
 } from "@tracecraft/core";
 import {
   choice, cliTarget, codeIds, errorPayload, evalMethods, exemplarRoles, findCriterion, InputError, integer,
-  memoScopes, object, projectSlug, range, required, reviewStates, sourceBlocks, sourceUpdatePolicies, stagingStates,
+  memoScopes, object, projectSlug, quotation, range, required, reviewStates, sourceBlocks, sourceUpdatePolicies, stagingStates,
   splitQuotationInput, trashedSourcePolicies, verdicts,
 } from "./inputs.js";
 import { createTracecraftServer } from "./server.js";
@@ -557,7 +557,7 @@ async function command(
         let target: QuotationTarget | undefined;
         if (!quoteId) {
           if (typeof item.target === "string") target = cliTarget(item.target, blocks);
-          else if (item.target && typeof item.target === "object") target = item.target as QuotationTarget;
+          else if (item.target && typeof item.target === "object") target = quotation(item.target, blocks);
           else throw new InputError("Each annotate-batch item requires target or quotation_id.");
         }
         const rawCodes = Array.isArray(item.codes)
@@ -571,7 +571,9 @@ async function command(
           target,
           code_ids: rawCodes ? codeIds(store, slug, rawCodes) : previous?.code_ids ?? [],
           memo: typeof item.memo === "string" ? item.memo : undefined,
-          fields: item.fields && typeof item.fields === "object" ? item.fields as OpenFields : undefined,
+          fields: item.fields && typeof item.fields === "object" && !Array.isArray(item.fields)
+            ? item.fields as OpenFields
+            : undefined,
         });
       }
       const results = await store.upsertCodingsBatch(slug, reqs);
