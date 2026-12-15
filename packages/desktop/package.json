@@ -1,6 +1,6 @@
 {
   "name": "@tracecraft/desktop",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "private": true,
   "description": "Tracecraft Electron desktop shell (in-process local server + native file path bridge)",
   "main": "main.cjs",

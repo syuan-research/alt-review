@@ -4,6 +4,30 @@
 
 ---
 
+## v0.3.2 — 2026-12-15
+
+聚焦 **应用数据目录解耦与 CLI 易用性**、**选段总表（表格/对照双排布）与统一响应式选段编辑器**、**命名阅读轮次**、**编码树素材分组过滤** 以及 **REFI-QDA `pdf_region` 完整导出**。
+
+### 应用数据目录解耦与外部 Agent CLI 改造
+
+- **默认数据目录改为 `~/.tracecraft/data`**：移除过去硬编码探测 `<private-workspace>/<research-workspace>` 的逻辑，CLI 与桌面端共用同一套路径解析（优先级：`--data-dir` > `TRACECRAFT_DATA_DIR` > `~/.tracecraft/config.json` > `~/.tracecraft/data`）。
+- **发现与配置命令 + 去警告**：新增 `tracecraft status`、`tracecraft projects`、`tracecraft config get | set data-dir <path> | unset data-dir`；本地 CLI 启动脚本屏蔽 Node `ExperimentalWarning: SQLite`，stdout 保持干净 JSON。
+- **同段多批注与原子批量写入**：`tracecraft annotate` 默认允许同一段落/选区挂多条独立批注（类似 Word 批注），仅在显式传 `--quotation <id>` 时更新已有批注；单条与新增的 `tracecraft annotate-batch [--project <slug>] [--source <id>] (--stdin | --file <json>)` 均透明回报 `action: "created" | "updated"` 及紧凑的同目标共存计数（`coexisting_on_target`），且 `annotate-batch` 全批内存校验后再原子落盘，失败不会留下半截写入。
+- **自包含 `skills/tracecraft/SKILL.md`**：按「定位 → 读取 → 写入 → 维护」重写并补齐高频命令输出字段提示，不再引导外部 Agent 去翻源码仓库。
+
+### 选段总表、统一选段编辑器、命名阅读轮次与分组过滤
+
+- **选段总表双排布（「表格 / 对照」）**：在总表左上角一键切换「表格」和「对照」，共享筛选、勾选、当前段与批量改码（支持整批一次撤销）；表格行点击直接展开/收起上下文，点击编码或 Memo 原地编辑，切去原文再点「← 总表」保留筛选和浏览位置。
+- **统一响应式选段编辑器**：新划选、已有标注、PDF 框选、双轨与总表共用同一份表单（宽窗左编码右多行 Memo，<=540px 自动转上下排列，保留同一份草稿），取消黑色单行中转条。
+- **命名阅读轮次与源文件变化解耦**：可按需命名一轮阅读并记录已看/暂缓/不看（写入 `reading-rounds.jsonl`，支持按文件回看与导出 CSV），不再用全局 `review_state` 干扰 Agent 建议门槛或编码复核；源文件更新与内容同步拆开，右键素材文件新增「打开源文件」。
+- **PDF 重排就地插图 & 编码树按素材分组过滤**：重排视图新增基于 PDF 绘制边界与图题的自动插图裁切；左侧编码树在项目有素材分组时显示紧凑分组筛选条（`全部` / 各分组 / `未分组`），按组筛选编码树并展示组内计数（与「仅本篇」互斥）。
+
+### REFI-QDA 区域导出补齐
+
+- **`pdf_region` 正式导出为 REFI `<PDFSelection>`**：引入 MIT 协议 `pdf-lib` 正确解析继承的 `/MediaBox` 与 `/CropBox` 偏移及 `/UserUnit`，按 `(viewBox 原点 − MediaBox 原点) × userUnit + rect_pt` 换算并仅在输出时向外取整，严格按 REFI-QDA 1.0 XSD 顺序排在 `<Representation>` 之前；失锚或原件不可用时优雅回退至 `unexported` 并保留关联 Memo。
+
+---
+
 ## v0.3.1 — 2026-12-14
 
 把 **PDF 阅读与标注、图表/文字证据取用、双模式编码整理台** 以及 **REFI-QDA 互通** 全部串成完整工作流。日常读论文、框图表、整理编码本、把证据粘进 Word / Obsidian / PPT 或喂给外部 Agent，现在都在同一套界面里闭环。
