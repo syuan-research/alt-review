@@ -43,7 +43,7 @@ node packages/web/e2e/run-e2e.mjs
 ## Safety, Privacy, and Anti-Drift Discipline
 
 1. **Zero real personal data in Git:** Although this repository is private, never commit real personal transcripts, participant material, `.sqlite` indexes, API keys, or machine-specific runtime data. All test fixtures must be synthetic.
-2. **Windows OneDrive test isolation:** On Windows, `OneDrive` and `OneDriveConsumer` may coexist with case-insensitive keys; tests that override workspace resolution must strip existing `/^(onedrive|tracecraft_)/i` env keys and never write into real OneDrive `tracecraft-data-collection/`.
+2. **Workspace test isolation:** Default data lives under `~/.tracecraft/data` (configured via `~/.tracecraft/config.json`). Automated tests must isolate `dataRoot`, `indexPath`, and `TRACECRAFT_CONFIG_PATH` (or `HOME`/`USERPROFILE`) inside temporary directories and never write into the user's real `~/.tracecraft/data` or OneDrive workspaces.
 3. **Tool vs. benchmark separation:** Keep Tracecraft general across benchmarks and QDA projects; never hardcode <sample-project> taxonomies or personal dataset paths into core logic.
 4. **Plain-file source of truth:** Human- and agent-readable plain files in `<dataRoot>` are the durable source of truth; `index.sqlite` is local and rebuildable, never synced via OneDrive.
 5. **CLI-first local agent bridge:** Do not build a hosted LLM backend into Tracecraft. External agents read via `tracecraft` CLI and propose into append-only `staging.jsonl` without overwriting human `codings.jsonl`.
