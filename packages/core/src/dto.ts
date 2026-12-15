@@ -205,6 +205,8 @@ export interface UpsertCodingRequest {
   code_ids: string[];
   memo?: string;
   fields?: OpenFields;
+  /** When true, reuse an existing identical whole_source/block_range quotation instead of creating an independent one. */
+  reuse_existing_target?: boolean;
 }
 
 export interface RestoreCodingRequest {

@@ -165,38 +165,25 @@ async function startInProcessBackend() {
   const coreEntry = pathToFileURL(path.join(repoRoot, "packages", "core", "dist", "index.js")).href;
   const serverEntry = pathToFileURL(path.join(repoRoot, "packages", "cli", "dist", "server.js")).href;
 
-  const { WorkspaceStore, resolveDefaultIndexPath } = await import(coreEntry);
+  const { WorkspaceStore, resolveWorkspacePaths } = await import(coreEntry);
   const { createTracecraftServer } = await import(serverEntry);
-
-  const research = [
-    process.env.OneDriveConsumer,
-    process.env.OneDrive,
-    process.env.OneDriveCommercial,
-    path.join(os.homedir(), "Library", "CloudStorage", "OneDrive-Personal"),
-  ]
-    .filter((candidate) => Boolean(candidate))
-    .map((candidate) => path.join(candidate, "<private-workspace>", "<research-workspace>"))
-    .find((candidate) => fs.statSync(candidate, { throwIfNoEntry: false })?.isDirectory());
-  const defaultRoot = path.resolve(research ?? os.homedir(), "tracecraft-data-collection");
 
   if (isSmokeTest && (!process.env.TRACECRAFT_DATA_DIR || !process.env.TRACECRAFT_INDEX_PATH)) {
     smokeTempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "tracecraft-desktop-smoke-"));
   }
 
+  const resolved = resolveWorkspacePaths();
   const dataRoot = process.env.TRACECRAFT_DATA_DIR
     ? path.resolve(process.env.TRACECRAFT_DATA_DIR)
     : isSmokeTest
       ? path.join(smokeTempRoot, "data")
-      : defaultRoot;
-  const defaultIndex = resolveDefaultIndexPath();
-  const rootKey = createHash("sha256").update(dataRoot).digest("hex").slice(0, 16);
+      : resolved.dataRoot;
   const indexPath = process.env.TRACECRAFT_INDEX_PATH
     ? path.resolve(process.env.TRACECRAFT_INDEX_PATH)
     : isSmokeTest
       ? path.join(smokeTempRoot, "index.sqlite")
-      : dataRoot === defaultRoot
-        ? defaultIndex
-        : path.join(path.dirname(defaultIndex), `index-${rootKey}.sqlite`);
+      : resolved.indexPath;
+  const rootKey = createHash("sha256").update(dataRoot).digest("hex").slice(0, 16);
 
   const requestedPort = Number.parseInt(process.env.TRACECRAFT_PORT || "", 10);
   const preferredPort = isSmokeTest

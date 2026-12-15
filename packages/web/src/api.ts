@@ -571,8 +571,9 @@ export const api = {
       body: JSON.stringify({ parent_id: parentId }),
     });
   },
-  getCodebookStats(slug: string): Promise<CodebookStatsDto> {
-    return request(`/api/projects/${enc(slug)}/codes/stats`);
+  getCodebookStats(slug: string, opts?: { sourceIds?: string[] }): Promise<CodebookStatsDto> {
+    const qs = opts?.sourceIds ? `?source_ids=${enc(opts.sourceIds.join(","))}` : "";
+    return request(`/api/projects/${enc(slug)}/codes/stats${qs}`);
   },
   previewMergeCode(slug: string, body: MergeCodeRequest): Promise<MergeCodePreview> {
     return request(`/api/projects/${enc(slug)}/codes/merge/preview`, {

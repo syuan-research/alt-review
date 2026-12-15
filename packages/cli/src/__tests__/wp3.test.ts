@@ -31,25 +31,82 @@ afterEach(() => {
   for (const root of workspaces.splice(0)) fs.rmSync(root, { recursive: true, force: true });
 });
 
-it("uses the personal OneDrive checkout with both personal and school accounts present", async () => {
+it("defaults to ~/.tracecraft/data, supports config/status/projects, and runs independent annotate-batch", async () => {
   const { root, indexPath } = workspace();
-  const personal = path.join(root, "personal");
-  const school = path.join(root, "school");
-  const research = path.join(personal, "<private-workspace>", "<research-workspace>");
-  fs.mkdirSync(research, { recursive: true });
-  fs.mkdirSync(school);
+  const fakeHome = path.join(root, "home");
+  const customDir = path.join(root, "custom-data");
+  const configPath = path.join(fakeHome, ".tracecraft", "config.json");
+  fs.mkdirSync(fakeHome, { recursive: true });
   const env: NodeJS.ProcessEnv = {};
   for (const [k, v] of Object.entries(process.env)) {
     if (/^(onedrive|tracecraft_)/i.test(k)) continue;
     env[k] = v;
   }
-  env.OneDriveConsumer = personal;
-  env.OneDrive = school;
-  await run(process.execPath, [
-    "--disable-warning=ExperimentalWarning", executable, "--index-path", indexPath, "init", "Example",
-  ], { env });
-  expect(fs.existsSync(path.join(research, "tracecraft-data-collection", "projects", "example", "project.yaml"))).toBe(true);
-});
+  env.HOME = fakeHome;
+  env.USERPROFILE = fakeHome;
+  env.TRACECRAFT_CONFIG_PATH = configPath;
+
+  const runCli = async (...args: string[]) => {
+    const { stdout } = await run(process.execPath, [
+      "--disable-warning=ExperimentalWarning", executable, "--index-path", indexPath, ...args,
+    ], { env });
+    return JSON.parse(stdout);
+  };
+
+  // Default data root is ~/.tracecraft/data
+  const status0 = await runCli("status");
+  expect(status0).toMatchObject({
+    data_dir: path.join(fakeHome, ".tracecraft", "data"),
+    data_dir_source: "default",
+    project_count: 0,
+  });
+
+  // Persist custom data-dir via config set
+  await runCli("config", "set", "data-dir", customDir);
+  await runCli("init", "Alpha");
+  const projects = await runCli("projects");
+  expect(projects).toMatchObject({
+    data_dir: customDir,
+    projects: [{ slug: "alpha", name: "Alpha", source_count: 0 }],
+  });
+
+  // Independent quotations on same block + compact annotate-batch
+  const doc = path.join(root, "note.md");
+  fs.writeFileSync(doc, "# One\n\nFirst paragraph.\n\n## Two\n\nSecond paragraph.\n");
+  const imp = await runCli("import", doc, "--project", "alpha");
+  const sourceId = imp.meta.source_id;
+  const a1 = await runCli("annotate", sourceId, "--project", "alpha", "--target", "blocks:1..1", "--memo", "Note 1");
+  expect(a1).toMatchObject({ action: "created", location: "§1" });
+  expect(a1.coexisting_on_target).toBeUndefined();
+
+  const a2 = await runCli("annotate", sourceId, "--project", "alpha", "--target", "blocks:1..1", "--memo", "Note 2");
+  expect(a2).toMatchObject({ action: "created", location: "§1", coexisting_on_target: 1 });
+  expect(a2.quotation_id).not.toBe(a1.quotation_id);
+
+  const batchFile = path.join(root, "batch.json");
+  fs.writeFileSync(batchFile, JSON.stringify([
+    { target: "blocks:1..1", memo: "Note 3" },
+    { quotation_id: a1.quotation_id, memo: "Note 1 edited" },
+  ]));
+  const batchRes = await runCli("annotate-batch", "--project", "alpha", "--source", sourceId, "--file", batchFile);
+  expect(batchRes).toMatchObject({
+    project_slug: "alpha",
+    source_id: sourceId,
+    created: 1,
+    updated: 1,
+    coexisting_targets: 2,
+  });
+  expect(batchRes.items).toHaveLength(2);
+  expect(batchRes.items[0]).toMatchObject({ action: "created", location: "§1", coexisting_on_target: 2 });
+  expect(batchRes.items[1]).toMatchObject({ quotation_id: a1.quotation_id, action: "updated", location: "§1" });
+
+  // Unset returns to default ~/.tracecraft/data
+  const unset = await runCli("config", "unset", "data-dir");
+  expect(unset.effective).toMatchObject({
+    data_dir: path.join(fakeHome, ".tracecraft", "data"),
+    data_dir_source: "default",
+  });
+}, 20000);
 
 it("runs the CLI on a fresh workspace through import, Coding, Staging, calibration and reindex", async () => {
   const { root, cli } = workspace();

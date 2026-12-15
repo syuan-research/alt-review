@@ -771,7 +771,11 @@ async function api(
   }
   if (resource === "codes") {
     if (method === "GET" && id === "stats" && !operation) {
-      json(res, 200, store.getCodebookStats(project));
+      const rawIds = url.searchParams.get("source_ids");
+      const source_ids = rawIds !== null
+        ? rawIds.split(",").map((s) => s.trim()).filter(Boolean)
+        : undefined;
+      json(res, 200, store.getCodebookStats(project, source_ids ? { source_ids } : undefined));
       return;
     }
     if (method === "POST" && id === "merge" && operation === "preview") {

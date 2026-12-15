@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import type { CodebookStatsDto, CodeNode, Coding, EvalMethod, MergeCodePreview } from "@tracecraft/core";
+import type { CodebookStatsDto, CodeNode, Coding, EvalMethod, MergeCodePreview, ProjectSummaryDto } from "@tracecraft/core";
 import { api } from "../api.js";
 import { MUTED_CODE_COLORS } from "../utils.js";
 import { DotsIcon } from "./Icons.js";
@@ -14,6 +14,7 @@ interface LeftCodeTreeProps {
   onWidthChange: (w: number) => void;
   codes: CodeNode[];
   codings: Coding[];
+  sources?: ProjectSummaryDto["sources"];
   activeFilterCodeId: string | null;
   onToggleFilterCode: (codeId: string | null) => void;
   onInspectCode?: (codeId: string) => void;
@@ -89,6 +90,7 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
     onWidthChange,
     codes,
     codings,
+    sources,
     activeFilterCodeId,
     onToggleFilterCode,
     onInspectCode,
@@ -106,6 +108,8 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
   }) => {
     const [q, setQ] = useState("");
     const [onlyCurrentDoc, setOnlyCurrentDoc] = useState(false);
+    const [activeGroup, setActiveGroup] = useState<string | null>(null);
+    const [groupStats, setGroupStats] = useState<CodebookStatsDto | null>(null);
     const [showNew, setShowNew] = useState(false);
     const [newAdvancedOpen, setNewAdvancedOpen] = useState(false);
     const [newName, setNewName] = useState("");
@@ -175,6 +179,63 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
     const activeCodes = useMemo(() => codes.filter((c) => !c.merged_into), [codes]);
     const codeMap = useMemo(() => new Map(codes.map((c) => [c.code_id, c])), [codes]);
 
+    const sourceGroups = useMemo(() => {
+      const grouped = new Map<string, string[]>();
+      const ungrouped: string[] = [];
+      for (const s of sources ?? []) {
+        const g = s.group?.trim() ?? "";
+        if (g) {
+          const arr = grouped.get(g) ?? [];
+          arr.push(s.source_id);
+          grouped.set(g, arr);
+        } else {
+          ungrouped.push(s.source_id);
+        }
+      }
+      const list = Array.from(grouped.entries())
+        .sort(([a], [b]) => a.localeCompare(b, "zh-CN"))
+        .map(([name, sourceIds]) => ({ key: name, label: name, sourceIds }));
+      if (list.length > 0 && ungrouped.length > 0) {
+        list.push({ key: "__ungrouped__", label: "未分组", sourceIds: ungrouped });
+      }
+      return list;
+    }, [sources]);
+
+    const activeGroupEntry = useMemo(
+      () => (activeGroup ? sourceGroups.find((g) => g.key === activeGroup) ?? null : null),
+      [activeGroup, sourceGroups],
+    );
+    const activeGroupIdsKey = activeGroupEntry ? activeGroupEntry.sourceIds.join(",") : "";
+
+    useEffect(() => {
+      setActiveGroup(null);
+      setGroupStats(null);
+    }, [projectSlug]);
+
+    useEffect(() => {
+      if (activeGroup && !activeGroupEntry) {
+        setActiveGroup(null);
+        setGroupStats(null);
+      }
+    }, [activeGroup, activeGroupEntry]);
+
+    useEffect(() => {
+      if (!projectSlug || !activeGroupEntry) {
+        setGroupStats(null);
+        return;
+      }
+      let cancelled = false;
+      api
+        .getCodebookStats(projectSlug, { sourceIds: activeGroupEntry.sourceIds })
+        .then((res) => {
+          if (!cancelled) setGroupStats(res);
+        })
+        .catch(() => {});
+      return () => {
+        cancelled = true;
+      };
+    }, [projectSlug, dataVersion, codes.length, activeGroupIdsKey]);
+
     const currentDocCounts = useMemo(() => {
       const counts = new Map<string, number>();
       for (const c of codings) {
@@ -185,23 +246,40 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
       return counts;
     }, [codings]);
 
-    const currentDocVisibleIds = useMemo(() => {
-      if (!onlyCurrentDoc) return null;
-      const keep = new Set<string>();
-      for (const cid of currentDocCounts.keys()) {
-        let cur: string | null | undefined = cid;
-        while (cur && !keep.has(cur)) {
-          keep.add(cur);
-          cur = codeMap.get(cur)?.parent_id;
-        }
+    const groupStatsByCode = useMemo(() => {
+      const m = new Map<string, { own: number; total: number }>();
+      for (const row of groupStats?.codes ?? []) {
+        m.set(row.code_id, { own: row.own_count, total: row.branch_total_count });
       }
-      return keep;
-    }, [onlyCurrentDoc, currentDocCounts, codeMap]);
+      return m;
+    }, [groupStats]);
+
+    const scopedVisibleIds = useMemo(() => {
+      if (onlyCurrentDoc) {
+        const keep = new Set<string>();
+        for (const cid of currentDocCounts.keys()) {
+          let cur: string | null | undefined = cid;
+          while (cur && !keep.has(cur)) {
+            keep.add(cur);
+            cur = codeMap.get(cur)?.parent_id;
+          }
+        }
+        return keep;
+      }
+      if (activeGroupEntry && groupStats) {
+        const keep = new Set<string>();
+        for (const row of groupStats.codes) {
+          if (row.own_count > 0 || row.branch_total_count > 0) keep.add(row.code_id);
+        }
+        return keep;
+      }
+      return null;
+    }, [onlyCurrentDoc, currentDocCounts, activeGroupEntry, groupStats, codeMap]);
 
     const rows = useMemo(() => {
       let flat = flattenCodeTree(codes);
-      if (currentDocVisibleIds) {
-        flat = flat.filter(({ node }) => currentDocVisibleIds.has(node.code_id));
+      if (scopedVisibleIds) {
+        flat = flat.filter(({ node }) => scopedVisibleIds.has(node.code_id));
       }
       if (!q.trim()) return flat;
       const needle = q.trim().toLowerCase();
@@ -211,7 +289,7 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
           (node.memo ?? "").toLowerCase().includes(needle) ||
           node.definition.toLowerCase().includes(needle),
       );
-    }, [codes, q, currentDocVisibleIds]);
+    }, [codes, q, scopedVisibleIds]);
 
     useEffect(() => {
       if (!projectSlug) {
@@ -465,12 +543,51 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                 className={`filter-chip${onlyCurrentDoc ? " active" : ""}`}
                 data-testid="code-tree-current-doc-filter"
                 style={{ flexShrink: 0, whiteSpace: "nowrap" }}
-                onClick={() => setOnlyCurrentDoc((v) => !v)}
+                onClick={() => {
+                  setOnlyCurrentDoc((v) => {
+                    const next = !v;
+                    if (next) setActiveGroup(null);
+                    return next;
+                  });
+                }}
                 title="仅显示当前打开文档/轨迹中出现的编码（保留父级路径）"
               >
                 仅本篇
               </button>
             </div>
+            {sourceGroups.length > 0 && (
+              <div
+                data-testid="code-tree-group-bar"
+                style={{ display: "flex", flexWrap: "wrap", gap: 4, padding: "0 8px 6px" }}
+              >
+                <button
+                  type="button"
+                  className={`filter-chip${!onlyCurrentDoc && !activeGroup ? " active" : ""}`}
+                  data-testid="code-tree-group-all"
+                  onClick={() => {
+                    setOnlyCurrentDoc(false);
+                    setActiveGroup(null);
+                  }}
+                >
+                  全部
+                </button>
+                {sourceGroups.map((g) => (
+                  <button
+                    key={g.key}
+                    type="button"
+                    className={`filter-chip${activeGroup === g.key ? " active" : ""}`}
+                    data-testid={`code-tree-group-${g.key}`}
+                    onClick={() => {
+                      setOnlyCurrentDoc(false);
+                      setActiveGroup((cur) => (cur === g.key ? null : g.key));
+                    }}
+                    title={`仅显示分组「${g.label}」（${g.sourceIds.length} 份素材）中出现的编码`}
+                  >
+                    {g.label} ({g.sourceIds.length})
+                  </button>
+                ))}
+              </div>
+            )}
 
             {healthOpen && stats && (
               <div className="inline-panel-box" data-testid="code-health-panel" style={{ gap: 6, fontSize: 11.5 }}>
@@ -659,11 +776,15 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
 
             {rows.length === 0 ? (
               <div style={{ padding: "10px 12px", fontSize: 12, color: "var(--text-3)" }}>
-                暂无编码，点右上角「+ 新建」开始建立编码本。
+                {onlyCurrentDoc || activeGroup || q.trim()
+                  ? "当前筛选范围内暂无编码。"
+                  : "暂无编码，点右上角「+ 新建」开始建立编码本。"}
               </div>
             ) : (
               rows.map(({ node, depth }) => {
-                const st = statsByCode.get(node.code_id);
+                const st = activeGroupEntry && groupStats
+                  ? groupStatsByCode.get(node.code_id)
+                  : statsByCode.get(node.code_id);
                 const ownCount = onlyCurrentDoc
                   ? (currentDocCounts.get(node.code_id) ?? 0)
                   : (st?.own ?? 0);

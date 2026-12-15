@@ -2951,6 +2951,7 @@ export const App: React.FC = () => {
         onWidthChange={setLeft2Width}
         codes={codes}
         codings={codings}
+        sources={summary?.sources ?? []}
         activeFilterCodeId={filterCodeId}
         onToggleFilterCode={setFilterCodeId}
         onInspectCode={(cid) => {

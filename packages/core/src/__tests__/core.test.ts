@@ -117,20 +117,32 @@ describe("@tracecraft/core WP1 acceptance suite", () => {
       fields: { domain: "sociology" },
     });
 
-    // Level 2: block_range with stable block_id (deduped on repeat upsert)
+    // Level 2: block_range allows multiple independent annotations unless quotation_id is specified
     const r1 = await store.upsertCoding("<sample-project>", {
       source_id: imp.meta.source_id,
       target: { kind: "block_range", start_block_id: "s1_b3", end_block_id: "s1_b5" },
       code_ids: [c1.code_id],
       memo: "工具报错后硬编",
     });
+    expect(r1.action).toBe("created");
+    expect(r1.coexisting_on_target).toBe(0);
     const r2 = await store.upsertCoding("<sample-project>", {
       source_id: imp.meta.source_id,
       target: { kind: "block_range", start_block_id: "s1_b3", end_block_id: "s1_b5" },
       code_ids: [c1.code_id],
+      memo: "同一段的另一条独立批注",
+    });
+    expect(r2.action).toBe("created");
+    expect(r2.coexisting_on_target).toBe(1);
+    expect(r2.quotation.quotation_id).not.toBe(r1.quotation.quotation_id);
+    const r1Updated = await store.upsertCoding("<sample-project>", {
+      source_id: imp.meta.source_id,
+      quotation_id: r1.quotation.quotation_id,
+      code_ids: [c1.code_id],
       memo: "更新后的备忘",
     });
-    expect(r2.quotation.quotation_id).toBe(r1.quotation.quotation_id);
+    expect(r1Updated.action).toBe("updated");
+    expect(r1Updated.quotation.quotation_id).toBe(r1.quotation.quotation_id);
 
     // Level 3: text_span where rendered DOM stripped Markdown `**`
     await store.upsertCoding("<sample-project>", {
@@ -166,7 +178,7 @@ describe("@tracecraft/core WP1 acceptance suite", () => {
     expect(hit.start_offset).toBe(15);
 
     const detail = store.getSourceDetail("<sample-project>", imp.meta.source_id);
-    expect(detail.quotations).toHaveLength(3);
+    expect(detail.quotations).toHaveLength(4);
     const spanQ = detail.quotations.find((q) => q.target.kind === "text_span")!;
     expect(spanQ.anchor.matched).toBe(true);
     expect(spanQ.anchor.strategy).toBe("normalized_fuzzy");

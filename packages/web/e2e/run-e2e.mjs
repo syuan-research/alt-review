@@ -557,7 +557,8 @@ try {
   await page.getByTestId(`triage-trash-${importedTrace.meta.source_id}`).click();
   await page.waitForFunction((sid) => !document.querySelector(`[data-testid="sheet-triage-row-${sid}"]`), importedTrace.meta.source_id);
 
-  // Open Trash drawer via project gear menu -> verify 2nd-confirmation purge preview -> cancel
+  // Open Trash drawer via project menu (left nav is hidden in full-width sheet mode) -> verify 2nd-confirmation purge preview -> cancel
+  await workspaceAction("mode-reader-btn");
   await page.getByTestId("project-menu-btn").click();
   await page.getByTestId("open-trash-btn").click();
   await page.getByTestId("trash-drawer").waitFor();
@@ -572,6 +573,8 @@ try {
   await page.getByTestId("snapshot-restore-report-modal").waitFor();
   await page.getByTestId("snapshot-report-restore-trashed").click();
   await page.getByTestId("snapshot-restore-report-modal").waitFor({ state: "detached" });
+  await workspaceAction("mode-sheet-btn");
+  await page.getByTestId("sheet-view-triage").click();
   await page.getByTestId(`sheet-triage-row-${importedTrace.meta.source_id}`).waitFor();
 
   // 20. WP-D: CodeTree project-wide counts, Code cleanup check via overflow menu, Merge Preview (|A ∪ B|) + Merge + Undo
@@ -1512,11 +1515,34 @@ try {
   if(await whisperTray2.isVisible()) await whisperTray2.click();
   await page.getByTestId("pdf-view-mode-btn").click();
   await page.getByTestId("pdf-hl-"+fromFlow.quotation_id).first().waitFor();
+  // 38. LeftCodeTree source-group filter: group bar scopes visible codes & counts cleanly
+  const pdfOnlyCode = await store.addCode(project.slug, { name: "仅PDF分组测试码" });
+  const otherOnlyCode = await store.addCode(project.slug, { name: "未入PDF分组码" });
+  await store.updateSourceState(project.slug, pdfId, { fields: { group: "PDF论文组" } });
+  await store.upsertCoding(project.slug, {
+    source_id: pdfId,
+    target: { kind: "whole_source" },
+    code_ids: [pdfOnlyCode.code_id],
+    memo: "PDF分组过滤验证",
+  });
+  await page.reload({ waitUntil: "networkidle" });
+  await page.getByTestId("code-tree-group-bar").waitFor();
+  await page.getByTestId(`code-row-${pdfOnlyCode.code_id}`).waitFor();
+  await page.getByTestId(`code-row-${otherOnlyCode.code_id}`).waitFor();
+  await page.getByTestId("code-tree-group-PDF论文组").click();
+  await page.getByTestId(`code-row-${pdfOnlyCode.code_id}`).waitFor();
+  await page.waitForFunction(
+    (cid) => !document.querySelector(`[data-testid="code-row-${cid}"]`),
+    otherOnlyCode.code_id,
+  );
+  await page.getByTestId("code-tree-group-all").click();
+  await page.getByTestId(`code-row-${otherOnlyCode.code_id}`).waitFor();
+
   assert.equal(consoleErrors.length, 0, `Console errors: ${consoleErrors.join("; ")}`);
   assert.equal(pageErrors.length, 0, `Page errors: ${pageErrors.join("; ")}`);
   assert.equal(dialogEvents.length, 0, `Browser dialogs triggered: ${dialogEvents.join("; ")}`);
 
-  console.log("WP4 + WP-B..G + Track F5 + v0.2.1..v0.3-Phase3-Round4B Playwright E2E: ALL 37 ASSERTION GROUPS PASSED (0 console/page/dialog errors).");
+  console.log("WP4 + WP-B..G + Track F5 + v0.2.1..v0.3.2 Playwright E2E: ALL 38 ASSERTION GROUPS PASSED (0 console/page/dialog errors).");
 } finally {
   await browser.close();
   server.close();

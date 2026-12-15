@@ -189,6 +189,90 @@ export function resolveDefaultIndexPath(): string {
   return path.join(xdg, "tracecraft", "index.sqlite");
 }
 
+export interface UserConfig {
+  data_dir?: string;
+}
+
+export function resolveUserConfigPath(): string {
+  return path.resolve(process.env.TRACECRAFT_CONFIG_PATH || path.join(os.homedir(), ".tracecraft", "config.json"));
+}
+
+export function resolveDefaultDataRoot(): string {
+  return path.resolve(os.homedir(), ".tracecraft", "data");
+}
+
+export function readUserConfig(configPath = resolveUserConfigPath()): UserConfig {
+  try {
+    if (!fs.existsSync(configPath)) return {};
+    const parsed = JSON.parse(fs.readFileSync(configPath, "utf8")) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object") return {};
+    const out: UserConfig = {};
+    if (typeof parsed.data_dir === "string" && parsed.data_dir.trim()) {
+      out.data_dir = parsed.data_dir.trim();
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function writeUserConfig(
+  patch: { data_dir?: string | null },
+  configPath = resolveUserConfigPath(),
+): { config_path: string; config: UserConfig } {
+  const current = readUserConfig(configPath);
+  const next: UserConfig = { ...current };
+  if (patch.data_dir !== undefined) {
+    if (patch.data_dir === null || !patch.data_dir.trim()) {
+      delete next.data_dir;
+    } else {
+      next.data_dir = path.resolve(patch.data_dir.trim());
+    }
+  }
+  atomicWriteTextSync(configPath, JSON.stringify(next, null, 2) + "\n");
+  return { config_path: configPath, config: next };
+}
+
+export function resolveWorkspacePaths(opts?: {
+  dataDir?: string;
+  indexPath?: string;
+  configPath?: string;
+}): {
+  dataRoot: string;
+  indexPath: string;
+  configPath: string;
+  source: "flag" | "env" | "config" | "default";
+} {
+  const configPath = opts?.configPath ? path.resolve(opts.configPath) : resolveUserConfigPath();
+  const defaultRoot = resolveDefaultDataRoot();
+  const cfg = readUserConfig(configPath);
+  let dataRoot: string;
+  let source: "flag" | "env" | "config" | "default";
+  if (opts?.dataDir && opts.dataDir.trim()) {
+    dataRoot = path.resolve(opts.dataDir.trim());
+    source = "flag";
+  } else if (process.env.TRACECRAFT_DATA_DIR && process.env.TRACECRAFT_DATA_DIR.trim()) {
+    dataRoot = path.resolve(process.env.TRACECRAFT_DATA_DIR.trim());
+    source = "env";
+  } else if (cfg.data_dir) {
+    dataRoot = path.resolve(cfg.data_dir);
+    source = "config";
+  } else {
+    dataRoot = defaultRoot;
+    source = "default";
+  }
+  const defaultIndex = resolveDefaultIndexPath();
+  const rootKey = crypto.createHash("sha256").update(dataRoot).digest("hex").slice(0, 16);
+  const indexPath = opts?.indexPath
+    ? path.resolve(opts.indexPath)
+    : process.env.TRACECRAFT_INDEX_PATH
+      ? path.resolve(process.env.TRACECRAFT_INDEX_PATH)
+      : dataRoot === defaultRoot
+        ? defaultIndex
+        : path.join(path.dirname(defaultIndex), `index-${rootKey}.sqlite`);
+  return { dataRoot, indexPath, configPath, source };
+}
+
 function nowIso(): string {
   return new Date().toISOString();
 }
@@ -1728,11 +1812,12 @@ export class WorkspaceStore {
     });
   }
 
-  private codeQuotationSets(projectSlug: string): Map<string, Set<string>> {
+  private codeQuotationSets(projectSlug: string, sourceIds?: ReadonlySet<string>): Map<string, Set<string>> {
     const active = new Set(this.listSourceMetas(projectSlug).map((m) => m.source_id));
     const byCode = new Map<string, Set<string>>();
     for (const coding of this.listCodings(projectSlug)) {
       if (!active.has(coding.source_id)) continue;
+      if (sourceIds && !sourceIds.has(coding.source_id)) continue;
       for (const id of coding.code_ids) {
         const quotes = byCode.get(id) ?? new Set<string>();
         quotes.add(coding.quotation_id);
@@ -1742,11 +1827,12 @@ export class WorkspaceStore {
     return byCode;
   }
 
-  getCodebookStats(projectSlug: string): CodebookStatsDto {
+  getCodebookStats(projectSlug: string, opts?: { source_ids?: string[] }): CodebookStatsDto {
     this.assertProjectExists(projectSlug);
     const codes = this.getCodebook(projectSlug).codes.filter((code) => !code.merged_into);
     const byId = new Map(codes.map((code) => [code.code_id, code]));
-    const own = this.codeQuotationSets(projectSlug);
+    const scoped = opts?.source_ids ? new Set(opts.source_ids) : undefined;
+    const own = this.codeQuotationSets(projectSlug, scoped);
     const branch = new Map<string, Set<string>>();
     for (const code of codes) {
       const visited = new Set<string>();
@@ -2308,11 +2394,29 @@ export class WorkspaceStore {
   async upsertCoding(
     projectSlug: string,
     req: UpsertCodingRequest,
-  ): Promise<{ coding: Coding; quotation: Quotation }> {
+  ): Promise<{ coding: Coding; quotation: Quotation; action: "created" | "updated"; coexisting_on_target: number }> {
     this.assertProjectExists(projectSlug);
     return this.writeQueue.enqueue(this.projectLock(projectSlug), () => {
-      const { coding, quotation } = this.writeCodingSync(projectSlug, req, false);
-      return { coding, quotation };
+      const { coding, quotation, action, coexisting_on_target } = this.writeCodingSync(projectSlug, req, false);
+      return { coding, quotation, action, coexisting_on_target };
+    });
+  }
+
+  async upsertCodingsBatch(
+    projectSlug: string,
+    reqs: UpsertCodingRequest[],
+  ): Promise<Array<{ coding: Coding; quotation: Quotation; action: "created" | "updated"; coexisting_on_target: number }>> {
+    this.assertProjectExists(projectSlug);
+    if (!Array.isArray(reqs) || reqs.length === 0) {
+      throw new StoreError("INVALID_INPUT", "Expected a non-empty array of annotations.");
+    }
+    return this.writeQueue.enqueue(this.projectLock(projectSlug), () => {
+      const results: Array<{ coding: Coding; quotation: Quotation; action: "created" | "updated"; coexisting_on_target: number }> = [];
+      for (const req of reqs) {
+        const { coding, quotation, action, coexisting_on_target } = this.writeCodingSync(projectSlug, req, false);
+        results.push({ coding, quotation, action, coexisting_on_target });
+      }
+      return results;
     });
   }
 
@@ -2323,9 +2427,16 @@ export class WorkspaceStore {
     const now = nowIso();
 
     let quotation: Quotation | undefined;
+    let action: "created" | "updated" = "created";
+    let coexistingOnTarget = 0;
+
     if (req.quotation_id) {
       quotation = quotations.find((q) => q.quotation_id === req.quotation_id);
       if (!quotation) throw new StoreError("NOT_FOUND", `Quotation not found: ${req.quotation_id}`);
+      action = "updated";
+      coexistingOnTarget = quotations.filter(
+        (q) => q.source_id === req.source_id && q.quotation_id !== quotation!.quotation_id && targetsEqual(q.target, quotation!.target),
+      ).length;
     } else if (req.target) {
       switch (req.target.kind) {
         case "text_span": // Older clients can submit an unresolved selector for manual repair.
@@ -2335,13 +2446,19 @@ export class WorkspaceStore {
         case "pdf_region": this.validateQuotationTarget(projectSlug, req.source_id, req.target); break;
         default: throw new StoreError("INVALID_INPUT", "Unknown quotation target.");
       }
-      // Dedupe identical whole_source or block_range targets cleanly
-      if (req.target.kind === "whole_source" || req.target.kind === "block_range") {
-        quotation = quotations.find(
-          (q) => q.source_id === req.source_id && targetsEqual(q.target, req.target!),
-        );
+      const matchingExisting = quotations.filter(
+        (q) => q.source_id === req.source_id && targetsEqual(q.target, req.target!),
+      );
+      if (req.reuse_existing_target && (req.target.kind === "whole_source" || req.target.kind === "block_range")) {
+        quotation = matchingExisting[0];
+        if (quotation) {
+          action = "updated";
+          coexistingOnTarget = Math.max(0, matchingExisting.length - 1);
+        }
       }
       if (!quotation) {
+        action = "created";
+        coexistingOnTarget = matchingExisting.length;
         quotation = {
           quotation_id: makeId("quot"),
           source_id: req.source_id,
@@ -2364,6 +2481,7 @@ export class WorkspaceStore {
       ? { ...coding, code_ids: [...coding.code_ids], fields: { ...coding.fields } }
       : null;
     if (coding) {
+      action = "updated";
       coding.code_ids = Array.from(
         new Set(appendCodes ? [...coding.code_ids, ...req.code_ids] : req.code_ids),
       );
@@ -2385,7 +2503,7 @@ export class WorkspaceStore {
     }
 
     writeJsonlAtomicSync(this.codingsPath(projectSlug), codings);
-    return { coding, quotation, previousCoding };
+    return { coding, quotation, previousCoding, action, coexisting_on_target: coexistingOnTarget };
   }
 
   /**
@@ -2984,6 +3102,7 @@ export class WorkspaceStore {
             target: inlineTarget,
             code_ids: [confirmedCodeId],
             memo: req.rationale,
+            reuse_existing_target: true,
           },
           true,
         );

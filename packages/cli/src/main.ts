@@ -8,7 +8,9 @@ import { parseArgs } from "node:util";
 import { buildPdfReflowDocument } from "@tracecraft/core/pdf-reflow";
 import { ensurePdfLayout, upgradePdfSource, checkSourceUpdates, importPathIntoStore } from "@tracecraft/adapters";
 import {
-  atomicWriteTextSync, exportProjectHtml, exportQdc, prepareQdpx, qdcFields, resolveDefaultIndexPath, WorkspaceStore, type OpenFields, type StagingTarget,
+  atomicWriteTextSync, exportProjectHtml, exportQdc, prepareQdpx, qdcFields, readUserConfig,
+  resolveWorkspacePaths, WorkspaceStore, writeUserConfig,
+  type NormalizedBlock, type OpenFields, type QuotationTarget, type StagingTarget, type UpsertCodingRequest,
 } from "@tracecraft/core";
 import {
   choice, cliTarget, codeIds, errorPayload, evalMethods, exemplarRoles, findCriterion, InputError, integer,
@@ -106,6 +108,9 @@ const usage = {
   command: "tracecraft",
   workspace: ["--project <slug>", "--data-dir <path>", "--index-path <file>", "--pretty"],
   commands: [
+    "status",
+    "projects",
+    "config get | set data-dir <path> | unset data-dir",
     "init <project> [--slug <slug>] [--description <text>]",
     "summary [--project <slug>]",
     "annotations <source-id> [--project <slug>] [--format json|markdown]",
@@ -125,6 +130,7 @@ const usage = {
     "code stats | merge-preview <from-id> <to-id> | undo <op-id> | judge-slice <code-id>",
     "criteria list | add <title> | edit <criterion-id> [--title <text>] [--description <text>] [--eval-method code|llm_judge] [--code <id|none>] | delete <criterion-id> | grade <criterion-id> <source-id> <pass|fail|clear> [--note <text>]",
     "annotate <source-id> [--target source|turns:3..6|blocks:4..6|span:<block-id>:<quote> | --quotation <id>] [--codes <id,...>] [--memo <text>] [--field k=v]",
+    "annotate-batch [--project <slug>] [--source <source-id>] (--stdin | --file <json-file>)",
     "quotation trim <quotation-id> --target <target>",
     "quotation show <quotation-id> [--project <slug>] [--blind] [--context <N>]",
     "quotation split <project> <quotation-id> (--offset <n> | --before-block <block-id> | --before-segment <index>) [--coding-policy duplicate|keep_left|keep_right]",
@@ -167,23 +173,41 @@ function splitCsv(values?: string[]): string[] | undefined {
   return values?.flatMap((value) => value.split(",").map((item) => item.trim())).filter(Boolean);
 }
 
-function openStore(values: Args["values"]): WorkspaceStore {
-  const research = [
-    process.env.OneDriveConsumer, process.env.OneDrive, process.env.OneDriveCommercial,
-    path.join(os.homedir(), "Library", "CloudStorage", "OneDrive-Personal"),
-  ].filter((candidate): candidate is string => Boolean(candidate))
-    .map((candidate) => path.join(candidate, "<private-workspace>", "<research-workspace>"))
-    .find((candidate) => fs.statSync(candidate, { throwIfNoEntry: false })?.isDirectory());
-  const defaultRoot = path.resolve(research ?? os.homedir(), "tracecraft-data-collection");
-  const dataRoot = path.resolve(values["data-dir"] ?? process.env.TRACECRAFT_DATA_DIR ?? defaultRoot);
-  const defaultIndex = resolveDefaultIndexPath();
-  const rootKey = createHash("sha256").update(dataRoot).digest("hex").slice(0, 16);
-  const indexPath = values["index-path"] ?? process.env.TRACECRAFT_INDEX_PATH ??
-    (dataRoot === defaultRoot ? defaultIndex : path.join(path.dirname(defaultIndex), `index-${rootKey}.sqlite`));
-  return new WorkspaceStore({ dataRoot, indexPath });
+function compactTargetLocation(target: QuotationTarget, blocks: readonly NormalizedBlock[]): string {
+  const byId = new Map(blocks.map((b, i) => [b.block_id, { b, n: i + 1 }]));
+  const labelBlock = (id: string) => {
+    const entry = byId.get(id);
+    if (!entry) return id;
+    if (typeof entry.b.fields?.page_number === "number") return `p.${entry.b.fields.page_number}`;
+    return `§${entry.n}`;
+  };
+  switch (target.kind) {
+    case "whole_source": return "source";
+    case "pdf_region": return `p.${target.page_number}`;
+    case "text_span": return labelBlock(target.block_id);
+    case "block_range": {
+      const a = labelBlock(target.start_block_id);
+      const b = labelBlock(target.end_block_id);
+      return a === b ? a : `${a}..${b}`;
+    }
+    case "multi_span": {
+      const a = labelBlock(target.segments[0].block_id);
+      const b = labelBlock(target.segments[target.segments.length - 1].block_id);
+      return a === b ? a : `${a}..${b}`;
+    }
+  }
 }
 
-async function command(store: WorkspaceStore, args: Args): Promise<unknown> {
+function openStore(values: Args["values"]): { store: WorkspaceStore; paths: ReturnType<typeof resolveWorkspacePaths> } {
+  const paths = resolveWorkspacePaths({ dataDir: values["data-dir"], indexPath: values["index-path"] });
+  return { store: new WorkspaceStore({ dataRoot: paths.dataRoot, indexPath: paths.indexPath }), paths };
+}
+
+async function command(
+  store: WorkspaceStore,
+  args: Args,
+  paths: ReturnType<typeof resolveWorkspacePaths>,
+): Promise<unknown> {
   const [name, action, first, second, third, ...rest] = args.positionals;
   const v = args.values;
   const project = (sourceId?: string) => projectSlug(store, v.project, sourceId);
@@ -192,6 +216,34 @@ async function command(store: WorkspaceStore, args: Args): Promise<unknown> {
     eval_method: v["eval-method"] ? choice(v["eval-method"], evalMethods, "Evaluation method") : undefined,
   });
   switch (name) {
+    case "status": {
+      const projects = store.listProjects().map((p) => ({
+        slug: p.slug,
+        name: p.name,
+        source_count: store.listSourceMetas(p.slug).length,
+      }));
+      return {
+        data_dir: paths.dataRoot,
+        data_dir_source: paths.source,
+        config_path: paths.configPath,
+        index_path: paths.indexPath,
+        project_count: projects.length,
+        projects,
+      };
+    }
+    case "projects":
+    case "project": {
+      if (name === "project" && action && action !== "list") break;
+      return {
+        data_dir: paths.dataRoot,
+        projects: store.listProjects().map((p) => ({
+          slug: p.slug,
+          name: p.name,
+          source_count: store.listSourceMetas(p.slug).length,
+          updated_at: p.updated_at,
+        })),
+      };
+    }
     case "init":
       return store.initProject(required(action, "Project name"), { slug: v.slug ?? v.project, description: v.description });
     case "summary": {
@@ -441,15 +493,109 @@ async function command(store: WorkspaceStore, args: Args): Promise<unknown> {
       const previous = quote
         ? store.listCodings(slug, source).find((item) => item.quotation_id === quote)
         : undefined;
-      return store.upsertCoding(slug, {
+      const blocks = sourceBlocks(store, slug, source);
+      const res = await store.upsertCoding(slug, {
         source_id: source,
         quotation_id: quote,
-        target: quote ? undefined : cliTarget(required(v.target, "--target"), sourceBlocks(store, slug, source)),
+        target: quote ? undefined : cliTarget(required(v.target, "--target"), blocks),
         code_ids: v.codes
           ? codeIds(store, slug, v.codes.flatMap((item) => item.split(",").map((id) => id.trim())).filter(Boolean))
           : previous?.code_ids ?? [],
         memo: v.memo, fields: v.field ? fields(v.field) : undefined,
       });
+      return {
+        action: res.action,
+        quotation_id: res.quotation.quotation_id,
+        location: compactTargetLocation(res.quotation.target, blocks),
+        ...(res.coexisting_on_target > 0 ? { coexisting_on_target: res.coexisting_on_target } : {}),
+        quotation: { quotation_id: res.quotation.quotation_id, target: res.quotation.target },
+        coding: { coding_id: res.coding.coding_id, code_ids: res.coding.code_ids, memo: res.coding.memo },
+      };
+    }
+    case "annotate-batch": {
+      const raw = v.file
+        ? fs.readFileSync(v.file, "utf8")
+        : v.stdin
+          ? fs.readFileSync(0, "utf8")
+          : (() => { throw new InputError("Supply --stdin or --file <json> for annotate-batch."); })();
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(raw);
+      } catch (err) {
+        throw new InputError(`Invalid JSON for annotate-batch: ${err instanceof Error ? err.message : String(err)}`);
+      }
+      if (!Array.isArray(parsed) || parsed.length === 0) {
+        throw new InputError("annotate-batch expects a non-empty JSON array.");
+      }
+      const defaultSource = v.source ?? action;
+      const firstObj = object(parsed[0], "Annotate batch item");
+      const firstSource = typeof firstObj.source_id === "string" && firstObj.source_id ? firstObj.source_id : defaultSource;
+      const slug = project(firstSource);
+      const blockCache = new Map<string, NormalizedBlock[]>();
+      const getBlocks = (sourceId: string) => {
+        let b = blockCache.get(sourceId);
+        if (!b) { b = sourceBlocks(store, slug, sourceId); blockCache.set(sourceId, b); }
+        return b;
+      };
+      const reqs: UpsertCodingRequest[] = [];
+      const sourceSet = new Set<string>();
+      for (const entry of parsed) {
+        const item = object(entry, "Annotate batch item");
+        const sourceId = required(
+          typeof item.source_id === "string" && item.source_id ? item.source_id : defaultSource,
+          "source_id (or --source)",
+        );
+        sourceSet.add(sourceId);
+        const quoteId = typeof item.quotation_id === "string" && item.quotation_id ? item.quotation_id : undefined;
+        if (quoteId && !store.listQuotations(slug, sourceId).some((q) => q.quotation_id === quoteId)) {
+          throw new InputError(`Quotation not found on Source ${sourceId}: ${quoteId}`, 404);
+        }
+        const previous = quoteId
+          ? store.listCodings(slug, sourceId).find((c) => c.quotation_id === quoteId)
+          : undefined;
+        const blocks = getBlocks(sourceId);
+        let target: QuotationTarget | undefined;
+        if (!quoteId) {
+          if (typeof item.target === "string") target = cliTarget(item.target, blocks);
+          else if (item.target && typeof item.target === "object") target = item.target as QuotationTarget;
+          else throw new InputError("Each annotate-batch item requires target or quotation_id.");
+        }
+        const rawCodes = Array.isArray(item.codes)
+          ? item.codes.map((c) => String(c).trim()).filter(Boolean)
+          : Array.isArray(item.code_ids)
+            ? item.code_ids.map((c) => String(c).trim()).filter(Boolean)
+            : undefined;
+        reqs.push({
+          source_id: sourceId,
+          quotation_id: quoteId,
+          target,
+          code_ids: rawCodes ? codeIds(store, slug, rawCodes) : previous?.code_ids ?? [],
+          memo: typeof item.memo === "string" ? item.memo : undefined,
+          fields: item.fields && typeof item.fields === "object" ? item.fields as OpenFields : undefined,
+        });
+      }
+      const results = await store.upsertCodingsBatch(slug, reqs);
+      const multiSource = sourceSet.size > 1;
+      let created = 0, updated = 0, coexistingTargets = 0;
+      const items = results.map((res) => {
+        if (res.action === "created") created++; else updated++;
+        if (res.coexisting_on_target > 0) coexistingTargets++;
+        return {
+          ...(multiSource ? { source_id: res.quotation.source_id } : {}),
+          quotation_id: res.quotation.quotation_id,
+          action: res.action,
+          location: compactTargetLocation(res.quotation.target, getBlocks(res.quotation.source_id)),
+          ...(res.coexisting_on_target > 0 ? { coexisting_on_target: res.coexisting_on_target } : {}),
+        };
+      });
+      return {
+        project_slug: slug,
+        ...(!multiSource && firstSource ? { source_id: firstSource } : {}),
+        created,
+        updated,
+        ...(coexistingTargets > 0 ? { coexisting_targets: coexistingTargets } : {}),
+        items,
+      };
     }
     case "quotation": {
       if (action === "show") {
@@ -704,7 +850,42 @@ async function main(): Promise<void> {
     output(process.stdout, usage, v.pretty);
     return;
   }
-  const store = openStore(v);
+  if (args.positionals[0] === "config") {
+    const sub = args.positionals[1] ?? "get";
+    const key = args.positionals[2];
+    const val = args.positionals[3];
+    if (sub === "get") {
+      const paths = resolveWorkspacePaths({ dataDir: v["data-dir"], indexPath: v["index-path"] });
+      output(process.stdout, {
+        config_path: paths.configPath,
+        config: readUserConfig(paths.configPath),
+        effective: { data_dir: paths.dataRoot, data_dir_source: paths.source, index_path: paths.indexPath },
+      }, v.pretty);
+      return;
+    }
+    if (sub === "set") {
+      if (key !== "data-dir" && key !== "data_dir") throw new InputError("Supported config key: data-dir.");
+      const saved = writeUserConfig({ data_dir: required(val, "data-dir path") });
+      const paths = resolveWorkspacePaths({ dataDir: v["data-dir"], indexPath: v["index-path"], configPath: saved.config_path });
+      output(process.stdout, {
+        ...saved,
+        effective: { data_dir: paths.dataRoot, data_dir_source: paths.source, index_path: paths.indexPath },
+      }, v.pretty);
+      return;
+    }
+    if (sub === "unset") {
+      if (key !== "data-dir" && key !== "data_dir") throw new InputError("Supported config key: data-dir.");
+      const saved = writeUserConfig({ data_dir: null });
+      const paths = resolveWorkspacePaths({ dataDir: v["data-dir"], indexPath: v["index-path"], configPath: saved.config_path });
+      output(process.stdout, {
+        ...saved,
+        effective: { data_dir: paths.dataRoot, data_dir_source: paths.source, index_path: paths.indexPath },
+      }, v.pretty);
+      return;
+    }
+    throw new InputError("Use: config get | set data-dir <path> | unset data-dir.");
+  }
+  const { store, paths } = openStore(v);
   if (args.positionals[0] === "serve") {
     try {
       const port = integer(v.port ?? 4318, "--port");
@@ -757,7 +938,7 @@ async function main(): Promise<void> {
     return;
   }
   try {
-    const res = await command(store, args);
+    const res = await command(store, args, paths);
     if (typeof res === "string") {
       process.stdout.write(res.endsWith("\n") ? res : res + "\n");
     } else {
