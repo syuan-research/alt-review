@@ -685,10 +685,14 @@ it("binds region evidence to the original and guards snapshot approval, Undo and
     expect(store.listExemplars("study")).toEqual([key]);
     expect(store.listCodings("study")).toEqual([coding]);
     const result = await responseJson(await request("export-qdpx", { response: "json" }));
-    expect(result.report.unexported).toMatchObject([{ quotation_id: qid, reason: "pdf_region_unsupported" }]);
-    expect(result.report.memo_relinked).toMatchObject([{ quotation_id: qid }]);
+    expect(result.report.unexported).toEqual([]);
+    expect(result.report.complete).toMatchObject([{ quotation_id: qid }]);
     const zip = await JSZip.loadAsync(Buffer.from(result.content_base64, "base64"));
-    expect((await Promise.all(zip.file(/\.txt$/).map(f => f.async("string")))).join(" ")).toContain(input.memo);
+    const qde = await zip.file("project.qde")!.async("string");
+    expect(qde).toContain('<PDFSelection ');
+    expect(qde).toContain('page="1" firstX="12" firstY="36" secondX="182" secondY="116"');
+    expect(qde.indexOf("<PDFSelection")).toBeLessThan(qde.indexOf("<Representation"));
+    expect(qde).toContain(input.memo);
 
     await fs.writeFile(file, syntheticPdf({ blankMiddle: true, shift: 4 }));
     const next = await responseJson(await request("import", { path: file, target_source_id: meta.source_id, update_policy: "fork_migrate" }));
@@ -697,6 +701,9 @@ it("binds region evidence to the original and guards snapshot approval, Undo and
     const lost = read();
     expect(lost.evidence?.completeness).toBe("unmatched");
     expect((await command("quotation", "show", lost.quotation_id, "--blind")).matched).toBe(false);
+    const lostExport = await responseJson(await request("export-qdpx", { response: "json" }));
+    expect(lostExport.report.unexported).toMatchObject([{ quotation_id: lost.quotation_id, reason: "unresolved_anchor" }]);
+    expect(lostExport.report.memo_relinked).toMatchObject([{ quotation_id: lost.quotation_id }]);
     const { snapshot_id } = await store.saveSnapshot("study", { name: "Needs review" });
     const patch = (body: object) => fetch(url + "quotations/" + lost.quotation_id + "/target", {
       method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
@@ -760,4 +767,55 @@ it("serves verified single PDF byte ranges, handles cancellation and serves modu
     }
     await fs.writeFile(store.getArchivedSourceFile("study", meta.source_id), "different original");
     expect((await fetch(original, { headers: { range: "bytes=0-5" } })).status).toBe(409);
+  }));
+
+it("exports pdf_region as REFI PDFSelection using inherited MediaBox offset and outward rounding before Representation", async () =>
+  workspace(async ({ root, request, store }) => {
+    // Inherited MediaBox [10 20 622 812] on /Pages, page CropBox [46 92 586 740] -> offset (36, 72)
+    const content = "BT /F1 12 Tf 72 600 Td (Inherited MediaBox sample text) Tj ET";
+    const objs = [
+      "<< /Type /Catalog /Pages 2 0 R >>",
+      "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [10 20 622 812] >>",
+      "<< /Type /Page /Parent 2 0 R /CropBox [46 92 586 740] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+      "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+      `<< /Length ${Buffer.byteLength(content)} >>\nstream\n${content}\nendstream`,
+    ];
+    let pdf = "%PDF-1.4\n";
+    const offsets: number[] = [0];
+    objs.forEach((body, idx) => {
+      offsets.push(Buffer.byteLength(pdf));
+      pdf += `${idx + 1} 0 obj\n${body}\nendobj\n`;
+    });
+    const xref = Buffer.byteLength(pdf);
+    pdf += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`;
+    for (let i = 1; i <= objs.length; i++) pdf += String(offsets[i]).padStart(10, "0") + " 00000 n \n";
+    pdf += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+
+    const file = path.join(root, "inherited-mediabox.pdf");
+    await fs.writeFile(file, Buffer.from(pdf, "ascii"));
+    const { meta } = await responseJson(await request("import", { path: file }));
+    const code = await store.addCode("study", { name: "FigureBox" });
+    const rect_pt = { x: 10.25, y: 5.4, width: 100.3, height: 50.2 };
+    const { quotation } = await store.upsertCoding("study", {
+      source_id: meta.source_id,
+      code_ids: [code.code_id],
+      memo: "Cropped figure note",
+      target: {
+        kind: "pdf_region",
+        page_number: 1,
+        block_id: "page-1",
+        raw_sha256: meta.raw_ref.sha256,
+        rect_pt,
+        excerpt: "Figure 1",
+      },
+    });
+    const res = await responseJson(await request("export-qdpx", { response: "json" }));
+    expect(res.report.unexported).toEqual([]);
+    expect(res.report.complete).toMatchObject([{ quotation_id: quotation.quotation_id }]);
+    const zip = await JSZip.loadAsync(Buffer.from(res.content_base64, "base64"));
+    const xml = await zip.file("project.qde")!.async("string");
+    // dx = 46 - 10 = 36, dy = 92 - 20 = 72 -> [46.25, 77.4, 146.55, 127.6] -> outward [46, 77, 147, 128]
+    expect(xml).toContain('page="0" firstX="46" firstY="77" secondX="147" secondY="128" name="Figure 1"');
+    expect(xml.indexOf("<PDFSelection")).toBeLessThan(xml.indexOf("<Representation"));
+    expect(xml).toContain("<Description>Cropped figure note</Description>");
   }));

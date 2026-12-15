@@ -2,12 +2,14 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { Readable } from "node:stream";
 import JSZip from "jszip";
+import { PDFDocument, PDFName, PDFNumber } from "pdf-lib";
 import { StoreError } from "./errors.js";
 import { quotedIds } from "./memos.js";
+import type { PdfLayout } from "./pdf-layout.js";
 import { resolveQuotationEvidence } from "./quotation-evidence.js";
 import { codeGuid, codesByGuid, description, element, refiCodes, refiGuid, xmlText, XML_HEADER } from "./refi-codebook.js";
 import type { WorkspaceStore } from "./store.js";
-import type { NormalizedBlock, SourceMeta } from "./types.js";
+import type { NormalizedBlock, PdfRegionTarget, SourceMeta } from "./types.js";
 
 export interface ExportQdpxOptions {
   source_ids?: string[];
@@ -21,7 +23,7 @@ interface QuotationRef {
 }
 
 interface UnexportedQuotation extends QuotationRef {
-  reason: "unresolved_anchor" | "no_text_selection" | "pdf_region_unsupported";
+  reason: "unresolved_anchor" | "no_text_selection" | "pdf_region_unavailable" | "pdf_region_unsupported";
   missing_excerpts?: string[];
   skipped_block_ids?: string[];
 }
@@ -84,15 +86,18 @@ async function verifiedOriginal(store: WorkspaceStore, project: string, source: 
     for await (const chunk of fs.createReadStream(path)) hash.update(chunk);
     if (hash.digest("hex") === expected) {
       report.originals.push({ source_id, status: "ok" });
-      return async function* () {
-        const digest = createHash("sha256");
-        for await (const chunk of fs.createReadStream(path)) {
-          digest.update(chunk);
-          yield chunk as Buffer;
-        }
-        if (digest.digest("hex") !== expected) {
-          throw new StoreError("CONFLICT", "Original changed during export: " + source_id);
-        }
+      return {
+        path,
+        stream: async function* () {
+          const digest = createHash("sha256");
+          for await (const chunk of fs.createReadStream(path)) {
+            digest.update(chunk);
+            yield chunk as Buffer;
+          }
+          if (digest.digest("hex") !== expected) {
+            throw new StoreError("CONFLICT", "Original changed during export: " + source_id);
+          }
+        },
       };
     }
     status = "version_mismatch";
@@ -110,6 +115,50 @@ function codePointLength(text: string) {
   let length = 0;
   for (const _ of text) length++;
   return length;
+}
+
+async function loadPdfRegionProjector(pdfPath: string, layout: PdfLayout | null) {
+  try {
+    const bytes = await fs.promises.readFile(pdfPath);
+    const pdfDoc = await PDFDocument.load(bytes, { ignoreEncryption: true, updateMetadata: false });
+    const pages = pdfDoc.getPages();
+    return (target: PdfRegionTarget) => {
+      const idx = target.page_number - 1;
+      const pdfPage = pages[idx];
+      if (!pdfPage) return undefined;
+      const mediaBox = pdfPage.getMediaBox();
+      const layoutPage = layout?.version === 2 ? layout.pages[idx] : undefined;
+      const rawUserUnit = pdfPage.node.lookupMaybe(PDFName.of("UserUnit"), PDFNumber)?.asNumber();
+      const userUnit = layoutPage?.user_unit ?? (rawUserUnit && rawUserUnit > 0 ? rawUserUnit : 1);
+      let viewX0: number;
+      let viewY0: number;
+      if (layoutPage?.view_box && layoutPage.view_box.length === 4) {
+        viewX0 = layoutPage.view_box[0];
+        viewY0 = layoutPage.view_box[1];
+      } else {
+        const crop = pdfPage.getCropBox();
+        viewX0 = Math.max(mediaBox.x, crop.x);
+        viewY0 = Math.max(mediaBox.y, crop.y);
+      }
+      const dx = (viewX0 - mediaBox.x) * userUnit;
+      const dy = (viewY0 - mediaBox.y) * userUnit;
+      const mediaW = Math.ceil(mediaBox.width * userUnit);
+      const mediaH = Math.ceil(mediaBox.height * userUnit);
+      const x0 = dx + target.rect_pt.x;
+      const y0 = dy + target.rect_pt.y;
+      const x1 = x0 + target.rect_pt.width;
+      const y1 = y0 + target.rect_pt.height;
+      const clamp = (value: number, limit: number) => Math.max(0, Math.min(limit, value));
+      const firstX = clamp(Math.floor(x0), mediaW);
+      const firstY = clamp(Math.floor(y0), mediaH);
+      const secondX = clamp(Math.ceil(x1), mediaW);
+      const secondY = clamp(Math.ceil(y1), mediaH);
+      if (secondX <= firstX || secondY <= firstY) return undefined;
+      return { page: idx, firstX, firstY, secondX, secondY };
+    };
+  } catch {
+    return undefined;
+  }
 }
 
 /** REFI counts Unicode code points in the emitted file. Stored spans address UTF-16. */
@@ -278,10 +327,18 @@ async function projectQdpx(
     const projection = textProjection(blocks, newline, source.harness);
     const attrs = { guid, name: source.title, creatingUser: researcher };
     const selections: string[] = [];
+    const pdfSelections: string[] = [];
     const sourceCodings: string[] = [];
     const sourceNotes: string[] = [];
+    const sourceQuotes = quotesBySource.get(id) ?? [];
+    let pdfRegionProjector: Awaited<ReturnType<typeof loadPdfRegionProjector>> | undefined;
+    if (source.harness === "pdf" && archived && sourceQuotes.some((q) => q.target.kind === "pdf_region")) {
+      let layout: PdfLayout | null = null;
+      try { layout = store.getSourcePdfLayout(project, id); } catch { /* fall back to pdf-lib CropBox */ }
+      pdfRegionProjector = await loadPdfRegionProjector(archived.path, layout);
+    }
 
-    for (const quote of quotesBySource.get(id) ?? []) {
+    for (const quote of sourceQuotes) {
       const coding = codingByQuote.get(quote.quotation_id);
       const refCodes = coding?.code_ids.flatMap((code) => codeRefs.get(code) ?? []) ?? [];
       if (selectedCodes && !refCodes.length) continue;
@@ -320,7 +377,33 @@ async function projectQdpx(
         }
       };
       if (quote.target.kind === "pdf_region") {
-        omit({ ...ref, reason: "pdf_region_unsupported" }, false);
+        if (!evidence.matched || quote.target.raw_sha256.toLowerCase() !== source.raw_ref?.sha256?.toLowerCase()) {
+          omit({ ...ref, reason: "unresolved_anchor" }, false);
+          continue;
+        }
+        const bounds = source.harness === "pdf" && archived && pdfRegionProjector
+          ? pdfRegionProjector(quote.target)
+          : undefined;
+        if (!bounds) {
+          omit({ ...ref, reason: "pdf_region_unavailable" }, false);
+          continue;
+        }
+        const selection = refiGuid("pdf-selection", qid);
+        const refs = annotationNotes(true).join("");
+        pdfSelections.push(element("PDFSelection", {
+          guid: selection,
+          page: bounds.page,
+          firstX: bounds.firstX,
+          firstY: bounds.firstY,
+          secondX: bounds.secondX,
+          secondY: bounds.secondY,
+          name: quote.target.excerpt || undefined,
+          creatingUser: researcher,
+          creationDateTime: quote.created_at,
+          modifiedDateTime: quote.updated_at,
+        }, description(coding?.memo) + elementCodings(selection) + refs));
+        report.selection_count++;
+        report.complete.push(ref);
         continue;
       }
       if (!evidence.matched) {
@@ -365,12 +448,12 @@ async function projectQdpx(
       const representation = projection.content ? element("Representation", {
         guid: refiGuid("pdf-text", id), name: source.title, plainTextPath: plainText(),
       }, selections.join("")) : "";
-      sourceXml.push(element("PDFSource", { ...attrs, path: file(guid + ".pdf", archived) },
-        representation + annotations));
+      sourceXml.push(element("PDFSource", { ...attrs, path: file(guid + ".pdf", archived.stream) },
+        pdfSelections.join("") + representation + annotations));
     } else {
       sourceXml.push(element("TextSource", {
         ...attrs, plainTextPath: plainText(),
-        richTextPath: source.harness === "docx" && archived ? file(guid + ".docx", archived) : undefined,
+        richTextPath: source.harness === "docx" && archived ? file(guid + ".docx", archived.stream) : undefined,
       }, selections.join("") + annotations));
     }
     const group = typeof source.fields.group === "string" ? source.fields.group.trim() : "";
