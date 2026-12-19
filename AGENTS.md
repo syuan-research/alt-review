@@ -11,10 +11,11 @@ Repository-facing instructions for coding agents contributing to Alt Review (pub
 
 ## Source Boundaries
 
-- `packages/core/` (`@alt-review/core`): durable plain-file `WorkspaceStore` (YAML / JSON / JSONL under `<dataRoot>/projects/<slug>/`), 3-level Quotation anchoring, QDA `snapshots/`, `buildTurnOutline`, and local rebuildable `node:sqlite` FTS5 + P90 index.
-- `packages/adapters/` (`@alt-review/adapters`): lossless two-stage multi-harness adapters (`alt-theory`, `codex`, `agy`, `zcode`, `markdown`, `generic-jsonl`), `compactMeta` stripping, and optional SHA-256 `raw-library/` archiving.
-- `packages/cli/` (`@alt-review/cli`): compact-JSON `alt-review` CLI and local HTTP server (`serve`) hosting `packages/web/dist`.
-- `packages/web/` (`@alt-review/web`): React + Vite local annotation workbench (`styles.css` tokens + `TurnStream` / `RightRail` / `CoupledNavPair` / `InlinePopovers` + Playwright E2E in `packages/web/e2e/run-e2e.mjs`).
+- `packages/core/` (`@alt-review/core`): durable plain-file `WorkspaceStore` (YAML / JSON / JSONL under `<dataRoot>/projects/<slug>/`), 4-kind Quotation anchoring (`whole_source | block_range | text_span | multi_span`) plus `pdf_region` targets, PDF reflow/evidence projection, analytical Memos, Reading Rounds, REFI-QDA `.qdc`/`.qdpx` exchange, QDA `snapshots/`, offline HTML export, `buildTurnOutline`, and local rebuildable `node:sqlite` FTS5 + P90 index.
+- `packages/adapters/` (`@alt-review/adapters`): lossless two-stage adapters for local coding-agent transcripts (`alt-theory`, `codex` with lineage grouping & `archived_sessions`, `agy`, `zcode`, `generic-jsonl`) and everyday documents (`markdown`, `docx`, `plainText`, `pdf` with `band-v2` layout & scanned-page detection), `compactMeta` stripping, optional SHA-256 `raw-library/` archiving, and worker-isolated local session discovery/search.
+- `packages/cli/` (`@alt-review/cli`): compact-JSON `alt-review` CLI, local HTTP server (`serve`) hosting `packages/web/dist`, and local Agent bridge (`alt-theory` HTTP/SSE + `codex` app-server).
+- `packages/desktop/` (`@alt-review/desktop`): Electron shell running `WorkspaceStore` and `createAltReviewServer` in-process, trusted-origin native IPC bridge, packaged zero-Node CLI wrappers, and local Agent Skill integration (`local-integration.cjs`).
+- `packages/web/` (`@alt-review/web`): EN/ZH bilingual React + Vite local review and QDA workbench (`styles.css` tokens, `i18n/{zh,en}.ts`, persistent `ActivitySpine`, `PdfSlimBar`, `SourceActionsMenu`, `TurnStream`, `PdfOriginalReader` / `PdfReflowReader`, `DualTraceReader`, `AnalysisSheet`, `CodeOrganizeWorkbench`, `MemoWorkspace`, `RightRail`, `ImportDialog`, plus Playwright E2E in `packages/web/e2e/run-e2e.mjs`).
 - `skills/alt-review/SKILL.md`: companion Agent Skill for external Coding Agents.
 - `development/architecture/`: implemented system map and module behavior contracts (facts verifiable in code only; proposed plans stay outside this repository).
 
@@ -34,6 +35,8 @@ For frontend changes, also run the Playwright E2E suite after `pnpm build`:
 ```bash
 node packages/web/e2e/run-e2e.mjs
 ```
+
+For desktop packaging changes, also verify the packaged desktop and embedded-Node CLI smoke test (`scripts/smoke-packaged.mjs`).
 
 ## Safety, Privacy, and Anti-Drift Discipline
 

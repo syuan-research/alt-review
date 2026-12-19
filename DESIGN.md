@@ -1,11 +1,11 @@
 # DESIGN.md — Alt Review v0.1 Neutral Consistency Baseline (Temporary)
 
-> **Status:** Temporary internal-consistency baseline extracted from shipped v0.1 (`packages/web/src/styles.css`).  
-> **Scope boundary:** This file exists solely to prevent CSS/token/typography drift during `v0.1.x` and `v0.2` engineering. **No final aesthetic direction has been locked yet.** A dedicated visual-polish round may replace the visual styling cleanly at any time.
+> **Status:** Temporary neutral consistency baseline (`packages/web/src/styles.css`), updated for the `ActivitySpine` + `PdfSlimBar` shell layout.  
+> **Scope boundary:** This file prevents CSS/token/typography drift and locks rendering performance guardrails until a dedicated visual redesign round replaces the aesthetic styling cleanly.
 
-## 1. Visual Hierarchy & Layout Invariants (Locked for v0.1)
+## 1. Visual Hierarchy & Layout Invariants
 
-- **Zero permanent top bar:** Full-height shell (`100vh`) with 3 collapsible side rails (left col 1: Sources + Turn Outline; left col 2: Flat Code Tree; right col: Focus Margin / EvalGen Criteria / All & Batch Inbox), edge resize-and-fold handles collapsing to `28px` vertical strips, and a quiet top-right floating pill bar.
+- **Zero permanent top bar:** Full-height shell (`100vh`) with a persistent `44px` far-left `ActivitySpine`, collapsible side rails (left col 1: Sources + Turn Outline; left col 2: Code Tree; right col: Margin / Criteria / Staging / Memo / Agent), edge resize-and-fold handles collapsing to `28px` vertical strips, `0px` top bar for Markdown/conversation reading, and a collapsible `32px` icon-first `PdfSlimBar` mounted only for PDF sources.
 - **Flat prose reading stream:** No nested cards inside the main transcript stream. Keep content readable on `--canvas` (`#f8f8f9`); distinguish user turns with `--user-ground` (`#f1f1f3`) and focused turn with a subtle local cue (never heavy full-block dark highlight that fights user/assistant role distinction).
 - **Strict left alignment & right-aligned telemetry:** Role labels (`用户 #1`, `助手 #2`) and prose share the exact same x-axis (multi-select checkbox sits in the left gutter); duration/token telemetry (`9.2s · 185 tok`) aligns on the right.
 - **AI layer zero-footprint when OFF:** When AI suggestions are disabled, render zero AI placeholders, badges, or empty rails. When enabled, use muted pale blue (`--ai-ground: #eff4fa`, `--ai-border: #d7e3f0`, `--ai-ink: #35567b`) with no dashed vertical bar and no redundant internal IDs.
