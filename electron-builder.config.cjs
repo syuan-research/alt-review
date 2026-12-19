@@ -53,24 +53,9 @@ module.exports = {
   ],
   asar: true,
   npmRebuild: false,
-  artifactName: "Alt-Review-${version}-${os}-${arch}.${ext}",
   win: {
     icon: path.join(root, "packages", "desktop", "assets", "icon.ico"),
-    target: [
-      { target: "nsis", arch: ["x64"] },
-      { target: "zip", arch: ["x64"] },
-    ],
-  },
-  nsis: {
-    oneClick: false,
-    perMachine: false,
-    allowElevation: false,
-    allowToChangeInstallationDirectory: true,
-    createDesktopShortcut: true,
-    createStartMenuShortcut: true,
-    shortcutName: "Alt Review",
-    deleteAppDataOnUninstall: false,
-    runAfterFinish: true,
+    target: [{ target: "dir", arch: ["x64"] }],
   },
   mac: {
     icon: path.join(root, "packages", "desktop", "assets", "icon.icns"),
@@ -78,13 +63,7 @@ module.exports = {
     category: "public.app-category.education",
     hardenedRuntime: false,
     gatekeeperAssess: false,
-    target: [
-      { target: "dmg", arch: ["arm64"] },
-      { target: "zip", arch: ["arm64"] },
-    ],
-  },
-  dmg: {
-    title: "Alt Review ${version}",
+    target: [{ target: "dir", arch: ["arm64"] }],
   },
   afterPack: async (context) => {
     const resourcesDir =

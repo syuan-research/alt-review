@@ -95,9 +95,11 @@ function canRunLocalIntegration() {
 function getIntegrationOptions() {
   const layout = resolveRuntimeLayout();
   return {
+    platform: process.platform,
     appExecutable: process.execPath,
     cliMain: layout.cliMain,
     skillSource: layout.skillSource,
+    resourcesPath: process.resourcesPath,
     version: app.getVersion(),
   };
 }
@@ -561,6 +563,36 @@ function registerIpcHandlers() {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
   });
+
+  ipcMain.handle("ar:listSkillDestinations", (event) => {
+    if (!isTrustedOrigin(event)) return [];
+    try {
+      return localIntegration.listSkillDestinations(undefined, getIntegrationOptions());
+    } catch (err) {
+      return { error: err instanceof Error ? err.message : String(err) };
+    }
+  });
+
+  ipcMain.handle("ar:installSkillDestination", (event, id) => {
+    if (!isTrustedOrigin(event)) return { ok: false, error: "Untrusted origin" };
+    if (!["agents", "claude", "codex", "gemini"].includes(id)) {
+      return { ok: false, error: "Unknown skill destination" };
+    }
+    if (!canRunLocalIntegration()) {
+      return {
+        ok: false,
+        error: uiText(
+          "仅在已打包安装的 Alt Review 中可用。",
+          "Only available in an installed packaged build of Alt Review.",
+        ),
+      };
+    }
+    try {
+      return localIntegration.installSkillDestination(getIntegrationOptions(), id);
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  });
 }
 
 function createWindow(port) {
@@ -642,7 +674,7 @@ function createWindow(port) {
       try {
         const result = await mainWindow.webContents.executeJavaScript(`
           (async () => {
-            const bridgeOk = Boolean(window.altReviewDesktop && window.altReviewDesktop.isDesktop === true && typeof window.altReviewDesktop.getPathForFile === "function");
+            const bridgeOk = Boolean(window.altReviewDesktop && window.altReviewDesktop.isDesktop === true && typeof window.altReviewDesktop.getPathForFile === "function" && typeof window.altReviewDesktop.listSkillDestinations === "function" && typeof window.altReviewDesktop.installSkillDestination === "function");
             const res = await fetch("/api/projects");
             return { bridgeOk, status: res.status, title: document.title };
           })()

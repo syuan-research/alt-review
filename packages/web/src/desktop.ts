@@ -1,3 +1,42 @@
+export interface SkillDestinationStatus {
+  id: string;
+  label: string;
+  path: string;
+  file?: string;
+  installed: boolean;
+  linked: boolean;
+  status: "installed" | "missing" | "linked";
+  matchesSource?: boolean | null;
+}
+
+export interface IntegrationCliStatus {
+  path: string;
+  invocation: string;
+  exists: boolean;
+}
+
+export interface IntegrationStatus {
+  platform?: string;
+  homeDir?: string;
+  binDir?: string;
+  cli?: IntegrationCliStatus;
+  skills?: SkillDestinationStatus[];
+  installed?: boolean;
+  error?: string;
+  skillSourceError?: string;
+  [key: string]: unknown;
+}
+
+export interface IntegrationActionResult {
+  ok?: boolean;
+  error?: string;
+  changed?: string[];
+  unchanged?: string[];
+  skipped?: Array<{ target?: string; reason?: string } | string>;
+  errors?: Array<{ target?: string; message?: string } | string>;
+  [key: string]: unknown;
+}
+
 export interface AltReviewDesktopBridge {
   isDesktop: true;
   writeClipboardImage?: (base64: string) => Promise<boolean>;
@@ -9,6 +48,10 @@ export interface AltReviewDesktopBridge {
   openPath?: (targetPath: string) => Promise<{ ok: boolean; revealedOnly?: boolean; error?: string }>;
   openInEditor?: (targetPath: string) => Promise<{ ok: boolean; error?: string }>;
   openExternal: (url: string) => Promise<boolean>;
+  getIntegrationStatus?: () => Promise<IntegrationStatus | null>;
+  installLocalIntegration?: () => Promise<IntegrationActionResult | null>;
+  listSkillDestinations?: () => Promise<SkillDestinationStatus[] | { error?: string }>;
+  installSkillDestination?: (id: string) => Promise<IntegrationActionResult | null>;
 }
 
 declare global {

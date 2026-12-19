@@ -5,6 +5,8 @@ description: Discover Alt Review projects, import local agent sessions or docume
 
 # Alt Review
 
+**CLI command:** `alt-review`
+
 Follow the four-stage CLI flow: **Orient -> Read -> Write -> Maintain**. Every command outputs JSON to stdout (except `--format markdown` or plain `--reflow`). Never scan Alt Review project directories or read `project.yaml` manually when CLI commands answer directly.
 
 ## 1. Orient (1 Call Each)

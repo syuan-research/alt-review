@@ -24,4 +24,6 @@ contextBridge.exposeInMainWorld("altReviewDesktop", {
   openExternal: (url) => ipcRenderer.invoke("tc:openExternal", url),
   getIntegrationStatus: () => ipcRenderer.invoke("ar:getIntegrationStatus"),
   installLocalIntegration: () => ipcRenderer.invoke("ar:installLocalIntegration"),
+  listSkillDestinations: () => ipcRenderer.invoke("ar:listSkillDestinations"),
+  installSkillDestination: (id) => ipcRenderer.invoke("ar:installSkillDestination", id),
 });

@@ -5,12 +5,13 @@
  *
  * Creates user-scoped, admin-free wrappers in <home>/.local/bin that launch the
  * packaged Alt Review Electron executable with ELECTRON_RUN_AS_NODE=1 (no
- * external Node.js required), and mirrors the bundled Agent Skill into
- * <home>/.agents/skills/alt-review/SKILL.md.
+ * external Node.js required), and installs the bundled Agent Skill into the
+ * Agent harness skill directories with the real runtime CLI command baked in.
  *
- * Every side effect is injectable via options (homeDir, platform, pathAdapter)
- * so unit tests can exercise the full flow without touching the real user home
- * directory, user PATH registry value, or developer skill junctions.
+ * Every side effect is injectable via options (homeDir, platform, pathAdapter,
+ * appExecutable, resourcesPath, skillSource) so unit tests can exercise the
+ * full flow without touching the real user home directory, user PATH registry
+ * value, or developer skill junctions.
  */
 
 const { execFileSync } = require("node:child_process");
@@ -20,6 +21,14 @@ const path = require("node:path");
 
 const WRAPPER_MARKER = "managed-by=alt-review-desktop";
 const PATH_ENTRY = "%USERPROFILE%\\.local\\bin";
+const SKILL_NAME = "alt-review";
+const SKILL_COMMAND_ANCHOR = "**CLI command:** `alt-review`";
+const SKILL_DESTINATIONS = [
+  { id: "agents", folder: ".agents", label: "~/.agents/skills" },
+  { id: "claude", folder: ".claude", label: "Claude Code" },
+  { id: "codex", folder: ".codex", label: "Codex" },
+  { id: "gemini", folder: ".gemini", label: "Gemini CLI" },
+];
 
 function resolveIntegrationHome(options = {}) {
   if (options.homeDir) return path.resolve(options.homeDir);
@@ -155,15 +164,57 @@ function inspectWrapperFile(filePath) {
   return { path: filePath, exists: true, isSymlink: false, managed: content.includes(WRAPPER_MARKER) };
 }
 
-function inspectSkillTarget(skillFile, skillSource) {
+function resolveResourcesPath(options, platform, appExecutable) {
+  if (options.resourcesPath) return path.resolve(options.resourcesPath);
+  if (platform === "darwin" && appExecutable) {
+    return path.resolve(path.dirname(appExecutable), "..", "Resources");
+  }
+  return typeof process.resourcesPath === "string" && process.resourcesPath ? process.resourcesPath : "";
+}
+
+function resolveCliCommand(options = {}) {
+  const platform = options.platform || process.platform;
+  const appExecutable = options.appExecutable || options.execPath || process.execPath;
+  if (options.packaged === false) return "alt-review";
+  if (platform === "win32") return path.join(path.dirname(appExecutable), "alt-review.cmd");
+  const resourcesPath = resolveResourcesPath(options, platform, appExecutable);
+  return path.join(resourcesPath, "bin", "alt-review");
+}
+
+function quoteSkillInvocation(command, platform) {
+  return "'" + String(command).replaceAll("'", platform === "win32" ? "''" : "'\\''") + "'";
+}
+
+function skillInvocationFor(options = {}) {
+  if (typeof options.invocation === "string" && options.invocation.trim()) return options.invocation.trim();
+  const platform = options.platform || process.platform;
+  const command = resolveCliCommand(options);
+  if (options.packaged === false) return command;
+  const quoted = quoteSkillInvocation(command, platform);
+  return platform === "win32" ? "& " + quoted : quoted;
+}
+
+function renderSkillContent(sourceContent, invocation) {
+  if (!String(sourceContent).includes(SKILL_COMMAND_ANCHOR)) {
+    throw new Error("The bundled skill is missing its CLI command anchor.");
+  }
+  return String(sourceContent).replace(
+    SKILL_COMMAND_ANCHOR,
+    () => "**CLI command:** `" + invocation + "`",
+  );
+}
+
+function inspectSkillTarget(skillFile, skillSource, expectedContent) {
   const dir = path.dirname(skillFile);
   const info = {
     dir,
     file: skillFile,
     dirExists: false,
     dirIsSymlink: false,
+    dirIsDirectory: false,
     exists: false,
     isSymlink: false,
+    isFile: false,
     matchesSource: null,
     sourceExists: false,
   };
@@ -171,6 +222,7 @@ function inspectSkillTarget(skillFile, skillSource) {
     const stat = fs.lstatSync(dir);
     info.dirExists = true;
     info.dirIsSymlink = stat.isSymbolicLink();
+    info.dirIsDirectory = stat.isDirectory();
   } catch {
     // missing target directory is expected before first install
   }
@@ -178,26 +230,76 @@ function inspectSkillTarget(skillFile, skillSource) {
     const stat = fs.lstatSync(skillFile);
     info.exists = true;
     info.isSymlink = stat.isSymbolicLink();
+    info.isFile = stat.isFile();
   } catch {
     // missing skill file is expected before first install
   }
   if (skillSource) {
     info.sourceExists = fs.existsSync(skillSource);
-    if (info.sourceExists && info.exists && !info.isSymlink) {
-      try {
-        info.matchesSource = fs.readFileSync(skillFile, "utf8") === fs.readFileSync(skillSource, "utf8");
-      } catch {
-        info.matchesSource = false;
-      }
+  }
+  let expected = null;
+  if (typeof expectedContent === "string") {
+    expected = expectedContent;
+  } else if (skillSource && info.sourceExists) {
+    try {
+      expected = renderSkillContent(fs.readFileSync(skillSource, "utf8"), "alt-review");
+    } catch {
+      expected = null;
+    }
+  }
+  if (expected !== null && info.exists && !info.isSymlink && info.isFile) {
+    try {
+      info.matchesSource = fs.readFileSync(skillFile, "utf8") === expected;
+    } catch {
+      info.matchesSource = false;
     }
   }
   return info;
 }
 
+function expectedSkillContent(options = {}) {
+  if (!options.skillSource || !fs.existsSync(options.skillSource)) return null;
+  return renderSkillContent(fs.readFileSync(options.skillSource, "utf8"), skillInvocationFor(options));
+}
+
+function listSkillDestinations(home, options = {}) {
+  const homeDir = home ? path.resolve(home) : resolveIntegrationHome(options);
+  let expected = null;
+  try {
+    expected = expectedSkillContent(options);
+  } catch {
+    expected = null;
+  }
+  return SKILL_DESTINATIONS.flatMap(({ id, folder, label }) => {
+    const root = path.join(homeDir, folder, "skills");
+    if (id !== "agents") {
+      const rootStat = fs.statSync(root, { throwIfNoEntry: false });
+      if (!rootStat || !rootStat.isDirectory()) return [];
+    }
+    const skillDir = path.join(root, SKILL_NAME);
+    const skillFile = path.join(skillDir, "SKILL.md");
+    const info = inspectSkillTarget(skillFile, options.skillSource, expected);
+    const linked = info.dirIsSymlink || info.isSymlink;
+    const status = linked ? "linked" : info.exists && !info.isSymlink && info.isFile ? "installed" : "missing";
+    return [
+      {
+        id,
+        label,
+        path: skillDir,
+        file: skillFile,
+        ...info,
+        linked,
+        status,
+        installed: status === "installed",
+      },
+    ];
+  });
+}
+
 function integrationPaths(options = {}) {
   const homeDir = resolveIntegrationHome(options);
   const binDir = path.join(homeDir, ".local", "bin");
-  const skillDir = path.join(homeDir, ".agents", "skills", "alt-review");
+  const skillDir = path.join(homeDir, ".agents", "skills", SKILL_NAME);
   return {
     homeDir,
     binDir,
@@ -213,7 +315,28 @@ function getIntegrationStatus(options = {}) {
   const paths = integrationPaths(options);
   const cmd = platform === "win32" ? inspectWrapperFile(paths.cmdPath) : null;
   const sh = inspectWrapperFile(paths.shPath);
-  const skill = inspectSkillTarget(paths.skillFile, options.skillSource);
+  let skillDestinations = [];
+  let skillSourceError = null;
+  try {
+    skillDestinations = listSkillDestinations(paths.homeDir, options);
+    if (options.skillSource && !fs.existsSync(options.skillSource)) {
+      skillSourceError = "Bundled SKILL.md not found: " + options.skillSource;
+    }
+  } catch (error) {
+    skillSourceError = error instanceof Error ? error.message : String(error);
+  }
+  const agentsSkill = skillDestinations.find((item) => item.id === "agents") || null;
+  const skill =
+    agentsSkill ||
+    {
+      ...inspectSkillTarget(paths.skillFile, options.skillSource, null),
+      id: "agents",
+      label: "~/.agents/skills",
+      path: paths.skillDir,
+      linked: false,
+      status: "missing",
+      installed: false,
+    };
   let pathStatus;
   if (platform === "win32") {
     const adapter = options.pathAdapter || createWindowsPathAdapter();
@@ -238,8 +361,13 @@ function getIntegrationStatus(options = {}) {
       note: "Add ~/.local/bin to PATH if your shell does not include it.",
     };
   }
-  const wrappersReady = platform === "win32" ? Boolean(cmd && cmd.exists && cmd.managed && sh.exists && sh.managed) : Boolean(sh.exists && sh.managed);
-  const skillReady = Boolean(skill.exists && !skill.isSymlink && skill.matchesSource !== false);
+  const wrappersReady =
+    platform === "win32"
+      ? Boolean(cmd && cmd.exists && cmd.managed && sh.exists && sh.managed)
+      : Boolean(sh.exists && sh.managed);
+  const skillReady = Boolean(skill && skill.status === "installed" && skill.matchesSource !== false);
+  const cliPath = resolveCliCommand(options);
+  const invocation = skillInvocationFor(options);
   return {
     platform,
     homeDir: paths.homeDir,
@@ -250,7 +378,14 @@ function getIntegrationStatus(options = {}) {
     },
     path: pathStatus,
     skill,
+    skills: skillDestinations,
+    cli: {
+      path: cliPath,
+      invocation,
+      exists: Boolean(cliPath && fs.existsSync(cliPath)),
+    },
     installed: wrappersReady && skillReady,
+    ...(skillSourceError ? { skillSourceError } : {}),
   };
 }
 
@@ -273,6 +408,64 @@ function writeFileAtomic(targetPath, content, mode) {
       // best effort
     }
   }
+}
+
+function installSkillIntoDestination(destination, expectedContent) {
+  if (destination.dirIsSymlink) {
+    return { skipped: { target: destination.path, reason: "symlink-or-junction" } };
+  }
+  if (destination.isSymlink) {
+    return { skipped: { target: destination.file, reason: "symlink" } };
+  }
+  if (destination.dirExists && !destination.dirIsDirectory) {
+    return { skipped: { target: destination.path, reason: "not-a-directory" } };
+  }
+  if (destination.exists && !destination.isFile) {
+    return { skipped: { target: destination.file, reason: "not-a-regular-file" } };
+  }
+  if (destination.exists) {
+    const existing = fs.readFileSync(destination.file, "utf8");
+    if (existing === expectedContent) return { unchanged: destination.file };
+  }
+  writeFileAtomic(destination.file, expectedContent);
+  return { changed: destination.file };
+}
+
+function installSkillDestination(options = {}, id) {
+  const definition = SKILL_DESTINATIONS.find((item) => item.id === id);
+  if (!definition) throw new Error("Unknown skill destination: " + id);
+  if (!options.skillSource) throw new Error("A bundled SKILL.md source is required.");
+  if (!fs.existsSync(options.skillSource)) {
+    throw new Error("Bundled SKILL.md not found: " + options.skillSource);
+  }
+  const platform = options.platform || process.platform;
+  const homeDir = resolveIntegrationHome(options);
+  const destination = listSkillDestinations(homeDir, options).find((item) => item.id === id);
+  if (!destination) throw new Error("That skill destination is unavailable.");
+  const expected = renderSkillContent(fs.readFileSync(options.skillSource, "utf8"), skillInvocationFor(options));
+  const changed = [];
+  const unchanged = [];
+  const skipped = [];
+  const errors = [];
+  try {
+    const outcome = installSkillIntoDestination(destination, expected);
+    if (outcome.changed) changed.push(outcome.changed);
+    else if (outcome.unchanged) unchanged.push(outcome.unchanged);
+    else if (outcome.skipped) skipped.push(outcome.skipped);
+  } catch (error) {
+    errors.push({ target: destination.file, message: error instanceof Error ? error.message : String(error) });
+  }
+  return {
+    ok: errors.length === 0,
+    id,
+    platform,
+    homeDir,
+    changed,
+    unchanged,
+    skipped,
+    errors,
+    status: getIntegrationStatus(options),
+  };
 }
 
 function installLocalIntegration(options = {}) {
@@ -369,53 +562,53 @@ function installLocalIntegration(options = {}) {
     }
   }
 
-  if (options.skillSource) {
+  if (!options.skillSource) {
+    skipped.push({ target: paths.skillFile, reason: "no-skill-source-provided" });
+  } else if (!fs.existsSync(options.skillSource)) {
+    errors.push({ target: paths.skillFile, message: "Bundled SKILL.md not found: " + options.skillSource });
+  } else {
+    let expected = null;
     try {
-      if (!fs.existsSync(options.skillSource)) {
-        errors.push({ target: paths.skillFile, message: "Bundled SKILL.md not found: " + options.skillSource });
-      } else {
-        let dirStat = null;
-        try {
-          dirStat = fs.lstatSync(paths.skillDir);
-        } catch {
-          dirStat = null;
-        }
-        if (dirStat && dirStat.isSymbolicLink()) {
-          skipped.push({ target: paths.skillDir, reason: "symlink-or-junction" });
-        } else {
-          let fileStat = null;
-          try {
-            fileStat = fs.lstatSync(paths.skillFile);
-          } catch {
-            fileStat = null;
-          }
-          if (fileStat && fileStat.isSymbolicLink()) {
-            skipped.push({ target: paths.skillFile, reason: "symlink" });
-          } else {
-            const sourceContent = fs.readFileSync(options.skillSource, "utf8");
-            if (fileStat && fileStat.isFile()) {
-              const existing = fs.readFileSync(paths.skillFile, "utf8");
-              if (existing === sourceContent) {
-                unchanged.push(paths.skillFile);
-              } else {
-                writeFileAtomic(paths.skillFile, sourceContent);
-                changed.push(paths.skillFile);
-              }
-            } else {
-              writeFileAtomic(paths.skillFile, sourceContent);
-              changed.push(paths.skillFile);
-            }
-          }
-        }
-      }
+      expected = renderSkillContent(fs.readFileSync(options.skillSource, "utf8"), skillInvocationFor(options));
     } catch (error) {
       errors.push({
-        target: paths.skillFile,
+        target: options.skillSource,
         message: error instanceof Error ? error.message : String(error),
       });
     }
-  } else {
-    skipped.push({ target: paths.skillFile, reason: "no-skill-source-provided" });
+    if (expected !== null) {
+      const destinations = listSkillDestinations(paths.homeDir, options);
+      for (const destination of destinations) {
+        const isAgents = destination.id === "agents";
+        if (!isAgents && !destination.installed) {
+          if (destination.linked) {
+            skipped.push({
+              target: destination.dirIsSymlink ? destination.path : destination.file,
+              reason: destination.dirIsSymlink ? "symlink-or-junction" : "symlink",
+            });
+          }
+          continue;
+        }
+        if (destination.linked) {
+          skipped.push({
+            target: destination.dirIsSymlink ? destination.path : destination.file,
+            reason: destination.dirIsSymlink ? "symlink-or-junction" : "symlink",
+          });
+          continue;
+        }
+        try {
+          const outcome = installSkillIntoDestination(destination, expected);
+          if (outcome.changed) changed.push(outcome.changed);
+          else if (outcome.unchanged) unchanged.push(outcome.unchanged);
+          else if (outcome.skipped) skipped.push(outcome.skipped);
+        } catch (error) {
+          errors.push({
+            target: destination.file,
+            message: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
+    }
   }
 
   return {
@@ -434,6 +627,8 @@ function installLocalIntegration(options = {}) {
 module.exports = {
   WRAPPER_MARKER,
   PATH_ENTRY,
+  SKILL_COMMAND_ANCHOR,
+  SKILL_DESTINATIONS,
   appendWindowsPathEntry,
   buildCliWrappers,
   createWindowsPathAdapter,
@@ -441,8 +636,13 @@ module.exports = {
   getIntegrationStatus,
   inspectSkillTarget,
   installLocalIntegration,
+  installSkillDestination,
   integrationPaths,
+  listSkillDestinations,
   parseRegQueryPathOutput,
   pathEntryPresent,
+  renderSkillContent,
+  resolveCliCommand,
   resolveIntegrationHome,
+  skillInvocationFor,
 };

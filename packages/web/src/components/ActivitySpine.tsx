@@ -1,7 +1,14 @@
 import { useI18n } from "../i18n/index.js";
 import React, { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { ProjectConfig } from "@alt-review/core";
 import { SearchIcon } from "./Icons.js";
+import {
+  getDesktopBridge,
+  type IntegrationActionResult,
+  type IntegrationStatus,
+  type SkillDestinationStatus,
+} from "../desktop.js";
 
 type CenterMode = "reader" | "dual" | "sheet" | "memo" | "code" | "organize";
 
@@ -112,6 +119,12 @@ export const ActivitySpine: React.FC<ActivitySpineProps> = React.memo(({
   const [showNewProj, setShowNewProj] = useState(false);
   const [newProjName, setNewProjName] = useState("");
   const [busy, setBusy] = useState(false);
+  const [integrationOpen, setIntegrationOpen] = useState(false);
+  const [integrationStatus, setIntegrationStatus] = useState<IntegrationStatus | null>(null);
+  const [skillTargets, setSkillTargets] = useState<SkillDestinationStatus[]>([]);
+  const [integrationLoading, setIntegrationLoading] = useState(false);
+  const [integrationBusy, setIntegrationBusy] = useState<string | null>(null);
+  const [integrationError, setIntegrationError] = useState("");
 
   const activeProject = projects.find((p) => p.slug === activeSlug) ?? null;
   const activeProjectName = activeProject?.name ?? "";
@@ -144,6 +157,15 @@ export const ActivitySpine: React.FC<ActivitySpineProps> = React.memo(({
     };
   }, [projectOpen, miscOpen]);
 
+  useEffect(() => {
+    if (!integrationOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setIntegrationOpen(false);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [integrationOpen]);
+
   const closeProjectMenu = () => {
     setProjectOpen(false);
     setShowNewProj(false);
@@ -168,6 +190,84 @@ export const ActivitySpine: React.FC<ActivitySpineProps> = React.memo(({
     } finally {
       setBusy(false);
     }
+  };
+
+  const desktopBridge = getDesktopBridge();
+  const isDesktop = Boolean(desktopBridge);
+
+  const refreshIntegration = async () => {
+    const bridge = getDesktopBridge();
+    if (!bridge) return;
+    setIntegrationLoading(true);
+    try {
+      const [status, listed] = await Promise.all([
+        typeof bridge.getIntegrationStatus === "function"
+          ? bridge.getIntegrationStatus()
+          : Promise.resolve(null),
+        typeof bridge.listSkillDestinations === "function"
+          ? bridge.listSkillDestinations()
+          : Promise.resolve(null),
+      ]);
+      setIntegrationStatus(status ?? null);
+      if (Array.isArray(listed)) {
+        setSkillTargets(listed);
+      } else if (status && Array.isArray(status.skills)) {
+        setSkillTargets(status.skills);
+      } else {
+        setSkillTargets([]);
+      }
+      const listedError = listed && !Array.isArray(listed) && listed.error ? String(listed.error) : "";
+      setIntegrationError(listedError || (status && status.error ? String(status.error) : ""));
+    } catch (err) {
+      setIntegrationError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setIntegrationLoading(false);
+    }
+  };
+
+  const openIntegrationModal = () => {
+    closeAllMenus();
+    setIntegrationOpen(true);
+    setIntegrationError("");
+    void refreshIntegration();
+  };
+
+  const runIntegrationAction = async (
+    key: string,
+    action: () => Promise<IntegrationActionResult | null>,
+  ) => {
+    setIntegrationBusy(key);
+    setIntegrationError("");
+    try {
+      const result = await action();
+      if (result && result.ok === false) {
+        setIntegrationError(result.error ? String(result.error) : __t("k1347"));
+      } else if (result && Array.isArray(result.errors) && result.errors.length > 0) {
+        setIntegrationError(
+          result.errors
+            .map((item) => (typeof item === "string" ? item : item.message || item.target || ""))
+            .filter(Boolean)
+            .join("; "),
+        );
+      }
+      await refreshIntegration();
+    } catch (err) {
+      setIntegrationError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setIntegrationBusy(null);
+    }
+  };
+
+  const installCliIntegration = () => {
+    const bridge = getDesktopBridge();
+    if (!bridge || typeof bridge.installLocalIntegration !== "function") return;
+    void runIntegrationAction("cli", () => bridge.installLocalIntegration!());
+  };
+
+  const installSkillTarget = (id: string) => {
+    const bridge = getDesktopBridge();
+    if (!bridge || typeof bridge.installSkillDestination !== "function") return;
+    void runIntegrationAction(id, () => bridge.installSkillDestination!(id));
   };
 
   const miscHint = aiEnabled || evalMode || undoStackLength > 0;
@@ -543,8 +643,171 @@ export const ActivitySpine: React.FC<ActivitySpineProps> = React.memo(({
             <span>{__t("k0157")}</span>
             {evalMode && <span aria-hidden="true">✓</span>}
           </button>
+          {isDesktop && (
+            <>
+              <div className="dropdown-sep" />
+              <button
+                type="button"
+                className="dropdown-item"
+                data-testid="desktop-integration-btn"
+                onClick={openIntegrationModal}
+              >
+                {__t("k1334")}
+              </button>
+            </>
+          )}
         </div>
       )}
+
+      {isDesktop &&
+        integrationOpen &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            className="modal-bg"
+            data-testid="desktop-integration-modal"
+            onClick={() => setIntegrationOpen(false)}
+          >
+            <div
+              className="modal-card"
+              role="dialog"
+              aria-modal="true"
+              aria-label={__t("k1335")}
+              style={{ width: 580, maxWidth: "92vw" }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="m-head">
+                <strong style={{ flex: 1, fontSize: "var(--fs-sm)", fontWeight: 600 }}>
+                  {__t("k1335")}
+                </strong>
+                <button
+                  type="button"
+                  className="flat-btn"
+                  data-testid="desktop-integration-close-btn"
+                  onClick={() => setIntegrationOpen(false)}
+                >
+                  {__t("k0312")}
+                </button>
+              </div>
+              <div
+                style={{
+                  padding: "10px 12px",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 12,
+                  overflowY: "auto",
+                }}
+              >
+                <div>
+                  <div className="spine-menu-label" style={{ padding: "0 0 4px" }}>
+                    {__t("k1336")}
+                  </div>
+                  <div
+                    data-testid="desktop-integration-cli-path"
+                    style={{
+                      fontFamily: "var(--font-mono)",
+                      fontSize: "var(--fs-xs)",
+                      color: "var(--ink-soft)",
+                      wordBreak: "break-all",
+                      background: "var(--canvas)",
+                      border: "1px solid var(--hairline-soft)",
+                      padding: "5px 7px",
+                    }}
+                  >
+                    {integrationStatus?.cli?.path || __t("k1337")}
+                  </div>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 6 }}>
+                    <span style={{ fontSize: "var(--fs-xs)", color: "var(--text-3)" }}>
+                      {integrationLoading
+                        ? __t("k1348")
+                        : integrationStatus?.cli?.exists
+                          ? __t("k1339")
+                          : __t("k1337")}
+                    </span>
+                    <button
+                      type="button"
+                      className="flat-btn"
+                      data-testid="desktop-integration-install-cli-btn"
+                      disabled={integrationBusy !== null || integrationLoading}
+                      onClick={installCliIntegration}
+                    >
+                      {integrationBusy === "cli" ? __t("k1344") : __t("k1345")}
+                    </button>
+                  </div>
+                </div>
+                <div>
+                  <div className="spine-menu-label" style={{ padding: "0 0 4px" }}>
+                    {__t("k1338")}
+                  </div>
+                  {integrationLoading && skillTargets.length === 0 && (
+                    <div className="spine-menu-empty">{__t("k1348")}</div>
+                  )}
+                  {!integrationLoading && skillTargets.length === 0 && (
+                    <div className="spine-menu-empty">{__t("k1337")}</div>
+                  )}
+                  {skillTargets.map((target: SkillDestinationStatus) => (
+                    <div
+                      key={target.id}
+                      data-testid={`desktop-skill-row-${target.id}`}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 8,
+                        padding: "6px 0",
+                        borderTop: "1px solid var(--hairline-soft)",
+                      }}
+                    >
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontSize: "var(--fs-sm)", color: "var(--ink)" }}>
+                          {target.label}
+                        </div>
+                        <div
+                          style={{
+                            fontSize: "var(--fs-xs)",
+                            color: "var(--text-3)",
+                            wordBreak: "break-all",
+                          }}
+                        >
+                          {target.path}
+                        </div>
+                      </div>
+                      <span
+                        className="w-pill"
+                        data-testid={`desktop-skill-status-${target.id}`}
+                        style={{ flexShrink: 0 }}
+                      >
+                        {target.linked
+                          ? __t("k1341")
+                          : target.installed
+                            ? __t("k1339")
+                            : __t("k1340")}
+                      </span>
+                      <button
+                        type="button"
+                        className="flat-btn"
+                        data-testid={`desktop-skill-install-${target.id}`}
+                        disabled={target.linked || integrationBusy !== null || integrationLoading}
+                        onClick={() => installSkillTarget(target.id)}
+                      >
+                        {integrationBusy === target.id
+                          ? __t("k1344")
+                          : target.installed
+                            ? __t("k1343")
+                            : __t("k1342")}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+                {integrationError && (
+                  <div role="alert" style={{ fontSize: "var(--fs-xs)", color: "var(--c-red)" }}>
+                    {integrationError}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
     </aside>
   );
 });

@@ -1,5 +1,7 @@
 import { execSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -19,7 +21,7 @@ if (!["dir", "win", "mac"].includes(target)) {
   process.exit(1);
 }
 if (target === "mac" && process.platform !== "darwin") {
-  console.error("[build-desktop] macOS DMG/zip must be built on macOS (e.g. GitHub Actions macos-14 arm64 runner).");
+  console.error("[build-desktop] macOS folder ZIP must be built on macOS (e.g. GitHub Actions macos-15 arm64 runner).");
   process.exit(1);
 }
 
@@ -272,8 +274,110 @@ if (result.status !== 0) process.exit(result.status === null ? 1 : result.status
 console.log("[build-desktop] 4/4 verifying outputs...");
 const outDir = path.join(root, "dist");
 if (!fs.existsSync(outDir)) fail("electron-builder did not create dist/");
+const version = rootPkg.version;
+
+function gitCommit() {
+  try {
+    return execSync("git rev-parse HEAD", { cwd: root, encoding: "utf8" }).trim();
+  } catch {
+    return "unknown";
+  }
+}
+
+function sha256(file) {
+  return createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+}
+
+function copyDirectory(src, dest) {
+  fs.mkdirSync(dest, { recursive: true });
+  for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
+    const srcPath = path.join(src, entry.name);
+    const destPath = path.join(dest, entry.name);
+    let stat;
+    try {
+      stat = fs.lstatSync(srcPath);
+    } catch {
+      continue;
+    }
+    if (stat.isSymbolicLink()) {
+      const target = fs.readlinkSync(srcPath);
+      try {
+        fs.symlinkSync(target, destPath);
+      } catch {
+        const real = fs.statSync(srcPath);
+        if (real.isDirectory()) copyDirectory(srcPath, destPath);
+        else fs.copyFileSync(srcPath, destPath);
+      }
+    } else if (stat.isDirectory()) {
+      copyDirectory(srcPath, destPath);
+    } else if (stat.isFile()) {
+      fs.copyFileSync(srcPath, destPath);
+    }
+  }
+}
+
+function copyReleaseReadme(sourceName, destDir) {
+  const sourcePath = path.join(root, "scripts", "release", sourceName);
+  if (!fs.existsSync(sourcePath)) fail("Missing release guide: " + sourcePath);
+  const content = fs.readFileSync(sourcePath, "utf8").replaceAll("{X.Y.Z}", version);
+  fs.writeFileSync(path.join(destDir, sourceName), content, "utf8");
+}
+
+function runTool(tool, args, label) {
+  const result = spawnSync(tool, args, { cwd: root, encoding: "utf8" });
+  if (result.error) fail(label + " failed to launch: " + result.error.message);
+  if (result.status !== 0) {
+    fail(label + " failed: " + (result.stderr || result.stdout || "exit " + result.status).trim());
+  }
+  return result.stdout || "";
+}
+
+function writeBuildInfo(platformKey, platformLabel, archiveName, archivePath, entries) {
+  const lines = [
+    "Alt Review " + version + " (" + platformLabel + ")",
+    "Commit: " + gitCommit(),
+    "Archive: " + archiveName,
+    "Bytes: " + fs.statSync(archivePath).size,
+    "Entries: " + entries,
+    "SHA-256: " + sha256(archivePath),
+    "Executable version: " + version,
+    "Built: " + new Date().toISOString().slice(0, 10),
+    "",
+  ];
+  const infoPath = path.join(outDir, "BUILD-INFO-" + platformKey + ".txt");
+  fs.writeFileSync(infoPath, lines.join("\n"), "utf8");
+  console.log("[build-desktop] build info: " + infoPath);
+}
+
+function psQuote(value) {
+  return "'" + String(value).replaceAll("'", "''") + "'";
+}
+
+function findPowerShell() {
+  for (const exe of ["pwsh.exe", "powershell.exe"]) {
+    const probe = spawnSync(exe, ["-NoProfile", "-NonInteractive", "-Command", "exit 0"], { encoding: "utf8" });
+    if (!probe.error && probe.status === 0) return exe;
+  }
+  fail("PowerShell is required to create the Windows ZIP archive.");
+  return "powershell.exe";
+}
+
+function countZipEntries(powershell, archivePath) {
+  const command =
+    "Add-Type -AssemblyName System.IO.Compression.FileSystem; " +
+    "$z = [System.IO.Compression.ZipFile]::OpenRead(" +
+    psQuote(archivePath) +
+    "); $c = $z.Entries.Count; $z.Dispose(); Write-Output $c";
+  const output = runTool(powershell, ["-NoProfile", "-NonInteractive", "-Command", command], "Windows ZIP entry count");
+  const entries = Number.parseInt(output.trim(), 10);
+  if (!Number.isFinite(entries) || entries <= 0) fail("Could not count Windows ZIP entries: " + output.trim());
+  return entries;
+}
+
 if (target === "dir") {
-  const unpackedCandidates = ["win-unpacked", "linux-unpacked", "mac-arm64", "mac", "mac-universal"].map((name) => path.join(outDir, name));
+  const unpackedCandidates = ["win-unpacked", "linux-unpacked", "mac-arm64", "mac", "mac-universal"].map((name) =>
+    path.join(outDir, name),
+  );
   const unpacked = unpackedCandidates.find((dir) => fs.existsSync(dir));
   if (!unpacked) fail("No unpacked app directory found under dist/");
   const exeCandidates = ["Alt Review.exe", "Alt Review.app"].map((name) => path.join(unpacked, name));
@@ -281,19 +385,87 @@ if (target === "dir") {
     fail("No packaged executable found under " + unpacked);
   }
   console.log("[build-desktop] unpacked output: " + unpacked);
-} else {
-  const artifacts = fs
-    .readdirSync(outDir)
-    .filter((name) => /\.(exe|zip|dmg)$/i.test(name))
-    .map((name) => {
-      const full = path.join(outDir, name);
-      return { name, path: full, size: fs.statSync(full).size };
-    });
-  if (artifacts.length === 0) fail("No installer/archive artifacts found under dist/");
-  for (const artifact of artifacts) {
+} else if (target === "win") {
+  const winUnpacked = path.join(outDir, "win-unpacked");
+  if (!fs.existsSync(path.join(winUnpacked, "Alt Review.exe"))) {
+    fail("Packaged Windows output not found: " + winUnpacked);
+  }
+  const stageRoot = fs.mkdtempSync(path.join(os.tmpdir(), "alt-review-win-stage-"));
+  try {
+    const stageDir = path.join(stageRoot, "AltReview");
+    copyDirectory(winUnpacked, stageDir);
+    const rootCmd = [
+      "@echo off",
+      "rem managed-by=alt-review-desktop",
+      "setlocal",
+      'set "ELECTRON_RUN_AS_NODE=1"',
+      '"%~dp0Alt Review.exe" --no-warnings=ExperimentalWarning "%~dp0resources\\runtime\\node_modules\\@alt-review\\cli\\dist\\main.js" %*',
+      "exit /b %ERRORLEVEL%",
+      "",
+    ].join("\r\n");
+    fs.writeFileSync(path.join(stageDir, "alt-review.cmd"), rootCmd, "utf8");
+    copyReleaseReadme("README-How-to-Install-安装指南-Windows.md", stageDir);
+    const archiveName = "AltReview-" + version + "-win.zip";
+    const archivePath = path.join(outDir, archiveName);
+    fs.rmSync(archivePath, { force: true });
+    const powershell = findPowerShell();
+    const psCommand =
+      "Add-Type -AssemblyName System.IO.Compression.FileSystem; " +
+      "[System.IO.Compression.ZipFile]::CreateFromDirectory(" +
+      psQuote(stageDir) +
+      ", " +
+      psQuote(archivePath) +
+      ", [System.IO.Compression.CompressionLevel]::Optimal, $true)";
+    runTool(powershell, ["-NoProfile", "-NonInteractive", "-Command", psCommand], "Windows ZIP archive");
+    const entries = countZipEntries(powershell, archivePath);
+    if (entries === 0) fail("Windows ZIP archive is empty");
+    writeBuildInfo("win", "Windows x64", archiveName, archivePath, entries);
     console.log(
-      "[build-desktop] artifact: " + artifact.path + " (" + (artifact.size / (1024 * 1024)).toFixed(1) + " MB)",
+      "[build-desktop] artifact: " +
+        archivePath +
+        " (" +
+        (fs.statSync(archivePath).size / (1024 * 1024)).toFixed(1) +
+        " MB, " +
+        entries +
+        " entries)",
     );
+  } finally {
+    fs.rmSync(stageRoot, { recursive: true, force: true });
+  }
+} else {
+  const appCandidates = [path.join(outDir, "mac-arm64", "Alt Review.app"), path.join(outDir, "mac", "Alt Review.app")];
+  const appPath = appCandidates.find((candidate) => fs.existsSync(candidate));
+  if (!appPath) fail("Packaged macOS app not found under dist/mac-arm64 or dist/mac");
+  const stageRoot = fs.mkdtempSync(path.join(os.tmpdir(), "alt-review-mac-stage-"));
+  try {
+    const stageDir = path.join(stageRoot, "AltReview");
+    fs.mkdirSync(stageDir, { recursive: true });
+    runTool("ditto", [appPath, path.join(stageDir, "Alt Review.app")], "ditto app copy");
+    const fixOpenSource = path.join(root, "scripts", "release", "Fix-Open.command");
+    if (!fs.existsSync(fixOpenSource)) fail("Missing release guide: " + fixOpenSource);
+    const fixOpenDest = path.join(stageDir, "Fix-Open.command");
+    fs.copyFileSync(fixOpenSource, fixOpenDest);
+    fs.chmodSync(fixOpenDest, 0o755);
+    copyReleaseReadme("README-How-to-Install-安装指南-macOS.md", stageDir);
+    const archiveName = "AltReview-" + version + "-mac.zip";
+    const archivePath = path.join(outDir, archiveName);
+    fs.rmSync(archivePath, { force: true });
+    runTool("ditto", ["-c", "-k", "--sequesterRsrc", "--keepParent", stageDir, archivePath], "ditto ZIP archive");
+    const listing = runTool("zipinfo", ["-1", archivePath], "macOS ZIP listing");
+    const entries = listing.split(/\r?\n/).filter(Boolean).length;
+    if (entries === 0) fail("macOS ZIP archive is empty");
+    writeBuildInfo("mac", "macOS Apple Silicon", archiveName, archivePath, entries);
+    console.log(
+      "[build-desktop] artifact: " +
+        archivePath +
+        " (" +
+        (fs.statSync(archivePath).size / (1024 * 1024)).toFixed(1) +
+        " MB, " +
+        entries +
+        " entries)",
+    );
+  } finally {
+    fs.rmSync(stageRoot, { recursive: true, force: true });
   }
 }
 console.log("[build-desktop] DONE target=" + target);

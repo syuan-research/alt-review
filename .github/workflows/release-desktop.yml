@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   windows:
-    name: Windows x64 build
+    name: Windows x64 folder ZIP
     runs-on: windows-latest
     steps:
       - name: Checkout
@@ -37,24 +37,41 @@ jobs:
       - name: Unit tests
         run: pnpm test
 
-      - name: Build Windows desktop installers
+      - name: Build Windows folder ZIP
         run: pnpm build:desktop:win
 
-      - name: Smoke test packaged desktop and embedded-Node CLI
-        run: node scripts/smoke-packaged.mjs win
+      - name: Verify extracted Windows ZIP and packaged CLI
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $zip = Get-ChildItem -Path dist -Filter "AltReview-*-win.zip" | Select-Object -First 1
+          if (-not $zip) { throw "Missing dist/AltReview-*-win.zip" }
+          if (-not (Test-Path "dist/BUILD-INFO-win.txt")) { throw "Missing dist/BUILD-INFO-win.txt" }
+          $extract = Join-Path $env:RUNNER_TEMP "alt-review-win-extract"
+          if (Test-Path $extract) { Remove-Item -Recurse -Force $extract }
+          Expand-Archive -Path $zip.FullName -DestinationPath $extract -Force
+          $topLevel = @(Get-ChildItem -Path $extract)
+          if ($topLevel.Count -ne 1 -or $topLevel[0].Name -ne "AltReview") {
+            throw "Windows ZIP must contain a single top-level AltReview folder"
+          }
+          $root = Join-Path $extract "AltReview"
+          foreach ($entry in @("Alt Review.exe", "alt-review.cmd", "README-How-to-Install-安装指南-Windows.md")) {
+            if (-not (Test-Path (Join-Path $root $entry))) { throw "Missing $entry in extracted ZIP" }
+          }
+          node scripts/smoke-packaged.mjs win --root $root
 
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
         with:
           name: alt-review-windows
           path: |
-            dist/*.exe
-            dist/*.zip
+            dist/AltReview-*-win.zip
+            dist/BUILD-INFO-win.txt
           if-no-files-found: error
 
   macos:
-    name: macOS arm64 build
-    runs-on: macos-14
+    name: macOS arm64 folder ZIP
+    runs-on: macos-15
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -79,19 +96,43 @@ jobs:
       - name: Unit tests
         run: pnpm test
 
-      - name: Build macOS arm64 desktop app
+      - name: Build macOS folder ZIP
         run: pnpm build:desktop:mac
 
-      - name: Smoke test packaged CLI with embedded Electron Node
-        run: node scripts/smoke-packaged.mjs mac
+      - name: Verify extracted macOS ZIP and packaged CLI
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./package.json').version")
+          archive="dist/AltReview-${version}-mac.zip"
+          test -f "$archive"
+          test -f dist/BUILD-INFO-mac.txt
+          extracted="$RUNNER_TEMP/alt-review-mac-extract"
+          rm -rf "$extracted"
+          mkdir -p "$extracted"
+          ditto -x -k "$archive" "$extracted"
+          test -d "$extracted/AltReview"
+          unexpected=$(find "$extracted" -mindepth 1 -maxdepth 1 ! -name AltReview ! -name __MACOSX -print)
+          test -z "$unexpected"
+          root="$extracted/AltReview"
+          test -d "$root/Alt Review.app"
+          test -x "$root/Fix-Open.command"
+          test -f "$root/README-How-to-Install-安装指南-macOS.md"
+          test -d "$root/Alt Review.app/Contents/Resources/runtime"
+          test -f "$root/Alt Review.app/Contents/Resources/runtime/node_modules/@alt-review/cli/dist/main.js"
+          test -x "$root/Alt Review.app/Contents/Resources/bin/alt-review"
+          plist="$root/Alt Review.app/Contents/Info.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$plist")" = "$version"
+          executable="$root/Alt Review.app/Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$plist")"
+          test "$(lipo -archs "$executable")" = "arm64"
+          node scripts/smoke-packaged.mjs mac --root "$root"
 
       - name: Upload macOS artifacts
         uses: actions/upload-artifact@v4
         with:
           name: alt-review-macos
           path: |
-            dist/*.dmg
-            dist/*.zip
+            dist/AltReview-*-mac.zip
+            dist/BUILD-INFO-mac.txt
           if-no-files-found: error
 
   draft-release:
@@ -110,7 +151,7 @@ jobs:
         run: |
           set -euo pipefail
           cd release-assets
-          find . -maxdepth 1 -type f \( -name '*.exe' -o -name '*.zip' -o -name '*.dmg' \) -printf '%f\n' | sort | while read -r file; do
+          find . -maxdepth 1 -type f -name '*.zip' -printf '%f\n' | sort | while read -r file; do
             sha256sum "$file"
           done > SHA256SUMS.txt
           cat SHA256SUMS.txt
@@ -121,7 +162,7 @@ jobs:
           draft: true
           generate_release_notes: true
           files: |
-            release-assets/*.exe
             release-assets/*.zip
-            release-assets/*.dmg
+            release-assets/BUILD-INFO-win.txt
+            release-assets/BUILD-INFO-mac.txt
             release-assets/SHA256SUMS.txt
