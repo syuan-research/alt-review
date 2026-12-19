@@ -186,7 +186,7 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
         sections.push({ key: "__ungrouped__", label: __t("k0792"), groupValue: null, items: ungrouped });
       }
       return sections;
-    }, [existingGroups, filteredSources, searchText]);
+    }, [existingGroups, filteredSources, searchText, locale]);
 
     const toggleGroupCollapsed = (key: string) => {
       setCollapsedGroups((prev) => {

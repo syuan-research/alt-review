@@ -32,3 +32,10 @@ Thumbs.db
 .vscode/
 .idea/
 
+# Impeccable runtime/local artifacts (keep PRODUCT.md, DESIGN.md, and .impeccable/{config.json,design.json,surfaces/} tracked for cross-machine handoff)
+.impeccable/questions/
+.impeccable/mocks/
+.impeccable/review/
+.impeccable/live/
+.impeccable/config.local.json
+
