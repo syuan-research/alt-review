@@ -1,6 +1,6 @@
 import path from "node:path";
 import { Worker } from "node:worker_threads";
-import type { SourceMeta } from "@alt-review/core";
+import type { NormalizedBlock, SourceMeta } from "@alt-review/core";
 import type { DiscoveredSession, DiscoveryOptions, LocalHarness } from "./discover.js";
 
 export interface DiscoveryExclusions {
@@ -10,15 +10,22 @@ export interface DiscoveryExclusions {
 
 export interface LocalSessionSearchOptions {
   query: string;
+  /** Hits to return, at most 1000. Default 25. */
   limit?: number;
   harness?: LocalHarness;
   cwd?: string;
   excluded?: DiscoveryExclusions;
   indexPath?: string;
   roots?: DiscoveryOptions["roots"];
+  /** Only match these block kinds, e.g. `["message"]` leaves out tool calls, results, thinking and meta. */
+  blockKinds?: ReadonlyArray<NormalizedBlock["kind"]>;
+  /** Only match blocks with these roles. */
+  roles?: ReadonlyArray<NormalizedBlock["role"]>;
 }
 
 export interface LocalSessionSearchHit extends DiscoveredSession {
+  block_kind: NormalizedBlock["kind"];
+  block_role: NormalizedBlock["role"];
   match: { block_id: string; turn_idx: number; snippet: string };
 }
 

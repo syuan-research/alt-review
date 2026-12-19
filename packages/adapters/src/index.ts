@@ -32,9 +32,13 @@ export interface AdapterDecodeResult {
   primary_model?: string | null;
   lineage?: SourceMeta["lineage"];
   source_truncated?: boolean;
+  /** Non-fatal notes about the source, e.g. a session Alt Theory has not written to yet. */
+  warnings?: string[];
   blocks: NormalizedBlock[];
   imported_marks?: Array<{
     origin_mark_id: string;
+    /** Turn of the targeted block, so a mark can be located without a second lookup. */
+    turn_idx?: number;
     target: QuotationTarget;
     tags: string[];
     memo: string;
@@ -150,7 +154,7 @@ export async function importPathIntoStore(
   const absolute = path.resolve(inputPath);
   const adapter = detectAdapter(absolute, opts.adapter);
   const original = adapter.archive_original ? await fs.promises.readFile(absolute) : undefined;
-  const { imported_marks, ...decoded } = await adapter.decode(absolute, original);
+  const { imported_marks, warnings: _warnings, ...decoded } = await adapter.decode(absolute, original);
   // A Codex fork can start with blocks inherited from another rollout.
   const reference = decoded.harness === "codex" ? path.resolve(inputPath)
     : decoded.blocks[0]?.raw_ref?.path ?? path.resolve(inputPath);
@@ -208,6 +212,7 @@ export {
   scanFolderForImportables,
   type DiscoveredHarnessSummary,
   type DiscoveredSession,
+  type DiscoveryOptions,
   type DiscoveryResult,
   type ImportPreviewDto,
   type LocalHarness,
