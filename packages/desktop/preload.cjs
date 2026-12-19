@@ -22,4 +22,6 @@ contextBridge.exposeInMainWorld("altReviewDesktop", {
   openPath: (target) => ipcRenderer.invoke("tc:openPath", target),
   openInEditor: (target) => ipcRenderer.invoke("tc:openInEditor", target),
   openExternal: (url) => ipcRenderer.invoke("tc:openExternal", url),
+  getIntegrationStatus: () => ipcRenderer.invoke("ar:getIntegrationStatus"),
+  installLocalIntegration: () => ipcRenderer.invoke("ar:installLocalIntegration"),
 });

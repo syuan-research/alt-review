@@ -12,6 +12,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
+const localIntegration = require("./local-integration.cjs");
 
 // Proven Win11 25H2 Chromium sandbox startup workaround (matching Alt Theory desktop).
 app.commandLine.appendSwitch("no-sandbox");
@@ -65,6 +66,151 @@ function prefersChineseLocale() {
 
 function uiText(zh, en) {
   return prefersChineseLocale() ? zh : en;
+}
+
+function resolveRuntimeLayout() {
+  const packaged = app.isPackaged === true;
+  const runtimeRoot = packaged
+    ? path.join(process.resourcesPath, "runtime")
+    : path.resolve(__dirname, "..", "..");
+  const packagesRoot = packaged
+    ? path.join(runtimeRoot, "node_modules", "@alt-review")
+    : path.join(runtimeRoot, "packages");
+  return {
+    packaged,
+    runtimeRoot,
+    packagesRoot,
+    coreEntry: pathToFileURL(path.join(packagesRoot, "core", "dist", "index.js")).href,
+    serverEntry: pathToFileURL(path.join(packagesRoot, "cli", "dist", "server.js")).href,
+    cliMain: path.join(packagesRoot, "cli", "dist", "main.js"),
+    webDist: path.join(packagesRoot, "web", "dist"),
+    skillSource: path.join(runtimeRoot, "skills", "alt-review", "SKILL.md"),
+  };
+}
+
+function canRunLocalIntegration() {
+  return app.isPackaged === true || Boolean(process.env.ALT_REVIEW_INTEGRATION_HOME);
+}
+
+function getIntegrationOptions() {
+  const layout = resolveRuntimeLayout();
+  return {
+    appExecutable: process.execPath,
+    cliMain: layout.cliMain,
+    skillSource: layout.skillSource,
+    version: app.getVersion(),
+  };
+}
+
+function runManualIntegration() {
+  if (!canRunLocalIntegration()) {
+    return {
+      ok: false,
+      error: uiText(
+        "仅在已打包安装的 Alt Review 中可用。",
+        "Only available in an installed packaged build of Alt Review.",
+      ),
+    };
+  }
+  return localIntegration.installLocalIntegration(getIntegrationOptions());
+}
+
+async function runAutoIntegrationOnce() {
+  if (app.isPackaged !== true || isSmokeTest) return;
+  try {
+    const version = app.getVersion();
+    const stateDir = app.getPath("userData");
+    const stateFile = path.join(stateDir, "integration-state.json");
+    let previous = null;
+    try {
+      previous = JSON.parse(fs.readFileSync(stateFile, "utf8"));
+    } catch {
+      previous = null;
+    }
+    if (previous && previous.version === version && previous.ok === true) return;
+    const report = localIntegration.installLocalIntegration(getIntegrationOptions());
+    fs.mkdirSync(stateDir, { recursive: true });
+    fs.writeFileSync(
+      stateFile,
+      JSON.stringify(
+        {
+          version,
+          ok: report.ok,
+          changed: report.changed,
+          skipped: report.skipped,
+          errors: report.errors,
+          ran_at: new Date().toISOString(),
+        },
+        null,
+        2,
+      ) + "\n",
+      "utf8",
+    );
+    if (!report.ok) {
+      console.warn("[alt-review-desktop] Local integration incomplete:", report.errors);
+    }
+  } catch (err) {
+    console.warn(
+      "[alt-review-desktop] Local integration auto-install failed:",
+      err instanceof Error ? err.message : String(err),
+    );
+  }
+}
+
+function setupMacMenu() {
+  if (!isMac) return;
+  const template = [
+    {
+      label: app.name,
+      submenu: [
+        { role: "about" },
+        { type: "separator" },
+        {
+          label: uiText("安装命令行工具与 Agent Skill…", "Install CLI & Agent Skill…"),
+          enabled: canRunLocalIntegration(),
+          click: async () => {
+            try {
+              const report = runManualIntegration();
+              const ok = Boolean(report && report.ok);
+              const home = localIntegration.resolveIntegrationHome();
+              await dialog.showMessageBox({
+                type: ok ? "info" : "warning",
+                title: uiText("本机集成", "Local Integration"),
+                message: ok
+                  ? uiText(
+                      "已配置 alt-review 命令行工具与 Agent Skill。",
+                      "alt-review CLI and Agent Skill are configured.",
+                    )
+                  : uiText("本机集成未完全完成。", "Local integration did not complete."),
+                detail:
+                  report && report.error
+                    ? report.error
+                    : uiText(
+                        `CLI 目录：${path.join(home, ".local", "bin")}\nAgent Skill：${path.join(home, ".agents", "skills", "alt-review", "SKILL.md")}`,
+                        `CLI folder: ${path.join(home, ".local", "bin")}\nAgent Skill: ${path.join(home, ".agents", "skills", "alt-review", "SKILL.md")}`,
+                      ),
+              });
+            } catch (err) {
+              await dialog.showMessageBox({
+                type: "error",
+                title: uiText("本机集成失败", "Local integration failed"),
+                message: err instanceof Error ? err.message : String(err),
+              });
+            }
+          },
+        },
+        { type: "separator" },
+        { role: "hide" },
+        { role: "hideOthers" },
+        { role: "unhide" },
+        { type: "separator" },
+        { role: "quit" },
+      ],
+    },
+    { role: "editMenu" },
+    { role: "windowMenu" },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
 function loadWindowBounds() {
@@ -175,12 +321,9 @@ async function isLegacyAltReviewServer(port) {
 }
 
 async function startInProcessBackend() {
-  const repoRoot = path.resolve(__dirname, "..", "..");
-  const coreEntry = pathToFileURL(path.join(repoRoot, "packages", "core", "dist", "index.js")).href;
-  const serverEntry = pathToFileURL(path.join(repoRoot, "packages", "cli", "dist", "server.js")).href;
-
-  const { WorkspaceStore, resolveWorkspacePaths } = await import(coreEntry);
-  const { createAltReviewServer } = await import(serverEntry);
+  const layout = resolveRuntimeLayout();
+  const { WorkspaceStore, resolveWorkspacePaths } = await import(layout.coreEntry);
+  const { createAltReviewServer } = await import(layout.serverEntry);
 
   if (isSmokeTest && (!process.env.ALT_REVIEW_DATA_DIR || !process.env.ALT_REVIEW_INDEX_PATH)) {
     smokeTempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "alt-review-desktop-smoke-"));
@@ -236,7 +379,7 @@ async function startInProcessBackend() {
   const store = new WorkspaceStore({ dataRoot, indexPath });
   storeInstance = store;
 
-  const server = createAltReviewServer(store, undefined, undefined, instanceToken);
+  const server = createAltReviewServer(store, layout.webDist, undefined, instanceToken);
   httpServer = server;
 
   activePort = await listenWithFallback(server, preferredPort);
@@ -399,6 +542,24 @@ function registerIpcHandlers() {
     await shell.openExternal(url);
     return true;
   });
+
+  ipcMain.handle("ar:getIntegrationStatus", (event) => {
+    if (!isTrustedOrigin(event)) return null;
+    try {
+      return localIntegration.getIntegrationStatus(getIntegrationOptions());
+    } catch (err) {
+      return { error: err instanceof Error ? err.message : String(err) };
+    }
+  });
+
+  ipcMain.handle("ar:installLocalIntegration", (event) => {
+    if (!isTrustedOrigin(event)) return { ok: false, error: "Untrusted origin" };
+    try {
+      return runManualIntegration();
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  });
 }
 
 function createWindow(port) {
@@ -553,7 +714,13 @@ app.whenReady().then(async () => {
   try {
     const port = await startInProcessBackend();
     registerIpcHandlers();
+    if (isMac) setupMacMenu();
     createWindow(port);
+    if (app.isPackaged === true && !isSmokeTest) {
+      setImmediate(() => {
+        void runAutoIntegrationOnce();
+      });
+    }
   } catch (err) {
     console.error("[alt-review-desktop] Failed to start:", err);
     if (!isSmokeTest) {

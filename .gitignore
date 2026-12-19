@@ -2,6 +2,7 @@
 node_modules/
 dist/
 build/
+.desktop-runtime/
 .venv/
 __pycache__/
 *.pyc

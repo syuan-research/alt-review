@@ -12,10 +12,14 @@
     "typecheck": "pnpm -r typecheck",
     "test": "vitest run",
     "test:watch": "vitest",
-    "desktop": "pnpm --filter @alt-review/desktop start"
+    "desktop": "pnpm --filter @alt-review/desktop start",
+    "build:desktop:dir": "node scripts/package-desktop.mjs --target=dir",
+    "build:desktop:win": "node scripts/package-desktop.mjs --target=win",
+    "build:desktop:mac": "node scripts/package-desktop.mjs --target=mac"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",
+    "electron-builder": "^26.18.0",
     "typescript": "^5.8.0",
     "vitest": "^3.1.0"
   }
