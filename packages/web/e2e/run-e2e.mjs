@@ -182,7 +182,13 @@ page.on("dialog", (dlg) => {
 });
 
 try {
-  await page.goto(baseUrl, { waitUntil: "networkidle" });
+  // Existing 38 regression groups assert Chinese UI copy; pin them explicitly to zh.
+  await page.addInitScript(() => {
+    try {
+      window.localStorage.setItem("alt-review-locale", "zh");
+    } catch {}
+  });
+  await page.goto(baseUrl + "/?lang=zh", { waitUntil: "networkidle" });
   await page.getByTestId("left-col-1").getByText("social-theory-trace").click();
   await page.waitForSelector("#turn-2");
 
@@ -1537,6 +1543,221 @@ try {
   );
   await page.getByTestId("code-tree-group-all").click();
   await page.getByTestId(`code-row-${otherOnlyCode.code_id}`).waitFor();
+
+  // 39. WP-2 bilingual i18n: English mode traverses core views with zero Han residue,
+  // and the language switcher switches en <-> zh instantly with localStorage/URL persistence.
+  const enTraceFile = path.join(fixtureDir, "global-theory-session.jsonl");
+  fs.writeFileSync(
+    enTraceFile,
+    [
+      JSON.stringify({
+        role: "user",
+        content: "Compare Archer's analytical dualism with Giddens's structuration theory.",
+        duration_ms: 300,
+      }),
+      JSON.stringify({
+        role: "assistant",
+        content:
+          "Analytical dualism separates structure and agency over time, while structuration theory treats structure as instantiated in practice.",
+        model: "example-model",
+        duration_ms: 1200,
+        output_tokens: 42,
+      }),
+    ].join("\n") + "\n",
+    "utf8",
+  );
+  const enProject = await store.initProject("Global Theory Review", { slug: "global-theory-review" });
+  const enImported = await importPathIntoStore(store, enTraceFile, { project_slug: enProject.slug });
+  const enCode = await store.addCode(enProject.slug, {
+    name: "Overclaim",
+    color: "#3f7d52",
+    definition: "Claims more than the evidence supports.",
+  });
+  await store.addCode(enProject.slug, {
+    name: "Nuanced Tension",
+    color: "#a87a28",
+    definition: "Names the irreducible tension.",
+  });
+  await store.upsertCoding(enProject.slug, {
+    source_id: enImported.meta.source_id,
+    target: { kind: "whole_source" },
+    code_ids: [enCode.code_id],
+    memo: "Boundary case marker.",
+  });
+
+  const enPage = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const enConsoleErrors = [];
+  const enPageErrors = [];
+  const enDialogEvents = [];
+  enPage.on("console", (msg) => {
+    if (msg.type() === "error") enConsoleErrors.push(msg.text());
+  });
+  enPage.on("pageerror", (err) => enPageErrors.push(String(err)));
+  enPage.on("dialog", (dlg) => {
+    enDialogEvents.push(dlg.message());
+    void dlg.dismiss();
+  });
+
+  async function enWorkspaceAction(id) {
+    if (!(await enPage.getByTestId(id).isVisible())) {
+      const menu = enPage.locator(".workspace-menu");
+      if ((await menu.count()) > 0 && (await enPage.locator(".workspace-menu[open]").count()) === 0) {
+        await enPage.locator(".workspace-menu summary").click();
+      }
+    }
+    await enPage.getByTestId(id).click();
+  }
+
+  async function enVisibleUiText() {
+    return await enPage.evaluate(() => {
+      const skipSelectors = [
+        "script", "style", "noscript", "textarea",
+        ".t-prose", ".seg-text", ".sheet-excerpt", ".org-ev-excerpt", ".org-ev-src",
+        ".memo-content", "[data-testid='memo-tiptap-editor']", "[data-testid='memo-raw-textarea']",
+        ".reader-content", ".pdf-page", ".markdown-body", ".agent-md",
+        ".import-row-body", ".import-preview-title", ".import-preview-meta", ".import-prev-turn-text",
+      ];
+      const skipped = (el) => skipSelectors.some((sel) => el.closest(sel));
+      const chunks = [];
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      while (walker.nextNode()) {
+        const node = walker.currentNode;
+        const el = node.parentElement;
+        if (!el || skipped(el)) continue;
+        const text = node.textContent || "";
+        if (!text.trim()) continue;
+        const cs = getComputedStyle(el);
+        if (cs.display === "none" || cs.visibility === "hidden" || cs.opacity === "0") continue;
+        chunks.push(text);
+      }
+      for (const el of document.querySelectorAll("input[placeholder], textarea[placeholder], [title], [aria-label]")) {
+        if (skipped(el)) continue;
+        const cs = getComputedStyle(el);
+        if (cs.display === "none" || cs.visibility === "hidden") continue;
+        for (const attr of ["placeholder", "title", "aria-label"]) {
+          const v = el.getAttribute(attr);
+          if (v) chunks.push(v);
+        }
+      }
+      return chunks.join("\n");
+    });
+  }
+
+  async function assertEnglishNoHan(step) {
+    const text = await enVisibleUiText();
+    const found = text.match(/[\u4e00-\u9fff]+/g);
+    assert.equal(found, null, step + ": English UI must contain no Han characters (found: " + (found ? found.slice(0, 12).join(" | ") : "") + ")");
+    return text;
+  }
+
+  await enPage.goto(baseUrl + "/?lang=en&project=global-theory-review", { waitUntil: "networkidle" });
+  await enPage.getByTestId("left-col-1").waitFor();
+  await enPage.waitForSelector("#turn-1");
+  await enPage.getByTestId("right-col").waitFor();
+  assert.equal(await enPage.evaluate(() => document.documentElement.lang), "en", "?lang=en must set <html lang=en>");
+  await assertEnglishNoHan("left nav / reader / right rail");
+
+  // Project menu + language switcher: English mode, then instant switch to Chinese.
+  await enPage.getByTestId("project-menu-btn").click();
+  await enPage.getByTestId("project-menu-popover").waitFor();
+  await assertEnglishNoHan("project menu");
+  const enSwitcherText = await enPage.getByTestId("language-switcher").innerText();
+  assert.ok(enSwitcherText.includes("Language"), "English switcher label must be English: " + enSwitcherText);
+
+  await enPage.getByTestId("lang-zh-btn").click();
+  assert.equal(await enPage.evaluate(() => document.documentElement.lang), "zh-CN", "Switch to zh must update <html lang=zh-CN>");
+  assert.equal(await enPage.evaluate(() => window.localStorage.getItem("alt-review-locale")), "zh", "Switch to zh must persist in localStorage");
+  await enPage.getByTestId("language-switcher").filter({ hasText: "语言" }).waitFor();
+  const zhSwitcherText = await enPage.getByTestId("language-switcher").innerText();
+  assert.ok(zhSwitcherText.includes("语言") && zhSwitcherText.includes("中文"), "Chinese switcher label must switch instantly: " + zhSwitcherText);
+  const projectMenuItemZh = await enPage.getByTestId("new-project-menu-item").innerText();
+  const projectMenuItemHan = projectMenuItemZh.match(/[\u4e00-\u9fff]/);
+  assert.ok(projectMenuItemHan, "UI copy must switch to Chinese immediately: " + projectMenuItemZh);
+
+  // Reload persists Chinese via URL param; navigating without ?lang persists via localStorage.
+  await enPage.reload({ waitUntil: "networkidle" });
+  await enPage.getByTestId("left-col-1").waitFor();
+  assert.equal(await enPage.evaluate(() => document.documentElement.lang), "zh-CN", "Reload must keep Chinese locale");
+  await enPage.goto(baseUrl + "/?project=global-theory-review", { waitUntil: "networkidle" });
+  await enPage.getByTestId("left-col-1").waitFor();
+  await enPage.waitForSelector("#turn-1");
+  assert.equal(await enPage.evaluate(() => document.documentElement.lang), "zh-CN", "LocalStorage locale must survive navigation without ?lang");
+
+  // Switch back to English -> persist across reload without ?lang.
+  await enPage.getByTestId("project-menu-btn").click();
+  await enPage.getByTestId("project-menu-popover").waitFor();
+  await enPage.getByTestId("lang-en-btn").click();
+  assert.equal(await enPage.evaluate(() => document.documentElement.lang), "en", "Switch back to en must update <html lang=en>");
+  assert.equal(await enPage.evaluate(() => window.localStorage.getItem("alt-review-locale")), "en", "Switch back to en must persist in localStorage");
+  await enPage.keyboard.press("Escape");
+  await enPage.getByTestId("project-menu-popover").waitFor({ state: "detached" });
+  await enPage.reload({ waitUntil: "networkidle" });
+  await enPage.getByTestId("left-col-1").waitFor();
+  await enPage.waitForSelector("#turn-1");
+  assert.equal(await enPage.evaluate(() => document.documentElement.lang), "en", "Reload without ?lang must keep English from localStorage");
+  await enPage.getByTestId("right-col").waitFor();
+  await assertEnglishNoHan("left nav / reader / right rail (after switch back)");
+
+  // Segments sheet views.
+  await enWorkspaceAction("mode-sheet-btn");
+  await enPage.getByTestId("sheet-view-codings").waitFor();
+  await assertEnglishNoHan("segments sheet (codings)");
+  await enPage.getByTestId("sheet-view-triage").click();
+  await enPage.getByTestId("sheet-triage-table").waitFor();
+  await assertEnglishNoHan("segments sheet (triage)");
+  await enPage.getByTestId("sheet-view-code-focus").click();
+  await enPage.getByTestId("sheet-code-focus-view").waitFor();
+  await assertEnglishNoHan("segments sheet (code focus)");
+
+  // Code organizer.
+  await enWorkspaceAction("mode-organize-btn");
+  await enPage.locator('[data-testid="org-canvas-view"], [data-testid="org-split-view"]').first().waitFor();
+  await assertEnglishNoHan("code organizer");
+  if (await enPage.getByTestId("organize-mode-split").isVisible()) {
+    await enPage.getByTestId("organize-mode-split").click();
+    await enPage.getByTestId("org-split-view").waitFor();
+    await assertEnglishNoHan("code organizer (Side-by-Side)");
+  }
+
+  // Memo workspace.
+  await enWorkspaceAction("mode-memo-btn");
+  await enPage.getByTestId("memo-workspace").waitFor();
+  await assertEnglishNoHan("memo workspace");
+
+  // Import panel from left nav.
+  await enWorkspaceAction("mode-reader-btn");
+  await enPage.getByTestId("open-import-btn").waitFor();
+  await enPage.getByTestId("open-import-btn").click();
+  await enPage.getByTestId("import-dialog").waitFor();
+  // Scan Recent tab UI chrome with user-data row/preview bodies stripped, then Files tab.
+  await enPage.getByTestId("import-dialog").waitFor();
+  await assertEnglishNoHan("import dialog (Recent)");
+  await enPage.getByTestId("import-tab-files").click();
+  await enPage.getByTestId("import-dropzone").waitFor();
+  await assertEnglishNoHan("import dialog (Files)");
+  await enPage.keyboard.press("Escape");
+  await enPage.getByTestId("import-dialog").waitFor({ state: "detached" });
+
+  // Export modals via project menu.
+  await enPage.getByTestId("project-menu-btn").click();
+  await enPage.getByTestId("export-html-btn").click();
+  await enPage.getByTestId("export-html-modal").waitFor();
+  await assertEnglishNoHan("export HTML modal");
+  await enPage.keyboard.press("Escape");
+  await enPage.getByTestId("export-html-modal").waitFor({ state: "detached" });
+
+  await enPage.getByTestId("project-menu-btn").click();
+  await enPage.getByTestId("export-qdpx-btn").click();
+  await enPage.getByTestId("export-qdpx-modal").waitFor();
+  await enPage.getByTestId("export-qdpx-report").waitFor();
+  await assertEnglishNoHan("export QDPX modal");
+  await enPage.keyboard.press("Escape");
+  await enPage.getByTestId("export-qdpx-modal").waitFor({ state: "detached" });
+
+  assert.equal(enConsoleErrors.length, 0, "English page console errors: " + enConsoleErrors.join("; "));
+  assert.equal(enPageErrors.length, 0, "English page errors: " + enPageErrors.join("; "));
+  assert.equal(enDialogEvents.length, 0, "English page browser dialogs: " + enDialogEvents.join("; "));
+  console.log("WP-2 bilingual i18n E2E: EN zero-Han residue + switcher/persistence PASSED.");
 
   assert.equal(consoleErrors.length, 0, `Console errors: ${consoleErrors.join("; ")}`);
   assert.equal(pageErrors.length, 0, `Page errors: ${pageErrors.join("; ")}`);

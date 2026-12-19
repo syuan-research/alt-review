@@ -1,3 +1,4 @@
+import { translate } from "./i18n/index.js";
 import { buildTextSpanAnchor, reanchorTextSpan } from "@alt-review/core/evidence";
 import type {
   AnchoredQuotationDto,
@@ -100,13 +101,13 @@ export function formatBytes(bytes: number): string {
 export function roleLabel(role: string): string {
   switch (role) {
     case "user":
-      return "用户";
+      return translate("k0738");
     case "assistant":
-      return "助手";
+      return translate("k0739");
     case "system":
-      return "系统";
+      return translate("k0265");
     case "tool":
-      return "工具";
+      return translate("k0740");
     default:
       return role;
   }
@@ -114,7 +115,7 @@ export function roleLabel(role: string): string {
 
 export function quotationExcerpt(target: QuotationTarget): string {
   switch (target.kind) {
-    case "pdf_region": return `PDF p.${target.page_number} ${target.excerpt ?? "区域"}`;
+    case "pdf_region": return `PDF p.${target.page_number} ${target.excerpt ?? translate("k0307")}`;
     case "text_span":
       return target.exact;
     case "multi_span":
@@ -169,11 +170,11 @@ export function describeQuotationTarget(
   blockToTurn: Map<string, number>,
 ): string {
   if (target.kind === "pdf_region") return quotationExcerpt(target);
-  if (target.kind === "whole_source") return "整篇/整条";
+  if (target.kind === "whole_source") return translate("k1133");
   if (target.kind === "text_span") {
     const t = blockToTurn.get(target.block_id);
     const clip = target.exact.length > 26 ? `${target.exact.slice(0, 26)}…` : target.exact;
-    return `${t ? `#${t} ` : ""}「${clip}」`;
+    return `${t ? `#${t} ` : ""}${translate("k1305", { v0: clip })}`;
   }
   if (target.kind === "multi_span") {
     const firstT = blockToTurn.get(target.segments[0]?.block_id ?? "");
@@ -186,15 +187,15 @@ export function describeQuotationTarget(
         : "";
     const joined = target.segments.map((s) => s.exact).join(" … ");
     const clip = joined.length > 26 ? `${joined.slice(0, 26)}…` : joined;
-    return `${rangeLbl}「${clip}」`;
+    return `${rangeLbl}${translate("k1305", { v0: clip })}`;
   }
-  if (target.kind !== "block_range") return "未知选区";
+  if (target.kind !== "block_range") return translate("k1134");
   const s = blockToTurn.get(target.start_block_id);
   const e = blockToTurn.get(target.end_block_id);
   if (s !== undefined && e !== undefined) {
-    return s === e ? `轮次 #${s}` : `区间 #${Math.min(s, e)}–#${Math.max(s, e)}`;
+    return s === e ? translate("k1297", { v0: s }) : translate("k1298", { v0: Math.min(s, e), v1: Math.max(s, e) });
   }
-  return `块范围`;
+  return translate("k1299");
 }
 
 export function resolveStagingTarget(

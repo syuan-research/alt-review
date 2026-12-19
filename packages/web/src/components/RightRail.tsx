@@ -1,3 +1,4 @@
+import { useI18n } from "../i18n/index.js";
 import React, { useMemo, useState } from "react";
 import type {
   AnchoredQuotationDto,
@@ -169,6 +170,7 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
     hasSource,
     focusedTurnTarget,
   }) => {
+  const { t: __t } = useI18n();
     // Criteria inline add state
     const [showNewCrit, setShowNewCrit] = useState(false);
     const [critTitle, setCritTitle] = useState("");
@@ -348,7 +350,7 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
         onFoldChange={onFoldChange}
         width={width}
         onWidthChange={onWidthChange}
-        foldLabel="编码与 Memo"
+        foldLabel={__t("k1021")}
         testId="right-col"
       >
         <div className="right-tabs" role="tablist">
@@ -359,9 +361,9 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
             className={`r-tab${activeTab === "focus" ? " active" : ""}`}
             onClick={() => onTabChange("focus")}
             data-testid="tab-focus"
-            title={isPdf ? "当前页的标注" : isDocument ? "当前聚焦段落的片段与整篇编码" : "当前聚焦轮次的片段与整条编码"}
+            title={isPdf ? __t("k1022") : isDocument ? __t("k1023") : __t("k1024")}
           >
-            当前段
+            {__t("k1025")}
           </button>
           {showCriteriaTab && (
             <button
@@ -372,7 +374,7 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
               onClick={() => onTabChange("criteria")}
               data-testid="tab-criteria"
             >
-              打分
+              {__t("k1026")}
             </button>
           )}
           <button
@@ -382,9 +384,9 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
             className={`r-tab${activeTab === "all" ? " active" : ""}`}
             onClick={() => onTabChange("all")}
             data-testid="tab-all"
-            title="本篇所有已标注片段汇总"
+            title={__t("k1027")}
           >
-            全文
+            {__t("k1028")}
             {aiEnabled && pendingStaging.length > 0 ? ` (${pendingStaging.length})` : ""}
           </button>
           <button
@@ -394,7 +396,7 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
             className={`r-tab${activeTab === "memo" ? " active" : ""}`}
             onClick={() => onTabChange("memo")}
             data-testid="tab-memo"
-            title="边读边写分析 Memo"
+            title={__t("k1029")}
           >
             Memo
           </button>
@@ -407,7 +409,7 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
             data-testid="tab-agent"
           >
             Agent
-            {agentActive && <span className="agent-tab-dot" title="本机 Agent 运行中或等待审批" />}
+            {agentActive && <span className="agent-tab-dot" title={__t("k1030")} />}
           </button>
         </div>
 
@@ -415,11 +417,11 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
         {activeTab === "focus" && (
           <div className="right-scroll">
             {!hasSource ? (
-              <div style={{ fontSize: 12, color: "var(--text-3)" }}>未打开材料。</div>
+              <div style={{ fontSize: 12, color: "var(--text-3)" }}>{__t("k1031")}</div>
             ) : (
               <>
                 <div className="sec-title">
-                  <span>{isPdf ? `第 ${focusedTurn} 页及整篇编码` : isDocument ? `段落 §${focusedTurn} 及整篇编码` : `轮次 #${focusedTurn} 及整条编码`}</span>
+                  <span>{isPdf ? __t("k1032", { v0: focusedTurn }) : isDocument ? __t("k1033", { v0: focusedTurn }) : __t("k1034", { v0: focusedTurn })}</span>
                   {focusedTurnTarget && (
                     <button
                       type="button"
@@ -433,7 +435,7 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
                         );
                       }}
                     >
-                      + 编码
+                      {__t("k1035")}
                     </button>
                   )}
                 </div>
@@ -449,9 +451,9 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
                       marginBottom: 10,
                     }}
                   >
-                    {isPdf ? "本页暂无标注" : isDocument
-                      ? "当前段落尚无标注。在正文划词、按 c 或从左栏拖入编码即可。"
-                      : "当前轮次尚无标注。在正文划词、按 c 或点左栏编码直接添加。"}
+                    {isPdf ? __t("k1036") : isDocument
+                      ? __t("k1037")
+                      : __t("k1038")}
                   </div>
                 ) : (
                   <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 12 }}>
@@ -481,7 +483,7 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
                 {aiEnabled && focusedPendingStaging.length > 0 && (
                   <>
                     <div className="sec-title">
-                      <span>AI 待审建议 ({focusedPendingStaging.length})</span>
+                      <span>{__t("k1039")}{focusedPendingStaging.length})</span>
                     </div>
                     <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                       {focusedPendingStaging.map((st) => (
@@ -507,14 +509,14 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
         {activeTab === "criteria" && (
           <div className="right-scroll">
             <div className="sec-title">
-              <span>逐标准打分</span>
+              <span>{__t("k1040")}</span>
               <button
                 type="button"
                 className="micro-btn"
                 data-testid="add-criterion-btn"
                 onClick={() => setShowNewCrit((v) => !v)}
               >
-                + 新标准
+                {__t("k1041")}
               </button>
             </div>
 
@@ -527,7 +529,7 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
               >
                 <input
                   className="flat-input"
-                  placeholder="标准名称（如：明确区分两派立场）"
+                  placeholder={__t("k1042")}
                   value={critTitle}
                   onChange={(e) => setCritTitle(e.target.value)}
                   autoFocus
@@ -535,7 +537,7 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
                 <textarea
                   className="flat-input"
                   style={{ height: 48, padding: "4px 6px", resize: "vertical" }}
-                  placeholder="判据描述（可随时修改）"
+                  placeholder={__t("k1043")}
                   value={critDesc}
                   onChange={(e) => setCritDesc(e.target.value)}
                 />
@@ -558,10 +560,10 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
                   </div>
                   <div style={{ display: "flex", gap: 4 }}>
                     <button type="button" className="flat-btn" onClick={() => setShowNewCrit(false)}>
-                      取消
+                      {__t("k0274")}
                     </button>
                     <button type="submit" className="flat-btn primary" disabled={!critTitle.trim()}>
-                      保存
+                      {__t("k0250")}
                     </button>
                   </div>
                 </div>
@@ -570,7 +572,7 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
 
             {criteria.length === 0 ? (
               <div style={{ fontSize: 12, color: "var(--text-3)", padding: "8px 0" }}>
-                暂无评测标准。点击「+ 新标准」添加逐条检查项。
+                {__t("k1044")}
               </div>
             ) : (
               criteria.map((crit) => {
@@ -595,7 +597,7 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
             {calibration && (
               <div className="eg-metrics">
                 <div style={{ display: "flex", justifyContent: "space-between" }}>
-                  <span>人机一致率</span>
+                  <span>{__t("k1045")}</span>
                   <strong>
                     {calibration.agreement_rate === null
                       ? "—"
@@ -619,7 +621,7 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
                         {ca.title}
                       </span>
                       <span>
-                        覆盖 {Math.round((ca.alignment.failure_coverage ?? 0) * 100)}% · 误报{" "}
+                        {__t("k1046")} {Math.round((ca.alignment.failure_coverage ?? 0) * 100)}{__t("k1047")}{" "}
                         {Math.round((ca.alignment.false_failure_rate ?? 0) * 100)}%
                       </span>
                     </div>
@@ -633,7 +635,7 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
         {activeTab === "all" && (
           <div className="right-scroll">
             <div className="sec-title">
-              <span>全文全部片段 ({filteredAllAnnotations.length})</span>
+              <span>{__t("k1048")}{filteredAllAnnotations.length})</span>
             </div>
 
             {(usedCodesInSource.length > 0 || uncodedCount > 0) && (
@@ -656,7 +658,7 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
                         className={`filter-chip code-filter-chip${allCodeFilter === "" ? " active" : ""}`}
                         onClick={() => setAllCodeFilter("")}
                       >
-                        <span>全部</span>
+                        <span>{__t("k0807")}</span>
                         <span className="cnt">{annotations.length}</span>
                       </button>
                       {uncodedCount > 0 && (
@@ -667,7 +669,7 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
                             setAllCodeFilter(allCodeFilter === "__uncoded__" ? "" : "__uncoded__")
                           }
                         >
-                          <span>未编码</span>
+                          <span>{__t("k1049")}</span>
                           <span className="cnt">{uncodedCount}</span>
                         </button>
                       )}
@@ -693,7 +695,7 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
                     <div className="marks-tags-grid-wrap">
                       <div
                         className="marks-tags-grid"
-                        title="双击空白处收起编码筛选"
+                        title={__t("k1050")}
                         onDoubleClick={(e) => {
                           if ((e.target as HTMLElement).closest("button")) return;
                           setTagsExpanded(false);
@@ -705,7 +707,7 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
                           className={`filter-chip code-filter-chip${allCodeFilter === "" ? " active" : ""}`}
                           onClick={() => setAllCodeFilter("")}
                         >
-                          <span>全部</span>
+                          <span>{__t("k0807")}</span>
                           <span className="cnt">{annotations.length}</span>
                         </button>
                         {uncodedCount > 0 && (
@@ -716,13 +718,13 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
                               setAllCodeFilter(allCodeFilter === "__uncoded__" ? "" : "__uncoded__")
                             }
                           >
-                            <span>未编码</span>
+                            <span>{__t("k1049")}</span>
                             <span className="cnt">{uncodedCount}</span>
                           </button>
                         )}
                         {filteredUsedCodes.length === 0 ? (
                           <span style={{ fontSize: "var(--fs-xs)", color: "var(--text-3)", padding: "2px 4px" }}>
-                            无匹配编码
+                            {__t("k1051")}
                           </span>
                         ) : (
                           filteredUsedCodes.map(({ node, count }) => (
@@ -750,7 +752,7 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
                           className="flat-input"
                           style={{ flex: 1, height: 22, fontSize: "var(--fs-xs)" }}
                           value={tagFilterQuery}
-                          placeholder="筛选编码…"
+                          placeholder={__t("k1052")}
                           onChange={(e) => setTagFilterQuery(e.target.value)}
                         />
                         <span className="marks-tag-total">
@@ -801,8 +803,8 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
                         return !v;
                       });
                     }}
-                    title={tagsExpanded ? "点击或上拉收起编码筛选条" : "点击或下拉展开全部编码"}
-                    aria-label={tagsExpanded ? "收起编码筛选条" : "展开查看全部编码"}
+                    title={tagsExpanded ? __t("k1053") : __t("k1054")}
+                    aria-label={tagsExpanded ? __t("k1055") : __t("k1056")}
                   >
                     <span className="agent-cfg-fold-pill" />
                   </button>
@@ -812,7 +814,7 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
 
             {filteredAllAnnotations.length === 0 ? (
               <div style={{ fontSize: 12, color: "var(--text-3)", marginBottom: 14 }}>
-                当前文件暂无匹配编码或 Memo。
+                {__t("k1057")}
               </div>
             ) : (
               <div style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 16 }}>
@@ -843,14 +845,14 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
             {aiEnabled && (
               <>
                 <div className="sec-title">
-                  <span>AI 建议收件箱 ({pendingStaging.length})</span>
+                  <span>{__t("k1058")}{pendingStaging.length})</span>
                   {pendingStaging.length > 0 && (
                     <div style={{ display: "flex", gap: 4 }}>
                       <button type="button" className="micro-btn" onClick={selectAllPending}>
-                        全选
+                        {__t("k0492")}
                       </button>
                       <button type="button" className="micro-btn" onClick={invertPending}>
-                        反选
+                        {__t("k1059")}
                       </button>
                     </div>
                   )}
@@ -870,7 +872,7 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
                       fontSize: 11.5,
                     }}
                   >
-                    <span>已选 {selectedPendingItems.length} 条</span>
+                    <span>{__t("k0461")} {selectedPendingItems.length} {__t("k0613")}</span>
                     <div style={{ display: "flex", gap: 4 }}>
                       <button
                         type="button"
@@ -880,7 +882,7 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
                           setSelectedStagingIds(new Set());
                         }}
                       >
-                        批量采纳
+                        {__t("k1060")}
                       </button>
                       <button
                         type="button"
@@ -890,7 +892,7 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
                           setSelectedStagingIds(new Set());
                         }}
                       >
-                        批量拒噪
+                        {__t("k1061")}
                       </button>
                     </div>
                   </div>
@@ -898,7 +900,7 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
 
                 {pendingStaging.length === 0 ? (
                   <div style={{ fontSize: 12, color: "var(--text-3)", marginBottom: 12 }}>
-                    本条暂无待审 AI 建议。
+                    {__t("k1062")}
                   </div>
                 ) : (
                   <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 14 }}>
@@ -941,13 +943,13 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
                     onClick={() => setDismissedOpen((v) => !v)}
                   >
                     <ChevronIcon open={dismissedOpen} size={10} />
-                    <span>已拒噪音 ({dismissedStaging.length})</span>
+                    <span>{__t("k1063")}{dismissedStaging.length})</span>
                   </button>
                   {dismissedOpen && (
                     <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 6 }}>
                       {dismissedStaging.length === 0 ? (
                         <div style={{ fontSize: 11.5, color: "var(--text-3)", paddingLeft: 14 }}>
-                          暂无已拒噪音
+                          {__t("k1064")}
                         </div>
                       ) : (
                         dismissedStaging.map((st) => (
@@ -964,7 +966,7 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
                             <div>{st.rationale}</div>
                             {st.latest_calibration?.rationale && (
                               <div style={{ marginTop: 2, color: "var(--text-2)" }}>
-                                拒因：{st.latest_calibration.rationale}
+                                {__t("k1065")}{st.latest_calibration.rationale}
                               </div>
                             )}
                           </div>
@@ -1055,6 +1057,7 @@ interface CriterionRowProps {
 
 const CriterionRow: React.FC<CriterionRowProps> = React.memo(
   ({ criterion, currentGrade, passCount, failCount, disabled, onGrade, onPatch, onDelete }) => {
+  const { t: __t } = useI18n();
     const [title, setTitle] = useState(criterion.title);
     const [desc, setDesc] = useState(criterion.description);
     const [confirmDel, setConfirmDel] = useState(false);
@@ -1073,7 +1076,7 @@ const CriterionRow: React.FC<CriterionRowProps> = React.memo(
               disabled={disabled}
               className={`thumb-btn${currentGrade === "pass" ? " up-on" : ""}`}
               onClick={() => void onGrade(currentGrade === "pass" ? null : "pass")}
-              title="该标准通过"
+              title={__t("k1066")}
               data-testid={`crit-pass-${criterion.criterion_id}`}
             >
               <ThumbUpIcon size={11} />
@@ -1084,7 +1087,7 @@ const CriterionRow: React.FC<CriterionRowProps> = React.memo(
               disabled={disabled}
               className={`thumb-btn${currentGrade === "fail" ? " dn-on" : ""}`}
               onClick={() => void onGrade(currentGrade === "fail" ? null : "fail")}
-              title="该标准未通过"
+              title={__t("k1067")}
               data-testid={`crit-fail-${criterion.criterion_id}`}
             >
               <ThumbDownIcon size={11} />
@@ -1106,7 +1109,7 @@ const CriterionRow: React.FC<CriterionRowProps> = React.memo(
           <button
             type="button"
             className="eg-method"
-            title="点击切换评估方式（LLM / Python）"
+            title={__t("k1068")}
             onClick={() =>
               void onPatch({
                 eval_method: criterion.eval_method === "llm_judge" ? "code" : "llm_judge",
@@ -1123,13 +1126,13 @@ const CriterionRow: React.FC<CriterionRowProps> = React.memo(
               style={{ color: "var(--c-red)" }}
               onClick={() => void onDelete()}
             >
-              删?
+              {__t("k1069")}
             </button>
           ) : (
             <button
               type="button"
               className="micro-btn"
-              title="删除此标准"
+              title={__t("k1070")}
               onClick={() => setConfirmDel(true)}
               onMouseLeave={() => setConfirmDel(false)}
             >
@@ -1141,7 +1144,7 @@ const CriterionRow: React.FC<CriterionRowProps> = React.memo(
         <textarea
           className="eg-desc"
           rows={2}
-          placeholder="填写标准细则…"
+          placeholder={__t("k1071")}
           value={desc}
           onChange={(e) => setDesc(e.target.value)}
           onBlur={() => {

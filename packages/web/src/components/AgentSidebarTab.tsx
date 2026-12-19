@@ -1,3 +1,4 @@
+import { translate, useI18n } from "../i18n/index.js";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   api,
@@ -246,7 +247,7 @@ function extractPendingApprovals(provider: AgentProviderId, state: Record<string
         provider: "alt-theory",
         request_id: approvalId,
         kind: kind ?? "confirm",
-        title: asStr(obj.title) ?? asStr(obj.prompt) ?? asStr(obj.message) ?? "Alt Theory 请求审批",
+        title: asStr(obj.title) ?? asStr(obj.prompt) ?? asStr(obj.message) ?? translate("k0218"),
         detail: asStr(obj.detail) ?? asStr(obj.command) ?? asStr(obj.description),
         options: opts,
       });
@@ -259,7 +260,7 @@ function extractPendingApprovals(provider: AgentProviderId, state: Record<string
         provider: "codex",
         request_id: reqId,
         method: asStr(evData.method),
-        title: asStr(evData.method) ?? "Codex 请求审批",
+        title: asStr(evData.method) ?? translate("k0219"),
         detail:
           asStr(params.command) ??
           asStr(params.reason) ??
@@ -283,6 +284,7 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
   onToast,
   onActivityChange,
 }) => {
+  const { t: __t } = useI18n();
   const [providers, setProviders] = useState<AgentProviderInfoDto[]>([]);
   const [threads, setThreads] = useState<AgentThreadDto[]>([]);
   const [discoveryWarning, setDiscoveryWarning] = useState<string | null>(null);
@@ -554,7 +556,7 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
       }
       if (eventName === "bridge_error" || eventName === "provider_disconnected") {
         setRunning(false);
-        setStreamError(asStr(data.message) ?? "本地 Agent 连接中断。");
+        setStreamError(asStr(data.message) ?? __t("k0220"));
         return;
       }
 
@@ -632,7 +634,7 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
                 provider: "alt-theory",
                 request_id: approvalId,
                 kind: (asStr(data.kind) as PendingApproval["kind"]) ?? "confirm",
-                title: asStr(data.title) ?? asStr(data.prompt) ?? asStr(data.message) ?? "Alt Theory 请求审批",
+                title: asStr(data.title) ?? asStr(data.prompt) ?? asStr(data.message) ?? __t("k0218"),
                 detail: asStr(data.detail) ?? asStr(data.command),
                 options: opts,
               },
@@ -641,7 +643,7 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
         } else if (eventName === "needs_human_input") {
           const runId = asStr(data.runId) ?? activeRunIdRef.current ?? "";
           const hi = asObj(data.humanInput);
-          const prompt = asStr(hi.question) ?? asStr(hi.prompt) ?? asStr(data.message) ?? "Agent 需要你的补充说明：";
+          const prompt = asStr(hi.question) ?? asStr(hi.prompt) ?? asStr(data.message) ?? __t("k0221");
           setNeedsInput({ run_id: runId, prompt, settled: false });
         } else if (eventName === "run_completed" || eventName === "run_failed" || eventName === "run_interrupted") {
           setRunning(false);
@@ -655,7 +657,7 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
             setNeedsInput(null);
           }
           if (eventName === "run_failed") {
-            setStreamError(asStr(asObj(data.run).error) ?? asStr(data.error) ?? "运行失败");
+            setStreamError(asStr(asObj(data.run).error) ?? asStr(data.error) ?? __t("k0222"));
           }
           void notifyTurnCompleted();
         }
@@ -700,7 +702,7 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
               provider: "codex",
               request_id: reqId,
               method: asStr(data.method),
-              title: asStr(data.method) ?? "Codex 请求审批",
+              title: asStr(data.method) ?? __t("k0219"),
               detail:
                 asStr(params.command) ??
                 asStr(params.reason) ??
@@ -722,7 +724,7 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
         );
         void notifyTurnCompleted();
       } else if (eventName === "error") {
-        setStreamError(asStr(data.message) ?? "Codex 返回错误");
+        setStreamError(asStr(data.message) ?? __t("k0223"));
       }
     },
     [notifyTurnCompleted, setActiveRun, setActiveTurn],
@@ -835,7 +837,7 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
         if (thread.provider === "alt-theory" && liveRun.status === "needs_human_input" && liveRun.completedAt) {
           setNeedsInput({
             run_id: asStr(liveRun.runId) ?? "",
-            prompt: "该对话正在等待你的补充输入：",
+            prompt: __t("k0224"),
             settled: true,
           });
         } else {
@@ -863,8 +865,8 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
     if (info && info.status !== "ready") {
       onToast(
         prov === "alt-theory"
-          ? "本地 Alt Theory 尚未运行，请先启动 Alt Theory 或切换到 Codex。"
-          : `Codex 当前状态：${info.status}（${info.detail ?? "请确认本机已安装并登录 codex"}）`,
+          ? __t("k0225")
+          : __t("k0226", { v0: info.status, v1: info.detail ?? __t("k0227") }),
       );
       return;
     }
@@ -921,8 +923,8 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
       if (info && info.status !== "ready") {
         setStreamError(
           selectedProvider === "alt-theory"
-            ? "Alt Theory 未运行，请先启动或切到 Codex。"
-            : `Codex 不可用：${info.detail ?? info.status}`,
+            ? __t("k0228")
+            : __t("k0229", { v0: info.detail ?? info.status }),
         );
         return;
       }
@@ -957,7 +959,7 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
     }
     setAttachedRefs([]);
     setStreamError(null);
-    setMessages((prev) => [...prev, { id: `u-${Date.now()}`, role: "user", text: text || "（查看附带证据）" }]);
+    setMessages((prev) => [...prev, { id: `u-${Date.now()}`, role: "user", text: text || __t("k0230") }]);
     window.requestAnimationFrame(() => scrollToBottom());
 
     const currentTurnId = activeTurnIdRef.current;
@@ -1060,7 +1062,7 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
       await api.stopAgentThread(projectSlug, activeThread.thread_id, activeRunId);
       setRunning(false);
     } catch (err) {
-      onToast(`停止失败：${err instanceof Error ? err.message : String(err)}`);
+      onToast(__t("k0231", { v0: err instanceof Error ? err.message : String(err) }));
     }
   };
 
@@ -1077,7 +1079,7 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
       setPendingApprovals((prev) => prev.filter((p) => p.request_id !== item.request_id));
       setApprovalInputDraft("");
     } catch (err) {
-      onToast(`提交审批失败：${err instanceof Error ? err.message : String(err)}`);
+      onToast(__t("k0232", { v0: err instanceof Error ? err.message : String(err) }));
     }
   };
 
@@ -1100,7 +1102,7 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
       setRunning(true);
     } catch (err) {
       abortStream();
-      onToast(`提交回复失败：${err instanceof Error ? err.message : String(err)}`);
+      onToast(__t("k0233", { v0: err instanceof Error ? err.message : String(err) }));
     }
   };
 
@@ -1110,16 +1112,16 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
       const { thread } = await api.patchAgentThreadConfig(projectSlug, activeThread.thread_id, patch);
       setThreads((prev) => prev.map((t) => (t.thread_id === thread.thread_id ? thread : t)));
       if (patch.visibility) setVisibility(patch.visibility);
-      onToast("已更新对话配置");
+      onToast(__t("k0234"));
     } catch (err) {
-      onToast(`更新配置失败：${err instanceof Error ? err.message : String(err)}`);
+      onToast(__t("k0235", { v0: err instanceof Error ? err.message : String(err) }));
     }
   };
 
   if (!projectSlug) {
     return (
       <div className="right-scroll" data-testid="agent-tab-empty">
-        <div style={{ fontSize: 12, color: "var(--text-3)" }}>请先选择项目再连接本地 Agent。</div>
+        <div style={{ fontSize: 12, color: "var(--text-3)" }}>{__t("k0236")}</div>
       </div>
     );
   }
@@ -1193,13 +1195,13 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
           value={activeThreadId ?? ""}
           onChange={(e) => setActiveThreadId(e.target.value || null)}
           data-testid="agent-thread-select"
-          aria-label="选择本地 Agent 对话"
+          aria-label={__t("k0237")}
         >
-          <option value="">新对话</option>
+          <option value="">{__t("k0238")}</option>
           {threads.map((t) => (
             <option key={t.thread_id} value={t.thread_id}>
               [{t.provider === "alt-theory" ? "AT" : "CX"}] {t.title}
-              {t.visibility === "background" ? " · 后台" : ""}
+              {t.visibility === "background" ? __t("k0239") : ""}
             </option>
           ))}
         </select>
@@ -1208,7 +1210,7 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
           className="micro-btn"
           data-testid="agent-new-thread-btn"
           onClick={() => void handleNewThread()}
-          title="新建本地 Agent 对话"
+          title={__t("k0240")}
         >
           +
         </button>
@@ -1217,7 +1219,7 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
           className="micro-btn"
           onClick={() => void loadProvidersAndThreads()}
           disabled={loadingInit}
-          title="刷新本地 Agent 状态与会话列表"
+          title={__t("k0241")}
         >
           ↻
         </button>
@@ -1226,8 +1228,8 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
           className={`micro-btn${configOpen ? " active" : ""}`}
           data-testid="agent-config-toggle"
           onClick={() => setConfigOpen((v) => !v)}
-          title="配置模型、审批策略、思考档位与列表可见性"
-          aria-label="展开或收起配置"
+          title={__t("k0242")}
+          aria-label={__t("k0243")}
         >
           <GearIcon size={12} />
         </button>
@@ -1237,7 +1239,7 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
       {configOpen && (
         <div className="agent-config-strip" data-testid="agent-config-strip">
           <label className="agent-cfg-row">
-            <span>新对话工作区</span>
+            <span>{__t("k0244")}</span>
             <select
               className="flat-input"
               disabled={savingWorkspace}
@@ -1248,34 +1250,34 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
                 else void saveWorkspace(value ? { project_id: value.slice("project:".length) } : null);
               }}
             >
-              <option value="">{workspaceProvider === "alt-theory" ? "独立对话" : "Codex 默认目录"}</option>
+              <option value="">{workspaceProvider === "alt-theory" ? __t("k0245") : __t("k0246")}</option>
               {projectId && !availableProjects.some((item) => item.id === projectId) && (
-                <option value={"project:" + projectId}>已绑定项目（当前不可用）</option>
+                <option value={"project:" + projectId}>{__t("k0247")}</option>
               )}
               {availableProjects.map((item) => (
                 <option key={item.id} value={"project:" + item.id} title={item.folders.join("\n")}>
                   {item.name}
                 </option>
               ))}
-              <option value="cwd">自定义目录</option>
+              <option value="cwd">{__t("k0248")}</option>
             </select>
           </label>
           {(customWorkspace !== null || customCwd) && (
             <div className="agent-cfg-row">
               <input
                 className="flat-input"
-                aria-label="工作区绝对路径"
-                placeholder="工作区绝对路径"
+                aria-label={__t("k0249")}
+                placeholder={__t("k0249")}
                 value={customWorkspace ?? customCwd}
                 onChange={(event) => setCustomWorkspace(event.target.value)}
               />
               <button type="button" disabled={savingWorkspace || !(customWorkspace ?? customCwd).trim()}
-                onClick={() => void saveWorkspace({ cwd: (customWorkspace ?? customCwd).trim() })}>保存</button>
+                onClick={() => void saveWorkspace({ cwd: (customWorkspace ?? customCwd).trim() })}>{__t("k0250")}</button>
             </div>
           )}
           {availableModels.length > 0 && (
             <label className="agent-cfg-row">
-              <span>模型</span>
+              <span>{__t("k0251")}</span>
               <select
                 className="flat-input"
                 value={selectedModel?.key ?? modelValue}
@@ -1287,7 +1289,7 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
                   }
                 }}
               >
-                <option value="">默认</option>
+                <option value="">{__t("k0252")}</option>
                 {availableModels.map((m) => (
                   <option key={m.key} value={m.key}>
                     {m.key}
@@ -1297,7 +1299,7 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
             </label>
           )}
           <label className="agent-cfg-row">
-            <span>审批</span>
+            <span>{__t("k0253")}</span>
             <select
               className="flat-input"
               value={approvalMode}
@@ -1307,7 +1309,7 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
                 if (activeThread && val) void handlePatchConfig({ approval_mode: val });
               }}
             >
-              <option value="">默认</option>
+              <option value="">{__t("k0252")}</option>
               {availablePermissions.map((p) => (
                 <option key={p} value={p}>
                   {p}
@@ -1316,7 +1318,7 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
             </select>
           </label>
           <label className="agent-cfg-row">
-            <span>思考</span>
+            <span>{__t("k0254")}</span>
             <select
               className="flat-input"
               value={effortValue}
@@ -1326,14 +1328,14 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
                 if (activeThread && val) void handlePatchConfig({ reasoning_effort: val });
               }}
             >
-              <option value="">默认</option>
+              <option value="">{__t("k0252")}</option>
               <option value="low">low</option>
               <option value="medium">medium</option>
               <option value="high">high</option>
             </select>
           </label>
           <label className="agent-cfg-row">
-            <span>列表</span>
+            <span>{__t("k0255")}</span>
             <select
               className="flat-input"
               data-testid="agent-visibility-select"
@@ -1344,8 +1346,8 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
                 if (activeThread) void handlePatchConfig({ visibility: val });
               }}
             >
-              <option value="visible">前景（保留在列表）</option>
-              <option value="background">后台（不在 Alt Theory 列表露面）</option>
+              <option value="visible">{__t("k0256")}</option>
+              <option value="background">{__t("k0257")}</option>
             </select>
           </label>
           <button
@@ -1378,8 +1380,8 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
               cfgGrabStartRef.current = null;
               setConfigOpen(false);
             }}
-            title="点击或上拉收起配置"
-            aria-label="收起配置"
+            title={__t("k0258")}
+            aria-label={__t("k0259")}
           >
             <span className="agent-cfg-fold-pill" />
           </button>
@@ -1388,7 +1390,7 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
 
       {discoveryWarning && (
         <div className="agent-notice" data-testid="agent-discovery-warning">
-          Alt Theory 未连接（仍可使用 Codex 或已保存对话）。
+          {__t("k0260")}
         </div>
       )}
 
@@ -1402,8 +1404,7 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
       <div className="agent-chat-scroll" ref={chatScrollRef} data-testid="agent-chat-scroll">
         {messages.length === 0 ? (
           <div style={{ fontSize: "var(--fs-xs)", color: "var(--text-3)", lineHeight: 1.6 }}>
-            直接向本机 {selectedProvider === "alt-theory" ? "Alt Theory" : "Codex"} 提问当前轨迹、Codebook 或分析思路。
-            Agent 若通过 <code>alt-review</code> CLI 写入建议，回合结束后将自动同步到 Staging。
+            {__t("k0261")} {selectedProvider === "alt-theory" ? "Alt Theory" : "Codex"} {__t("k0262")} <code>alt-review</code> {__t("k0263")}
           </div>
         ) : (
           messages.map((m, idx) => (
@@ -1413,8 +1414,8 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
             >
               <div className="agent-msg-role">
                 <span>
-                  {m.role === "user" ? "你" : m.role === "assistant" ? (activeThread?.provider === "codex" ? "Codex" : "Alt Theory") : "系统"}
-                  {m.streaming && <span style={{ marginLeft: 6, color: "var(--steel)" }}>生成中…</span>}
+                  {m.role === "user" ? __t("k0264") : m.role === "assistant" ? (activeThread?.provider === "codex" ? "Codex" : "Alt Theory") : __t("k0265")}
+                  {m.streaming && <span style={{ marginLeft: 6, color: "var(--steel)" }}>{__t("k0266")}</span>}
                 </span>
                 {!m.streaming && m.text && (
                   <button
@@ -1423,21 +1424,21 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
                     onClick={() => {
                       void navigator.clipboard
                         .writeText(m.text)
-                        .then(() => onToast("已复制消息"))
-                        .catch(() => onToast("复制失败"));
+                        .then(() => onToast(__t("k0267")))
+                        .catch(() => onToast(__t("k0268")));
                     }}
-                    title="复制整条消息 (Markdown)"
+                    title={__t("k0216")}
                   >
-                    复制
+                    {__t("k0193")}
                   </button>
                 )}
               </div>
               {m.thinking && (
                 <details className="agent-think-fold">
-                  <summary>思考过程</summary>
+                  <summary>{__t("k0269")}</summary>
                   <div
                     className="agent-think-body"
-                    title="单击空白处可收起思考过程（拖动可正常选字）"
+                    title={__t("k0270")}
                     onPointerDown={(e) => {
                       thinkDownPosRef.current = { x: e.clientX, y: e.clientY };
                     }}
@@ -1475,7 +1476,7 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
 
         {newStagingHintCount > 0 && !aiEnabled && onRevealAiSuggestions && (
           <div className="agent-staging-hint" data-testid="agent-staging-hint">
-            <span>已有 {newStagingHintCount} 条待审 AI 建议（当前顶栏 AI 建议层未打开）</span>
+            <span>{__t("k0271")} {newStagingHintCount} {__t("k0272")}</span>
             <button
               type="button"
               className="micro-btn"
@@ -1484,7 +1485,7 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
                 onRevealAiSuggestions();
               }}
             >
-              显示并审核
+              {__t("k0273")}
             </button>
           </div>
         )}
@@ -1515,7 +1516,7 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
                       className="micro-btn"
                       onClick={() => void handleRespondApproval(item, { decision: "cancel" })}
                     >
-                      取消
+                      {__t("k0274")}
                     </button>
                   </div>
                 ) : item.kind === "input" ? (
@@ -1524,14 +1525,14 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
                       className="flat-input"
                       value={approvalInputDraft}
                       onChange={(e) => setApprovalInputDraft(e.target.value)}
-                      placeholder="输入回复…"
+                      placeholder={__t("k0275")}
                     />
                     <button
                       type="button"
                       className="flat-btn primary"
                       onClick={() => void handleRespondApproval(item, { text: approvalInputDraft })}
                     >
-                      提交
+                      {__t("k0276")}
                     </button>
                   </div>
                 ) : (
@@ -1541,14 +1542,14 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
                       className="flat-btn primary"
                       onClick={() => void handleRespondApproval(item, { accept: true })}
                     >
-                      同意
+                      {__t("k0277")}
                     </button>
                     <button
                       type="button"
                       className="flat-btn"
                       onClick={() => void handleRespondApproval(item, { accept: false })}
                     >
-                      拒绝
+                      {__t("k0278")}
                     </button>
                   </div>
                 )
@@ -1559,14 +1560,14 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
                     className="flat-btn primary"
                     onClick={() => void handleRespondApproval(item, { decision: "accept" })}
                   >
-                    允许 (Accept)
+                    {__t("k0279")}
                   </button>
                   <button
                     type="button"
                     className="flat-btn"
                     onClick={() => void handleRespondApproval(item, { decision: "decline" })}
                   >
-                    拒绝 (Decline)
+                    {__t("k0280")}
                   </button>
                 </div>
               )}
@@ -1578,7 +1579,7 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
               <div style={{ fontWeight: 560, fontSize: "var(--fs-xs)" }}>{needsInput.prompt}</div>
               {!needsInput.settled ? (
                 <div style={{ fontSize: "var(--fs-xs)", color: "var(--text-3)", marginTop: 4 }}>
-                  等待本轮停稳后再提交回复…
+                  {__t("k0281")}
                 </div>
               ) : (
                 <div style={{ display: "flex", gap: 4, marginTop: 6 }}>
@@ -1586,10 +1587,10 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
                     className="flat-input"
                     value={needsInputDraft}
                     onChange={(e) => setNeedsInputDraft(e.target.value)}
-                    placeholder="回复 Agent 并继续…"
+                    placeholder={__t("k0282")}
                   />
                   <button type="submit" className="flat-btn primary" disabled={!needsInputDraft.trim()}>
-                    继续
+                    {__t("k0283")}
                   </button>
                 </div>
               )}
@@ -1608,12 +1609,12 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
                 className="agent-ref-chip"
                 title={
                   ref.quotation_id
-                    ? `引用选段 ${ref.quotation_id}（${ref.blind ? "盲审：仅传递原文选段，不暴露你的编码与 Memo" : "含注：Agent 可读取你的编码与 Memo"}）`
-                    : `引用来源 ${ref.source_id}${ref.turn_idx !== undefined ? ` 第 ${ref.turn_idx} 轮/段` : ""}`
+                    ? __t("k0284", { v0: ref.quotation_id, v1: ref.blind ? __t("k0285") : __t("k0286") })
+                    : __t("k0287", { v0: ref.source_id, v1: ref.turn_idx !== undefined ? __t("k0288", { v0: ref.turn_idx }) : "" })
                 }
               >
                 {ref.quotation_id
-                  ? `选段 ${ref.quotation_id.slice(0, 6)}`
+                  ? __t("k0289", { v0: ref.quotation_id.slice(0, 6) })
                   : ref.source_id.slice(0, 10)}
                 {ref.turn_idx !== undefined ? ` #${ref.turn_idx}` : ""}
                 {ref.quotation_id && (
@@ -1626,16 +1627,16 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
                         prev.map((item, i) => (i === idx ? { ...item, blind: !item.blind } : item)),
                       )
                     }
-                    title={ref.blind ? "当前为盲审（不暴露你的编码和 Memo），点击切换为含注" : "当前含批注，点击切换为盲审"}
+                    title={ref.blind ? __t("k0290") : __t("k0291")}
                   >
-                    {ref.blind ? "盲审" : "含注"}
+                    {ref.blind ? __t("k0292") : __t("k0293")}
                   </button>
                 )}
                 <button
                   type="button"
                   className="agent-ref-rm"
                   onClick={() => setAttachedRefs((prev) => prev.filter((_, i) => i !== idx))}
-                  aria-label="移除证据引用"
+                  aria-label={__t("k0294")}
                 >
                   ×
                 </button>
@@ -1653,8 +1654,8 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
             onChange={(e) => setDraft(e.target.value)}
             placeholder={
               running
-                ? "运行中：输入追问可实时引导（Enter 发送，Shift+Enter 换行）"
-                : "向本地 Agent 提问（Enter 发送，Shift+Enter 换行）"
+                ? __t("k0295")
+                : __t("k0296")
             }
             data-testid="agent-composer-input"
             onKeyDown={(e) => {
@@ -1685,11 +1686,11 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
                   onClick={handleAttachCurrentContext}
                   title={
                     activeQuotationId
-                      ? `附带当前选段（默认盲审，可在标签上切换）·「${activeSourceTitle ?? activeSourceId}」#${focusedTurn}`
-                      : `附带当前来源「${activeSourceTitle ?? activeSourceId}」#${focusedTurn}`
+                      ? __t("k0297", { v0: activeSourceTitle ?? activeSourceId, v1: focusedTurn })
+                      : __t("k0298", { v0: activeSourceTitle ?? activeSourceId, v1: focusedTurn })
                   }
                 >
-                  {activeQuotationId ? "+ 当前选段" : `+ #${focusedTurn}`}
+                  {activeQuotationId ? __t("k0299") : `+ #${focusedTurn}`}
                 </button>
               )}
             </div>
@@ -1700,8 +1701,8 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
                   className="composer-send-btn stop"
                   onClick={() => void handleStop()}
                   data-testid="agent-stop-btn"
-                  title="停止当前回复 (Esc)"
-                  aria-label="停止"
+                  title={__t("k0300")}
+                  aria-label={__t("k0301")}
                 >
                   <StopSquareIcon size={10} />
                 </button>
@@ -1711,8 +1712,8 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
                 className="composer-send-btn"
                 data-testid="agent-send-btn"
                 disabled={!draft.trim() && attachedRefs.length === 0}
-                title={running ? "实时追问 (Enter)" : "发送 (Enter)"}
-                aria-label={running ? "追问" : "发送"}
+                title={running ? __t("k0302") : __t("k0303")}
+                aria-label={running ? __t("k0304") : __t("k0305")}
               >
                 <ArrowUpIcon size={13} />
               </button>

@@ -1,3 +1,4 @@
+import { useI18n } from "../i18n/index.js";
 import { useEffect, useMemo, useState } from "react";
 import * as pdfjs from "pdfjs-dist";
 import type { PdfLayout, NormalizedBlock, SourceMeta } from "@alt-review/core";
@@ -15,6 +16,7 @@ type Resource = {
 
 // The source owns the PDF.js document. Swapping readers must not invalidate rail crops or bookmarks.
 export function usePdfSource(slug: string | null, meta: SourceMeta | null, blocks: NormalizedBlock[]) {
+  const { t: __t } = useI18n();
   const id = meta?.harness === "pdf" ? meta.source_id : undefined;
   const sha = meta?.raw_ref?.sha256;
   const key = JSON.stringify([slug, id, sha]);
@@ -30,7 +32,7 @@ export function usePdfSource(slug: string | null, meta: SourceMeta | null, block
     (async () => {
       const layout = await api.getSourcePdfLayout(slug, id);
       if (disposed) return;
-      if (!sha || layout.raw_sha256 !== sha) throw Error("PDF 原件版本与布局不符");
+      if (!sha || layout.raw_sha256 !== sha) throw Error(__t("k1302"));
       set({ key, layout });
       task = pdfjs.getDocument({
         url: api.sourceOriginalUrl(slug, id),
@@ -54,7 +56,7 @@ export function usePdfSource(slug: string | null, meta: SourceMeta | null, block
       if (!disposed)
         set((s) => ({
           ...(s?.key === key ? s : { key }),
-          error: "PDF 原件缺失或版本校验失败，可切到原始文本流。",
+          error: __t("k1303"),
         }));
     });
     return () => {

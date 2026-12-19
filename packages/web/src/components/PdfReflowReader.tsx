@@ -1,3 +1,4 @@
+import { useI18n } from "../i18n/index.js";
 import { pageFigures } from "../utils/pdfFigures.js";
 import React, { useContext, useEffect, useMemo, useRef } from "react";
 import {
@@ -71,6 +72,7 @@ function FigureSlot({ pageNumber, nodes, index }: {
 }
 
 function Complex({ node }: { node: ComplexBlock }) {
+  const { t: __t } = useI18n();
   const s = useContext(EvidenceContext)!;
   const page = s.pdf.layout!.pages[node.page_number - 1],
     box = node.bbox;
@@ -78,7 +80,7 @@ function Complex({ node }: { node: ComplexBlock }) {
   if (!box)
     return (
       <button className="flat-btn reflow-link" onClick={go}>
-        {node.role} · 在原页第 {node.page_number} 页查看
+        {node.role} {__t("k1001")} {node.page_number} {__t("k1002")}
       </button>
     );
   const target: PdfRegionTarget = {
@@ -92,13 +94,13 @@ function Complex({ node }: { node: ComplexBlock }) {
     <figure style={{"--crop-ratio": box.width_pt / box.height_pt} as React.CSSProperties} className="reflow-figure" aria-label={node.caption_text ?? node.role}>
       <RegionImage target={target} large onClick={go} />
       <button className="flat-btn" onClick={() => void takeEvidence(s, { target, fields: {} }, "image")}>
-        复制图片
+        {__t("k0558")}
       </button>
       <button className="flat-btn" onClick={() => void takeEvidence(s, { target, fields: {} }, "save")}>
-        保存 PNG
+        {__t("k1003")}
       </button>
       <button className="flat-btn" onClick={go}>
-        原页 p.{node.page_number}
+        {__t("k1004")}{node.page_number}
       </button>
     </figure>
   );
@@ -123,6 +125,7 @@ type Props = Pick<
 type Hit = CanonicalRange & { qid: string };
 
 export function PdfReflowReader(props: Props) {
+  const { t: __t } = useI18n();
   const state = useContext(EvidenceContext)!;
   const { blocks, quotations, pendingTarget, jumpRequest } = props;
   const { reflow: doc, layout } = state.pdf;
@@ -201,7 +204,7 @@ export function PdfReflowReader(props: Props) {
       sel.removeAllRanges();
       props.onSelectTarget(target, rect);
     } catch {
-      props.onToast("无法准确定位，请回原页核对该段。", true);
+      props.onToast(__t("k1005"), true);
     }
   }
 
@@ -210,12 +213,12 @@ export function PdfReflowReader(props: Props) {
       <div className="pdf-unavailable-box">
         {state.pdf.error ??
           (doc?.status === "legacy-v1"
-            ? "旧版读序，请在原页升级双栏读序。"
+            ? __t("k1006")
             : doc
-              ? "布局映射不完整，请切回原页或原始文本流。"
-              : "正在整理正文…")}
+              ? __t("k1007")
+              : __t("k1008"))}
         <button className="flat-btn" onClick={() => state.jump(1)}>
-          回原页
+          {__t("k1009")}
         </button>
       </div>
     );
@@ -340,8 +343,8 @@ export function PdfReflowReader(props: Props) {
                     <button key={qid} data-qid={qid} onClick={() => state.jump(p, qid)}>
                       p.{p} ·{" "}
                       {quotations.find((q) => q.quotation_id === qid)?.target.kind === "pdf_region"
-                        ? "区域"
-                        : "隐藏文字"}{" "}
+                        ? __t("k0307")
+                        : __t("k1010")}{" "}
                       ↗
                     </button>
                   ))}

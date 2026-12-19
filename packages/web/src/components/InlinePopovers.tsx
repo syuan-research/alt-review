@@ -1,3 +1,4 @@
+import { translate, useI18n } from "../i18n/index.js";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type {
   AnchoredQuotationDto,
@@ -38,6 +39,7 @@ export const DismissNoisePopover: React.FC<DismissNoisePopoverProps> = ({
   onClose,
   onConfirm,
 }) => {
+  const { t: __t } = useI18n();
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const pos = clampPopoverPos(rect, 300, 128);
@@ -63,11 +65,11 @@ export const DismissNoisePopover: React.FC<DismissNoisePopoverProps> = ({
       onClick={(e) => e.stopPropagation()}
     >
       <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6, color: "var(--ink)" }}>
-        拒为低价值噪音（可选一句理由）
+        {__t("k0711")}
       </div>
       <input
         className="flat-input"
-        placeholder="直接回车跳过，或写下拒因供后续避雷…"
+        placeholder={__t("k0712")}
         value={reason}
         onChange={(e) => setReason(e.target.value)}
         onKeyDown={(e) => {
@@ -77,7 +79,7 @@ export const DismissNoisePopover: React.FC<DismissNoisePopoverProps> = ({
       />
       <div style={{ display: "flex", justifyContent: "flex-end", gap: 6, marginTop: 8 }}>
         <button type="button" className="flat-btn" onClick={onClose}>
-          取消
+          {__t("k0274")}
         </button>
         <button
           type="submit"
@@ -85,7 +87,7 @@ export const DismissNoisePopover: React.FC<DismissNoisePopoverProps> = ({
           data-testid="dismiss-confirm-btn"
           disabled={busy}
         >
-          确认拒噪
+          {__t("k0713")}
         </button>
       </div>
     </form>
@@ -113,6 +115,7 @@ export const StagingCodeResolvePopover: React.FC<StagingCodeResolvePopoverProps>
   onConfirm,
   onCreateAndConfirm,
 }) => {
+  const { t: __t } = useI18n();
   const activeCodes = useMemo(
     () => codes.filter((c) => !c.merged_into && c.is_codable !== false),
     [codes],
@@ -133,8 +136,8 @@ export const StagingCodeResolvePopover: React.FC<StagingCodeResolvePopoverProps>
     >
       <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>
         {mode === "reassign"
-          ? "改判为哪个正式编码？"
-          : `候选编码「${item.suggested_code_name ?? ""}」尚未入库`}
+          ? __t("k0714")
+          : __t("k0715", { v0: item.suggested_code_name ?? "" })}
       </div>
 
       {activeCodes.length > 0 && (
@@ -164,20 +167,20 @@ export const StagingCodeResolvePopover: React.FC<StagingCodeResolvePopoverProps>
               }
             }}
           >
-            选定
+            {__t("k0716")}
           </button>
         </div>
       )}
 
       <div style={{ fontSize: 11, color: "var(--text-3)", marginBottom: 4 }}>
-        或直接新建正式编码并应用：
+        {__t("k0717")}
       </div>
       <div style={{ display: "flex", gap: 4 }}>
         <input
           className="flat-input"
           value={newName}
           onChange={(e) => setNewName(e.target.value)}
-          placeholder="新编码名称"
+          placeholder={__t("k0718")}
         />
         <button
           type="button"
@@ -196,13 +199,13 @@ export const StagingCodeResolvePopover: React.FC<StagingCodeResolvePopoverProps>
             }
           }}
         >
-          新建并应用
+          {__t("k0719")}
         </button>
       </div>
 
       <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 8 }}>
         <button type="button" className="flat-btn" onClick={onClose}>
-          取消
+          {__t("k0274")}
         </button>
       </div>
     </div>
@@ -230,6 +233,7 @@ export const SnapshotPopover: React.FC<SnapshotPopoverProps> = ({
   onDiffSnapshot,
   onOpenDiffModal,
 }) => {
+  const { t: __t } = useI18n();
   const [name, setName] = useState("");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
@@ -258,16 +262,16 @@ export const SnapshotPopover: React.FC<SnapshotPopoverProps> = ({
       onClick={(e) => e.stopPropagation()}
     >
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
-        <strong style={{ fontSize: 12.5 }}>轻量 QDA 快照</strong>
+        <strong style={{ fontSize: 12.5 }}>{__t("k0720")}</strong>
         <button type="button" className="micro-btn" onClick={onClose}>
-          关闭
+          {__t("k0312")}
         </button>
       </div>
 
       <form onSubmit={(e) => void handleSave(e)} style={{ display: "flex", flexDirection: "column", gap: 5, marginBottom: 10 }}>
         <input
           className="flat-input"
-          placeholder="快照名，如 v1-初轮编码"
+          placeholder={__t("k0721")}
           value={name}
           onChange={(e) => setName(e.target.value)}
           autoFocus
@@ -275,12 +279,12 @@ export const SnapshotPopover: React.FC<SnapshotPopoverProps> = ({
         <div style={{ display: "flex", gap: 4 }}>
           <input
             className="flat-input"
-            placeholder="可选备注"
+            placeholder={__t("k0722")}
             value={note}
             onChange={(e) => setNote(e.target.value)}
           />
           <button type="submit" className="flat-btn primary" disabled={busy || !name.trim()}>
-            保存快照
+            {__t("k0723")}
           </button>
         </div>
       </form>
@@ -297,18 +301,18 @@ export const SnapshotPopover: React.FC<SnapshotPopoverProps> = ({
           }}
         >
           <div>
-            对比当前：编码 +{diff.codes.added.length} / -{diff.codes.removed.length} / 改{" "}
+            {__t("k0724")}{diff.codes.added.length} / -{diff.codes.removed.length} {__t("k0725")}{" "}
             {diff.codes.modified.length}
           </div>
           <div>
-            批注 +{diff.codings.added} / -{diff.codings.removed} / 改 {diff.codings.modified}
+            {__t("k0726")}{diff.codings.added} / -{diff.codings.removed} {__t("k0725")} {diff.codings.modified}
           </div>
         </div>
       )}
 
       <div style={{ maxHeight: 160, overflowY: "auto", display: "flex", flexDirection: "column", gap: 4 }}>
         {snapshots.length === 0 ? (
-          <div style={{ fontSize: 11.5, color: "var(--text-3)" }}>尚无快照。</div>
+          <div style={{ fontSize: 11.5, color: "var(--text-3)" }}>{__t("k0727")}</div>
         ) : (
           snapshots.map((s) => (
             <div
@@ -327,10 +331,10 @@ export const SnapshotPopover: React.FC<SnapshotPopoverProps> = ({
               <div style={{ minWidth: 0 }}>
                 <div style={{ fontWeight: 550, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                   {s.name}
-                  {s.auto ? " (自动)" : ""}
+                  {s.auto ? __t("k0728") : ""}
                 </div>
                 <div style={{ fontSize: 10.5, color: "var(--text-3)" }}>
-                  {s.code_count} 码 · {s.coding_count} 批注
+                  {s.code_count} {__t("k0729")} {s.coding_count} {__t("k0730")}
                 </div>
               </div>
               <div style={{ display: "flex", gap: 3, flexShrink: 0 }}>
@@ -348,7 +352,7 @@ export const SnapshotPopover: React.FC<SnapshotPopoverProps> = ({
                     setDiff(res);
                   }}
                 >
-                  对比/挑回
+                  {__t("k0731")}
                 </button>
                 {confirmRestoreId === s.snapshot_id ? (
                   <button
@@ -366,7 +370,7 @@ export const SnapshotPopover: React.FC<SnapshotPopoverProps> = ({
                       }
                     }}
                   >
-                    确认恢复
+                    {__t("k0732")}
                   </button>
                 ) : (
                   <button
@@ -374,7 +378,7 @@ export const SnapshotPopover: React.FC<SnapshotPopoverProps> = ({
                     className="micro-btn"
                     onClick={() => setConfirmRestoreId(s.snapshot_id)}
                   >
-                    恢复
+                    {__t("k0733")}
                   </button>
                 )}
               </div>
@@ -403,6 +407,7 @@ export const SearchPalette: React.FC<SearchPaletteProps> = ({
   onSearch,
   onSelectHit,
 }) => {
+  const { t: __t } = useI18n();
   const [q, setQ] = useState("");
   const [projectScope, setProjectScope] = useState<string>("");
   const [roleScope, setRoleScope] = useState<string>("");
@@ -444,7 +449,7 @@ export const SearchPalette: React.FC<SearchPaletteProps> = ({
         <div className="m-head">
           <input
             className="m-input"
-            placeholder="跨项目全文搜索正文、思考与工具记录…"
+            placeholder={__t("k0734")}
             value={q}
             onChange={(e) => setQ(e.target.value)}
             onKeyDown={(e) => {
@@ -473,7 +478,7 @@ export const SearchPalette: React.FC<SearchPaletteProps> = ({
             className={`filter-chip${projectScope === "" ? " active" : ""}`}
             onClick={() => setProjectScope("")}
           >
-            全部项目 ({projects.length})
+            {__t("k0735")}{projects.length})
           </button>
           {activeSlug && (
             <button
@@ -481,16 +486,16 @@ export const SearchPalette: React.FC<SearchPaletteProps> = ({
               className={`filter-chip${projectScope === activeSlug ? " active" : ""}`}
               onClick={() => setProjectScope(activeSlug)}
             >
-              仅当前项目
+              {__t("k0736")}
             </button>
           )}
           <span style={{ width: 1, height: 12, background: "var(--hairline)" }} />
           {(
             [
-              ["", "全部角色"],
-              ["user", "用户"],
-              ["assistant", "助手"],
-              ["tool", "工具"],
+              ["", __t("k0737")],
+              ["user", __t("k0738")],
+              ["assistant", __t("k0739")],
+              ["tool", __t("k0740")],
             ] as const
           ).map(([r, lbl]) => (
             <button
@@ -506,13 +511,13 @@ export const SearchPalette: React.FC<SearchPaletteProps> = ({
 
         <div className="m-list">
           {loading ? (
-            <div style={{ padding: 14, fontSize: 12, color: "var(--text-3)" }}>搜索中…</div>
+            <div style={{ padding: 14, fontSize: 12, color: "var(--text-3)" }}>{__t("k0741")}</div>
           ) : !q.trim() ? (
             <div style={{ padding: 14, fontSize: 12, color: "var(--text-3)" }}>
-              输入关键词检索全部轨迹与笔记（支持中文及精确短语）。
+              {__t("k0742")}
             </div>
           ) : hits.length === 0 ? (
-            <div style={{ padding: 14, fontSize: 12, color: "var(--text-3)" }}>无匹配结果。</div>
+            <div style={{ padding: 14, fontSize: 12, color: "var(--text-3)" }}>{__t("k0743")}</div>
           ) : (
             hits.map((h, idx) => (
               <div
@@ -541,40 +546,43 @@ export const SearchPalette: React.FC<SearchPaletteProps> = ({
 
 /* ==================== 6. KEYBOARD SHORTCUTS HELP POPOVER ==================== */
 
-export const ShortcutsHelpPopover: React.FC<{ onClose: () => void }> = ({ onClose }) => (
+export const ShortcutsHelpPopover: React.FC<{ onClose: () => void }> = ({ onClose }) => {
+  const { t: __t } = useI18n();
+  return (
   <div className="modal-bg" onClick={onClose}>
     <div className="modal-card" style={{ width: 420 }} onClick={(e) => e.stopPropagation()}>
       <div className="m-head">
-        <strong style={{ flex: 1, fontSize: 13 }}>快捷键一览</strong>
+        <strong style={{ flex: 1, fontSize: 13 }}>{__t("k0744")}</strong>
         <button type="button" className="micro-btn" onClick={onClose}>
-          关闭
+          {__t("k0312")}
         </button>
       </div>
       <div style={{ padding: 14, display: "grid", gridTemplateColumns: "1fr auto", rowGap: 8, columnGap: 14, fontSize: 12.5 }}>
-        <span>上一轮 / 下一轮</span>
+        <span>{__t("k0745")}</span>
         <span>
           <span className="kbd">k</span> / <span className="kbd">j</span>
         </span>
-        <span>上一条轨迹 / 下一条轨迹</span>
+        <span>{__t("k0746")}</span>
         <span>
           <span className="kbd">K</span> / <span className="kbd">J</span>
         </span>
-        <span>展开或折叠当前轮思考/工具块</span>
+        <span>{__t("k0747")}</span>
         <span className="kbd">o</span>
-        <span>给当前聚焦段落/轮次添加编码</span>
+        <span>{__t("k0748")}</span>
         <span className="kbd">c</span>
-        <span>切换「随文边注（全文扫视）」模式</span>
+        <span>{__t("k0749")}</span>
         <span className="kbd">m</span>
-        <span>打开/关闭 AI 建议层</span>
+        <span>{__t("k0750")}</span>
         <span className="kbd">a</span>
-        <span>撤销最近一次标注或审校决定</span>
+        <span>{__t("k0751")}</span>
         <span className="kbd">u</span>
-        <span>跨项目全文搜索</span>
+        <span>{__t("k0752")}</span>
         <span className="kbd">Ctrl+K</span>
       </div>
     </div>
   </div>
-);
+  );
+};
 
 /* ==================== 7. PROJECT WORKING DOC & LIBRARY POPOVER ==================== */
 
@@ -605,6 +613,7 @@ export const WorkingDocPopover: React.FC<WorkingDocPopoverProps> = ({
   onRefresh,
   onSaveConfig,
 }) => {
+  const { t: __t } = useI18n();
   const [docPath, setDocPath] = useState(initialWorkingDoc);
   const [archiveRaw, setArchiveRaw] = useState(initialArchiveRaw);
   const [rawLibDir, setRawLibDir] = useState(initialRawLibraryDir);
@@ -637,16 +646,16 @@ export const WorkingDocPopover: React.FC<WorkingDocPopoverProps> = ({
       >
         <div className="m-head">
           <strong style={{ flex: 1, fontSize: "var(--fs-base)" }}>
-            工作文档与原件库 · {projectName}
+            {__t("k0753")} {projectName}
           </strong>
           <button type="button" className="micro-btn" onClick={() => setEditingCfg((v) => !v)}>
-            {editingCfg ? "收起设置" : "配置路径"}
+            {editingCfg ? __t("k0754") : __t("k0755")}
           </button>
           <button type="button" className="micro-btn" onClick={() => void onRefresh()} disabled={loading}>
-            {loading ? "读取中…" : "刷新"}
+            {loading ? __t("k0756") : __t("k0670")}
           </button>
           <button type="button" className="micro-btn" onClick={onClose}>
-            关闭
+            {__t("k0312")}
           </button>
         </div>
 
@@ -663,10 +672,10 @@ export const WorkingDocPopover: React.FC<WorkingDocPopoverProps> = ({
             }}
           >
             <label style={{ display: "flex", flexDirection: "column", gap: 3, fontSize: "var(--fs-xs)", color: "var(--text-2)" }}>
-              <span>项目工作文档（Markdown / 文本 / CSV 路径，写入 project.yaml fields.working_doc，外部代理可见）</span>
+              <span>{__t("k0757")}</span>
               <input
                 className="flat-input"
-                placeholder="例如 /path/to/notes/coding-guide.md（留空则解绑）"
+                placeholder={__t("k0758")}
                 value={docPath}
                 onChange={(e) => setDocPath(e.target.value)}
               />
@@ -677,20 +686,20 @@ export const WorkingDocPopover: React.FC<WorkingDocPopoverProps> = ({
                 checked={archiveRaw}
                 onChange={(e) => setArchiveRaw(e.target.checked)}
               />
-              本项目默认导入时保留原始文件副本到 raw-library（跨 Win/Mac 同步）
+              {__t("k0759")}
             </label>
             <label style={{ display: "flex", flexDirection: "column", gap: 3, fontSize: "var(--fs-xs)", color: "var(--text-2)" }}>
-              <span>自定义原件库路径（可选，类似 Zotero 数据目录；留空默认用 &lt;data-dir&gt;/raw-library）</span>
+              <span>{__t("k0760")}</span>
               <input
                 className="flat-input"
-                placeholder="留空使用默认 raw-library/"
+                placeholder={__t("k0761")}
                 value={rawLibDir}
                 onChange={(e) => setRawLibDir(e.target.value)}
               />
             </label>
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 6 }}>
               <button type="submit" className="flat-btn primary" disabled={saving}>
-                {saving ? "保存中…" : "保存项目配置"}
+                {saving ? __t("k0762") : __t("k0763")}
               </button>
             </div>
           </form>
@@ -699,17 +708,17 @@ export const WorkingDocPopover: React.FC<WorkingDocPopoverProps> = ({
         <div style={{ padding: 14, overflowY: "auto", flex: 1 }}>
           {!docState?.path ? (
             <div style={{ fontSize: "var(--fs-sm)", color: "var(--text-3)" }}>
-              尚未挂接工作文档。点右上角「配置路径」关联你的 Markdown 编码笔记、方案表或研究备忘录（只读查看，继续在 Obsidian / VSCode 里编辑即可）。
+              {__t("k0764")}
             </div>
           ) : !docState.exists ? (
             <div style={{ fontSize: "var(--fs-sm)", color: "var(--c-red)" }}>
-              未找到文件：<code>{docState.path}</code>
+              {__t("k0765")}<code>{docState.path}</code>
             </div>
           ) : (
             <>
               <div style={{ fontSize: "var(--fs-xs)", color: "var(--text-3)", marginBottom: 8, fontFamily: "var(--font-mono)" }}>
                 {docState.path} · {(docState.size_bytes / 1024).toFixed(1)} KB
-                {docState.truncated ? "（已截断前 512 KB）" : ""}
+                {docState.truncated ? __t("k0766") : ""}
               </div>
               <pre className="tool-pre" style={{ maxHeight: "54vh", whiteSpace: "pre-wrap" }}>
                 {docState.content}
@@ -744,6 +753,7 @@ export const OverlapDisambiguationPopover: React.FC<OverlapDisambiguationPopover
   onSelect,
   onClose,
 }) => {
+  const { t: __t } = useI18n();
   const pos = clampPopoverPos(rect, 320, Math.min(260, 56 + items.length * 56));
   return (
     <div
@@ -754,10 +764,10 @@ export const OverlapDisambiguationPopover: React.FC<OverlapDisambiguationPopover
     >
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
         <span style={{ fontSize: "var(--fs-xs)", fontWeight: 600, color: "var(--ink)" }}>
-          此处重叠 {items.length} 条批注，选择要聚焦的片段
+          {__t("k0767")} {items.length} {__t("k0768")}
         </span>
         <button type="button" className="micro-btn" onClick={onClose}>
-          关闭
+          {__t("k0312")}
         </button>
       </div>
       <div style={{ display: "flex", flexDirection: "column", gap: 4, maxHeight: 210, overflowY: "auto" }}>
@@ -789,11 +799,11 @@ export const OverlapDisambiguationPopover: React.FC<OverlapDisambiguationPopover
               }}
             >
               <div style={{ fontSize: "var(--fs-sm)", color: "var(--ink)", fontWeight: 500 }}>
-                「{excerpt}」
+                {__t("k1305", { v0: excerpt })}
               </div>
               <div style={{ display: "flex", flexWrap: "wrap", gap: 4, alignItems: "center" }}>
                 {coding.code_ids.length === 0 ? (
-                  <span className="uncoded-pill">未编码短注</span>
+                  <span className="uncoded-pill">{__t("k0769")}</span>
                 ) : (
                   coding.code_ids.map((cid) => {
                     const node = codeMap.get(cid);
@@ -857,6 +867,7 @@ export const ImportConflictModal: React.FC<ImportConflictModalProps> = ({
   onResolve,
   onClose,
 }) => {
+  const { t: __t } = useI18n();
   const candidates = Array.isArray(conflict.details.candidates)
     ? (conflict.details.candidates as Array<{
         source_id: string;
@@ -878,15 +889,15 @@ export const ImportConflictModal: React.FC<ImportConflictModalProps> = ({
         <div className="m-head">
           <span>
             {conflict.code === "REVIEWED_APPEND_CONFIRM"
-              ? "已审完会话出现新增轮次"
+              ? __t("k0770")
               : conflict.code === "HISTORY_DIVERGED"
-                ? "原对话历史已分叉 / 回溯"
+                ? __t("k0771")
                 : conflict.code === "TRASHED_DUPLICATE"
-                  ? "回收站中已存在同一会话"
-                  : "检测到多份相同来源会话"}
+                  ? __t("k0772")
+                  : __t("k0773")}
           </span>
           <button type="button" className="micro-btn" onClick={onClose}>
-            取消
+            {__t("k0274")}
           </button>
         </div>
 
@@ -894,30 +905,30 @@ export const ImportConflictModal: React.FC<ImportConflictModalProps> = ({
           <div style={{ fontSize: "var(--fs-sm)", color: "var(--ink)", lineHeight: 1.55 }}>
             {conflict.code === "REVIEWED_APPEND_CONFIRM" && (
               <>
-                该会话已标记为「已看」，原文件新增了{" "}
-                <strong>{String(conflict.details.added_blocks ?? "若干")}</strong> 个片段。请选择处理方式：
+                {__t("k0774")}{" "}
+                <strong>{String(conflict.details.added_blocks ?? __t("k0775"))}</strong> {__t("k0776")}
               </>
             )}
             {conflict.code === "HISTORY_DIVERGED" && (
               <>
-                原对话从第{" "}
+                {__t("k0777")}{" "}
                 <strong>
                   {String(
                     (conflict.details.first_divergence as { block_index?: number } | undefined)
                       ?.block_index ?? "?",
                   )}
                 </strong>{" "}
-                个片段起发生回溯、编辑或压缩，直接追加会破坏既有锚点。可另存为分叉新会话以保留原标注。
+                {__t("k0778")}
               </>
             )}
             {conflict.code === "TRASHED_DUPLICATE" && (
               <>
-                同一原始会话正位于回收站（含{" "}
-                <strong>{String(conflict.details.coding_count ?? 0)}</strong> 条历史标注）。你想恢复旧记录并检查新轮，还是当作全新会话重导？
+                {__t("k0779")}{" "}
+                <strong>{String(conflict.details.coding_count ?? 0)}</strong> {__t("k0780")}
               </>
             )}
             {conflict.code === "AMBIGUOUS_IMPORT_TARGET" && (
-              <>项目中存在多份来自同一原始文件的会话副本，请选择要更新哪一份：</>
+              <>{__t("k0781")}</>
             )}
           </div>
 
@@ -938,7 +949,7 @@ export const ImportConflictModal: React.FC<ImportConflictModalProps> = ({
                   })
                 }
               >
-                原地追加新轮，并切回「审阅中」
+                {__t("k0782")}
               </button>
               <button
                 type="button"
@@ -955,10 +966,10 @@ export const ImportConflictModal: React.FC<ImportConflictModalProps> = ({
                   })
                 }
               >
-                另存为新会话副本（不动已审完版本）
+                {__t("k0783")}
               </button>
               <button type="button" className="flat-btn" disabled={busy} onClick={onClose}>
-                跳过本次更新
+                {__t("k0784")}
               </button>
             </div>
           )}
@@ -980,7 +991,7 @@ export const ImportConflictModal: React.FC<ImportConflictModalProps> = ({
                   })
                 }
               >
-                分叉新版并迁移已有编码（自动快照备份）
+                {__t("k0785")}
               </button>
               <button
                 type="button"
@@ -997,10 +1008,10 @@ export const ImportConflictModal: React.FC<ImportConflictModalProps> = ({
                   })
                 }
               >
-                作为空白新副本另存（原版本与编码保持不动）
+                {__t("k0786")}
               </button>
               <button type="button" className="flat-btn" disabled={busy} onClick={onClose}>
-                跳过
+                {__t("k0704")}
               </button>
             </div>
           )}
@@ -1014,7 +1025,7 @@ export const ImportConflictModal: React.FC<ImportConflictModalProps> = ({
                 data-testid="conflict-restore-trashed"
                 onClick={() => void onResolve({ trashed_policy: "restore" })}
               >
-                恢复回收站旧记录（保留历史标注与防复活记录）
+                {__t("k0787")}
               </button>
               <button
                 type="button"
@@ -1023,10 +1034,10 @@ export const ImportConflictModal: React.FC<ImportConflictModalProps> = ({
                 data-testid="conflict-import-new-from-trash"
                 onClick={() => void onResolve({ trashed_policy: "import_new" })}
               >
-                当作全新会话重导（不继承旧标注）
+                {__t("k0788")}
               </button>
               <button type="button" className="flat-btn" disabled={busy} onClick={onClose}>
-                取消
+                {__t("k0274")}
               </button>
             </div>
           )}
@@ -1043,9 +1054,9 @@ export const ImportConflictModal: React.FC<ImportConflictModalProps> = ({
                   onClick={() => void onResolve({ target_source_id: cand.source_id })}
                 >
                   <span>
-                    {cand.title} ({cand.block_count} 块 · {cand.review_state})
+                    {cand.title} ({cand.block_count} {__t("k0789")} {cand.review_state})
                   </span>
-                  <span style={{ fontSize: "var(--fs-xs)", color: "var(--text-3)" }}>更新此份</span>
+                  <span style={{ fontSize: "var(--fs-xs)", color: "var(--text-3)" }}>{__t("k0790")}</span>
                 </button>
               ))}
               <button
@@ -1054,7 +1065,7 @@ export const ImportConflictModal: React.FC<ImportConflictModalProps> = ({
                 disabled={busy}
                 onClick={() => void onResolve({ as_new: true })}
               >
-                另建全新独立副本
+                {__t("k0791")}
               </button>
             </div>
           )}

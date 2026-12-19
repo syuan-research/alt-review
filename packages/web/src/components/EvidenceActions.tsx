@@ -1,3 +1,4 @@
+import { translate, useI18n } from "../i18n/index.js";
 import React, { createContext, useContext, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type {
@@ -39,12 +40,12 @@ function checkPage(s: State, t: PdfRegionTarget) {
   const layout = s.pdf.layout;
   const page = layout?.version === 2 ? layout.pages[t.page_number - 1] : undefined;
   if (!page || page.block_id !== t.block_id || t.raw_sha256 !== layout?.raw_sha256)
-    throw Error("区域与 PDF 版本不符，请回原页核对");
+    throw Error(translate("k0545"));
   return page;
 }
 function crop(s: State, t: PdfRegionTarget, scale?: number, citation?: string) {
   const page = checkPage(s, t);
-  if (!s.pdf.doc) throw Error(s.pdf.error || "原件尚未就绪");
+  if (!s.pdf.doc) throw Error(s.pdf.error || translate("k0546"));
   return renderPdfRegionCrop(s.pdf.doc, page, t.rect_pt, { scale, citation });
 }
 export async function takeEvidence(s: State, q: Evidence, op: Operation, coding?: Coding) {
@@ -53,10 +54,10 @@ export async function takeEvidence(s: State, q: Evidence, op: Operation, coding?
   try {
     if (op === "reference" && q.quotation_id) {
       await navigator.clipboard.writeText(`[[quote:${q.quotation_id}]]`);
-      s.toast("已复制选段引用");
+      s.toast(translate("k0547"));
       return;
     }
-    if (!s.meta) throw Error("正在读取选段所在文件");
+    if (!s.meta) throw Error(translate("k0548"));
     if (t.kind === "pdf_region") {
       if (op === "jump") {
         s.jump(t.page_number, q.quotation_id);
@@ -65,14 +66,14 @@ export async function takeEvidence(s: State, q: Evidence, op: Operation, coding?
       const page = checkPage(s, t);
       if (op === "region_text") {
         const block = s.blocks.find((b) => b.block_id === page.block_id);
-        if (!block) throw Error("未找到该页文字");
+        if (!block) throw Error(translate("k0549"));
         const result = extractPdfRegionText(block, page, t.rect_pt);
         if (!result.text)
           throw Error(
-            (result.reason === "no_text_layer" ? "本页没有文字层" : "框内没有可准确提取的文字") + "，仍可复制图片",
+            (result.reason === "no_text_layer" ? translate("k0550") : translate("k0551")) + translate("k0552"),
           );
         await navigator.clipboard.writeText(result.text);
-        s.toast("已复制区域文字");
+        s.toast(translate("k0553"));
         return;
       }
       const png = crop(s, t, undefined, op === "image_source" ? title + " · p." + t.page_number : undefined);
@@ -85,7 +86,7 @@ export async function takeEvidence(s: State, q: Evidence, op: Operation, coding?
         return;
       }
       await copyPng(png);
-      s.toast("已复制图片");
+      s.toast(translate("k0554"));
       return;
     }
     if (op !== "raw" && op !== "clean" && op !== "with_citation" && op !== "for_agent") return;
@@ -113,11 +114,11 @@ export async function takeEvidence(s: State, q: Evidence, op: Operation, coding?
       useClean: op === "for_agent",
       context: op === "for_agent" ? "neighbors" : undefined,
     });
-    if (!payload[op]) throw Error("此处没有可复制的正文，可回原页复制原文");
+    if (!payload[op]) throw Error(translate("k0555"));
     await navigator.clipboard.writeText(payload[op]);
-    s.toast("已复制" + (op === "for_agent" ? "片段、上下文与出处" : "片段"));
+    s.toast(translate("k0204") + (op === "for_agent" ? translate("k0556") : translate("k0557")));
   } catch (err) {
-    s.toast(err instanceof Error ? err.message : "复制失败", true);
+    s.toast(err instanceof Error ? err.message : translate("k0268"), true);
   }
 }
 
@@ -129,6 +130,7 @@ interface Props {
   extraActions?: React.ReactNode;
 }
 export function EvidenceActions({ quote, coding, menu, close, extraActions }: Props) {
+  const { t: __t } = useI18n();
   const state = useContext(EvidenceContext);
   const [popup, setPopup] = useState<DOMRect | null>(null);
   useEffect(() => {
@@ -161,22 +163,22 @@ export function EvidenceActions({ quote, coding, menu, close, extraActions }: Pr
       {label}
     </button>
   );
-  const primary = region ? action("image", "复制图片") : action("raw", "复制原文");
+  const primary = region ? action("image", __t("k0558")) : action("raw", __t("k0559"));
   const choices = region ? (
     <>
-      {menu && action("region_text", "复制区域文字")}
-      {action("save", "保存为 PNG")}
-      {action("image_source", "复制图片及出处")}
-      {menu && action("jump", "跳回原页")}
+      {menu && action("region_text", __t("k0560"))}
+      {action("save", __t("k0561"))}
+      {action("image_source", __t("k0562"))}
+      {menu && action("jump", __t("k0563"))}
     </>
   ) : (
     <>
-      {state.pdf.reflow?.status === "ready" && action("clean", "复制清洁文本")}
-      {action("with_citation", "复制原文及出处")}
-      {action("for_agent", "复制给外部 Agent")}
+      {state.pdf.reflow?.status === "ready" && action("clean", __t("k0564"))}
+      {action("with_citation", __t("k0565"))}
+      {action("for_agent", __t("k0566"))}
     </>
   );
-  const extras = <>{choices}{quote.quotation_id && action("reference", "复制选段引用")}{extraActions}</>;
+  const extras = <>{choices}{quote.quotation_id && action("reference", __t("k0567"))}{extraActions}</>;
   if (menu)
     return (
       <>
@@ -190,7 +192,7 @@ export function EvidenceActions({ quote, coding, menu, close, extraActions }: Pr
       <button
         type="button"
         className="copy-more"
-        aria-label="更多操作"
+        aria-label={__t("k0568")}
         data-testid="copy-options"
         onClick={(e) => {
           e.stopPropagation();
@@ -199,7 +201,7 @@ export function EvidenceActions({ quote, coding, menu, close, extraActions }: Pr
       >
         •••
       </button>
-      {region && action("region_text", "复制文字")}
+      {region && action("region_text", __t("k0569"))}
       {popup &&
         createPortal(
           <div
@@ -231,6 +233,7 @@ export function RegionImage({
   large?: boolean;
   onClick?: () => void;
 }) {
+  const { t: __t } = useI18n();
   const s = useContext(EvidenceContext)!;
   const ref = useRef<HTMLButtonElement>(null);
   const [url, setUrl] = useState(""),
@@ -273,7 +276,7 @@ export function RegionImage({
       type="button"
       ref={ref}
       className="region-image"
-      title={large ? "查看原页" : "放大区域"}
+      title={large ? __t("k0570") : __t("k0571")}
       data-testid="region-image"
       onClick={(e) => {
         e.stopPropagation();
@@ -281,16 +284,17 @@ export function RegionImage({
       }}
     >
       {url ? (
-        <img alt={"第 " + target.page_number + " 页区域"} src={url} />
+        <img alt={__t("k0572") + target.page_number + __t("k0573")} src={url} />
       ) : failed ? (
-        "无法裁图，请核对原件"
+        __t("k0574")
       ) : (
-        "正在加载区域…"
+        __t("k0575")
       )}
     </button>
   );
 }
 export function RegionThumbnail({ quote }: { quote: Evidence }) {
+  const { t: __t } = useI18n();
   const [open, setOpen] = useState(false);
   const state = useContext(EvidenceContext);
   const t = quote.target;
@@ -307,7 +311,7 @@ export function RegionThumbnail({ quote }: { quote: Evidence }) {
               setOpen(false);
             }}
           >
-            <div role="dialog" aria-label="区域预览" className="crop-preview" onClick={(e) => e.stopPropagation()}>
+            <div role="dialog" aria-label={__t("k0576")} className="crop-preview" onClick={(e) => e.stopPropagation()}>
               <RegionImage
                 target={t}
                 large
@@ -319,7 +323,7 @@ export function RegionThumbnail({ quote }: { quote: Evidence }) {
               <div>
                 <EvidenceActions quote={quote} menu close={() => setOpen(false)} />
                 <button className="flat-btn" onClick={() => setOpen(false)}>
-                  关闭
+                  {__t("k0312")}
                 </button>
               </div>
             </div>

@@ -1,3 +1,4 @@
+import { useI18n } from "../i18n/index.js";
 import React, { useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { CodeNode, Coding, QuotationTarget } from "@alt-review/core";
@@ -24,6 +25,7 @@ interface Props {
 
 export function SegmentEditor({rect, anchorElement, target, quotationId, coding, existingCodeIds, existingMemo, codes,
   onClose, onSave, onQuickAddCode, onDelete, onTrim, focusMemo, dropRef}: Props) {
+  const { t: __t } = useI18n();
   const evidence = useContext(EvidenceContext);
   const quote = {target, fields:{}, quotation_id: quotationId ?? undefined};
   const [selected, setSelected] = useState(existingCodeIds);
@@ -70,7 +72,7 @@ export function SegmentEditor({rect, anchorElement, target, quotationId, coding,
       }
       if (!createOnly && await onSave([...ids], memo) !== false) onClose();
     } catch (e) {
-      evidence?.toast(e instanceof Error ? e.message : "保存失败", true);
+      evidence?.toast(e instanceof Error ? e.message : __t("k0424"), true);
     } finally { setBusy(false); }
   };
   useLayoutEffect(() => {
@@ -80,7 +82,7 @@ export function SegmentEditor({rect, anchorElement, target, quotationId, coding,
   });
 
   return createPortal(
-    <div ref={root} className="segment-editor" role="dialog" aria-label="编辑选段" data-testid="code-picker-popover"
+    <div ref={root} className="segment-editor" role="dialog" aria-label={__t("k1072")} data-testid="code-picker-popover"
       onClick={e => e.stopPropagation()}
       onKeyDown={e => {
         e.stopPropagation();
@@ -98,7 +100,7 @@ export function SegmentEditor({rect, anchorElement, target, quotationId, coding,
       }}>
       <div className="segment-codes">
         <div className="segment-find">
-          <input className="flat-input" type="search" placeholder="找编码或新建" autoFocus={!focusMemo}
+          <input className="flat-input" type="search" placeholder={__t("k1073")} autoFocus={!focusMemo}
             value={query} onChange={e => setQuery(e.target.value)}
             onKeyDown={e => {
               if (e.nativeEvent.isComposing || e.key !== "Enter") return;
@@ -106,7 +108,7 @@ export function SegmentEditor({rect, anchorElement, target, quotationId, coding,
               void save(undefined, !!needle && !e.ctrlKey && !e.metaKey);
             }}/>
           {needle && !active.some(c => c.name === query.trim()) &&
-            <button className="flat-btn" disabled={busy} onClick={() => void save(undefined,true)}>新建</button>}
+            <button className="flat-btn" disabled={busy} onClick={() => void save(undefined,true)}>{__t("k1017")}</button>}
         </div>
         <div className="segment-options">
           {options.map(c => <button key={c.code_id} type="button" className="segment-tag"
@@ -118,8 +120,8 @@ export function SegmentEditor({rect, anchorElement, target, quotationId, coding,
         </div>
       </div>
       <div className="segment-notes">
-        <textarea className="flat-input" data-testid="code-picker-segment-memo" aria-label="选段 Memo"
-          placeholder="写 Memo…" autoFocus={focusMemo} value={memo} onChange={e => setMemo(e.target.value)}
+        <textarea className="flat-input" data-testid="code-picker-segment-memo" aria-label={__t("k1074")}
+          placeholder={__t("k1075")} autoFocus={focusMemo} value={memo} onChange={e => setMemo(e.target.value)}
           onKeyDown={e => {
             if (e.nativeEvent.isComposing) return;
             if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c" && !memo && evidence) {
@@ -129,13 +131,13 @@ export function SegmentEditor({rect, anchorElement, target, quotationId, coding,
             if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void save(); }
           }}/>
         {templates.length > 0 && <div className="wc-templates">{templates.map(t =>
-          <button key={t} className="tpl-chip" onClick={() => setMemo(m => m ? m + "；" + t : t)}>+ {t}</button>)}</div>}
+          <button key={t} className="tpl-chip" onClick={() => setMemo(m => m ? m + __t("k1309") + t : t)}>+ {t}</button>)}</div>}
         <div className="segment-actions">
           <button className="flat-btn primary" data-testid="code-picker-save" disabled={busy}
-            title="Enter 保存，Shift + Enter 换行" onClick={() => void save()}>保存</button>
+            title={__t("k1076")} onClick={() => void save()}>{__t("k0250")}</button>
           <EvidenceActions quote={quote} coding={coding} extraActions={<>
-            {onTrim && <button className="dropdown-item" onClick={() => {onClose(); onTrim();}}>重选边界</button>}
-            {onDelete && <button className="dropdown-item danger" onClick={() => {onClose(); void onDelete();}}>删除标注</button>}
+            {onTrim && <button className="dropdown-item" onClick={() => {onClose(); onTrim();}}>{__t("k1077")}</button>}
+            {onDelete && <button className="dropdown-item danger" onClick={() => {onClose(); void onDelete();}}>{__t("k1078")}</button>}
           </>}/>
         </div>
       </div>

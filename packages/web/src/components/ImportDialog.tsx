@@ -1,3 +1,4 @@
+import { translate, useI18n } from "../i18n/index.js";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   api,
@@ -35,12 +36,12 @@ function formatRelTime(iso: string): string {
   if (Number.isNaN(ts)) return "";
   const diff = Date.now() - ts;
   const mins = Math.floor(diff / 60_000);
-  if (mins < 1) return "刚刚";
-  if (mins < 60) return `${mins} 分钟前`;
+  if (mins < 1) return translate("k0624");
+  if (mins < 60) return translate("k0625", { v0: mins });
   const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs} 小时前`;
+  if (hrs < 24) return translate("k0626", { v0: hrs });
   const days = Math.floor(hrs / 24);
-  if (days < 7) return `${days} 天前`;
+  if (days < 7) return translate("k0627", { v0: days });
   const d = new Date(ts);
   return `${d.getMonth() + 1}/${d.getDate()}`;
 }
@@ -180,6 +181,7 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({
   onImported,
   onImportConflict,
 }) => {
+  const { t: __t } = useI18n();
   const [tab, setTab] = useState<ImportTab>(() => {
     try {
       return localStorage.getItem(IMPORT_TAB_KEY) === "files" ? "files" : "recent";
@@ -244,7 +246,7 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({
         setActiveTarget((prev) => prev ?? res.sessions[0].import_target);
       }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "扫描本机对话失败");
+      setErrorMsg(err instanceof Error ? err.message : __t("k0628"));
     } finally {
       setDiscoverLoading(false);
     }
@@ -277,7 +279,7 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({
         }
       } catch (err) {
         if (!ctrl.signal.aborted) {
-          setErrorMsg(err instanceof Error ? err.message : "全文搜索失败");
+          setErrorMsg(err instanceof Error ? err.message : __t("k0629"));
         }
       } finally {
         if (!ctrl.signal.aborted) setFullTextLoading(false);
@@ -343,7 +345,7 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({
       .catch((err) => {
         if (!cancelled) {
           setPreview(null);
-          setPreviewError(err instanceof Error ? err.message : "预览加载失败");
+          setPreviewError(err instanceof Error ? err.message : __t("k0630"));
         }
       })
       .finally(() => {
@@ -421,15 +423,15 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({
         }
       }
       if (errs.length > 0 && okCount === 0) {
-        setErrorMsg(errs.join("；"));
+        setErrorMsg(errs.join(__t("k1309")));
         return;
       }
       const msg =
         errs.length > 0
-          ? `已导入 ${okCount} 条（${errs.length} 条失败：${errs[0]}）`
+          ? __t("k0631", { v0: okCount, v1: errs.length, v2: errs[0] })
           : okCount === 1
-            ? `已导入：${importQueue[0].title}`
-            : `已批量导入 ${okCount} 条对话/笔记`;
+            ? __t("k0008", { v0: importQueue[0].title })
+            : __t("k0632", { v0: okCount });
       await onImported(lastId, msg);
       onClose();
     } finally {
@@ -451,18 +453,18 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({
         archive_raw: archiveRaw,
       });
       if (res.imported.length === 0) {
-        setErrorMsg(res.errors[0]?.error || "未能识别拖入的文件格式");
+        setErrorMsg(res.errors[0]?.error || __t("k0005"));
         return;
       }
       const last = res.imported[res.imported.length - 1];
       const msg =
         res.imported.length === 1
-          ? `已导入：${last.meta.title}`
-          : `已导入 ${res.imported.length} 个文件${res.errors.length ? `（${res.errors.length} 个未识别）` : ""}`;
+          ? __t("k0008", { v0: last.meta.title })
+          : __t("k0633", { v0: res.imported.length, v1: res.errors.length ? __t("k0634", { v0: res.errors.length }) : "" });
       await onImported(last.meta.source_id, msg);
       onClose();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "上传导入失败");
+      setErrorMsg(err instanceof Error ? err.message : __t("k0635"));
     } finally {
       setBusy(false);
     }
@@ -518,15 +520,15 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({
         }
       }
       if (errs.length > 0 && okCount === 0) {
-        setErrorMsg(errs.join("；"));
+        setErrorMsg(errs.join(__t("k1309")));
         return;
       }
       const msg =
         errs.length > 0
-          ? `已导入 ${okCount} 个文件（${errs.length} 个失败：${errs[0]}）`
+          ? __t("k0636", { v0: okCount, v1: errs.length, v2: errs[0] })
           : okCount === 1
-            ? `已导入并关联原路径：${folderBase(paths[0])}`
-            : `已导入并关联原路径：${okCount} 个文件`;
+            ? __t("k0006", { v0: folderBase(paths[0]) })
+            : __t("k0007", { v0: okCount });
       await onImported(lastId, msg);
       onClose();
     } finally {
@@ -546,7 +548,7 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({
       if (picked.cancelled || picked.paths.length === 0) return;
       await importLocalPaths(picked.paths);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "打开文件选择器失败");
+      setErrorMsg(err instanceof Error ? err.message : __t("k0637"));
     }
   };
 
@@ -594,10 +596,10 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({
       setCheckedTargets(new Set(scanned.sessions.map((s) => s.import_target)));
       setActiveTarget(scanned.sessions[0]?.import_target ?? null);
       if (scanned.sessions.length === 0) {
-        setErrorMsg(`所选文件夹「${folderBase(scanned.folder)}」下未找到可导入的会话或 Markdown 文件。`);
+        setErrorMsg(__t("k0638", { v0: folderBase(scanned.folder) }));
       }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "打开文件夹选择器失败");
+      setErrorMsg(err instanceof Error ? err.message : __t("k0639"));
     } finally {
       setBusy(false);
     }
@@ -609,15 +611,15 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({
       <div className="import-list">
         {tab === "recent" && (discoverLoading || fullTextLoading) ? (
           <div className="import-empty">
-            {fullTextLoading ? "正在全文检索本机对话正文…" : "正在扫描本机 Alt Theory / Codex / Antigravity / ZCode 对话…"}
+            {fullTextLoading ? __t("k0640") : __t("k0641")}
           </div>
         ) : visibleSessions.length === 0 ? (
           <div className="import-empty">
             {tab === "recent"
-              ? "未在当前筛选下发现本机对话。可切换上方来源，或切到「文件与文件夹」直接拖入。"
+              ? __t("k0642")
               : pickedFolder
-                ? "该文件夹中未发现可导入项。"
-                : "选择本地文件夹后，这里会列出其中全部可导入的会话与笔记。"}
+                ? __t("k0643")
+                : __t("k0644")}
           </div>
         ) : (
           visibleSessions.map((item) => {
@@ -646,20 +648,20 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({
                     <span className="import-harness-tag">
                       {HARNESS_LABELS[item.harness] ?? item.harness}
                     </span>
-                    {item.already_imported && <span className="import-done-tag">已导入</span>}
-                    {item.has_marks && <span className="import-mark-tag">含书签</span>}
+                    {item.already_imported && <span className="import-done-tag">{__t("k0645")}</span>}
+                    {item.has_marks && <span className="import-mark-tag">{__t("k0646")}</span>}
                     <span className="import-time">{formatRelTime(item.updated_at)}</span>
                   </div>
                   <div className="import-row-title">{item.title}</div>
                   {item.match?.snippet && (
                     <div style={{ fontSize: 11, color: "var(--steel)", marginTop: 2, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                      命中 #{item.match.turn_idx}：{item.match.snippet}
+                      {__t("k0647")}{item.match.turn_idx}{__t("k1308")}{item.match.snippet}
                     </div>
                   )}
                   <div className="import-row-sub">
                     {dirName && <span>{dirName}</span>}
                     {item.model && <span>· {item.model}</span>}
-                    {item.message_count !== null && <span>· {item.message_count} 条</span>}
+                    {item.message_count !== null && <span>· {item.message_count} {__t("k0613")}</span>}
                     {item.size_bytes > 0 && <span>· {formatBytes(item.size_bytes)}</span>}
                   </div>
                 </div>
@@ -672,12 +674,12 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({
       {/* Right large real conversation preview */}
       <div className="import-preview">
         {!activeItem ? (
-          <div className="import-empty">点击左侧任意一条对话，在此预览前 16 轮真实内容后再导入。</div>
+          <div className="import-empty">{__t("k0648")}</div>
         ) : previewLoading ? (
-          <div className="import-empty">正在读取对话预览…</div>
+          <div className="import-empty">{__t("k0649")}</div>
         ) : previewError ? (
           <div className="import-empty" style={{ color: "var(--c-red)" }}>
-            预览读取失败：{previewError}
+            {__t("k0650")}{previewError}
           </div>
         ) : preview ? (
           <>
@@ -686,9 +688,9 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({
               <div className="import-preview-meta">
                 <span>{HARNESS_LABELS[preview.harness] ?? preview.harness}</span>
                 {preview.primary_model && <span>· {preview.primary_model}</span>}
-                <span>· 共 {preview.total_turns} 轮</span>
+                <span>{__t("k0651")} {preview.total_turns} {__t("k0344")}</span>
                 {activeItem.cwd && <span title={activeItem.cwd}>· {folderBase(activeItem.cwd)}</span>}
-                {preview.has_marks && <span className="import-mark-tag">含 Alt Theory 书签</span>}
+                {preview.has_marks && <span className="import-mark-tag">{__t("k0652")}</span>}
               </div>
             </div>
             <div className="import-preview-turns">
@@ -702,16 +704,16 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({
                       {roleLabel(t.role)} #{t.turn_idx}
                     </span>
                     <span style={{ color: "var(--text-3)", fontFamily: "var(--font-mono)", fontSize: 10.5 }}>
-                      {t.has_thinking ? "含思考 " : ""}
-                      {t.tool_count > 0 ? `${t.tool_count} 工具` : ""}
+                      {t.has_thinking ? __t("k0653") : ""}
+                      {t.tool_count > 0 ? __t("k0654", { v0: t.tool_count }) : ""}
                     </span>
                   </div>
-                  <div className="import-prev-turn-text">{t.text || "（仅含思考或工具调用）"}</div>
+                  <div className="import-prev-turn-text">{t.text || __t("k0655")}</div>
                 </div>
               ))}
               {preview.total_turns > preview.turns.length && (
                 <div style={{ fontSize: 11.5, color: "var(--text-3)", padding: "6px 2px" }}>
-                  … 还有 {preview.total_turns - preview.turns.length} 轮，导入后可完整无损阅读。
+                  {__t("k0656")} {preview.total_turns - preview.turns.length} {__t("k0657")}
                 </div>
               )}
             </div>
@@ -741,7 +743,7 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({
         {/* Header + Mode Tabs */}
         <div className="import-head">
           <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-            <strong style={{ fontSize: 14 }}>导入到「{projectName}」</strong>
+            <strong style={{ fontSize: 14 }}>{__t("k0658")}{projectName}{__t("k1304")}</strong>
             <div className="import-tabs">
               <button
                 type="button"
@@ -749,7 +751,7 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({
                 onClick={() => switchTab("recent")}
                 data-testid="import-tab-recent"
               >
-                本机最近对话 ({sessions.length})
+                {__t("k0659")}{sessions.length})
               </button>
               <button
                 type="button"
@@ -757,12 +759,12 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({
                 onClick={() => switchTab("files")}
                 data-testid="import-tab-files"
               >
-                文件与文件夹
+                {__t("k0660")}
               </button>
             </div>
           </div>
           <button type="button" className="micro-btn" onClick={onClose}>
-            关闭
+            {__t("k0312")}
           </button>
         </div>
 
@@ -781,7 +783,7 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({
             className="flat-input"
             data-testid="import-direct-path-input"
             style={{ flex: 1, minWidth: 220 }}
-            placeholder="粘贴本地文件/文件夹路径（自动处理 / \\ 引号 file:///，回车直接导入）…"
+            placeholder={__t("k0661")}
             value={directPathInput}
             onChange={(e) => setDirectPathInput(e.target.value)}
             disabled={busy}
@@ -793,7 +795,7 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({
             disabled={busy || !directPathInput.trim()}
             style={{ flexShrink: 0 }}
           >
-            导入路径
+            {__t("k0662")}
           </button>
           <button
             type="button"
@@ -803,7 +805,7 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({
             onClick={() => void handlePickNativeFiles()}
             style={{ flexShrink: 0 }}
           >
-            选文件…
+            {__t("k0663")}
           </button>
           <button
             type="button"
@@ -813,7 +815,7 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({
             onClick={() => void handlePickNativeFolder()}
             style={{ flexShrink: 0 }}
           >
-            选文件夹…
+            {__t("k0664")}
           </button>
         </form>
 
@@ -826,7 +828,7 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({
                 className={`filter-chip${harnessFilter === "all" ? " active" : ""}`}
                 onClick={() => setHarnessFilter("all")}
               >
-                全部 ({sessions.length})
+                {__t("k0665")}{sessions.length})
               </button>
               {harnesses.map((h) => (
                 <button
@@ -842,7 +844,7 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({
             <div style={{ display: "flex", gap: 6, alignItems: "center", minWidth: 280 }}>
               <input
                 className="flat-input"
-                placeholder={fullTextMode ? "全文搜消息正文（≥2 字符，自动早停）…" : "搜标题、首轮内容或目录…"}
+                placeholder={fullTextMode ? __t("k0666") : __t("k0667")}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 data-testid="import-search-input"
@@ -852,10 +854,10 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({
                 className={`filter-chip${fullTextMode ? " active" : ""}`}
                 data-testid="import-fulltext-toggle"
                 onClick={() => setFullTextMode((v) => !v)}
-                title="开启后直接检索本机所有历史会话的正文内容（支持自动取消与早停）"
+                title={__t("k0668")}
                 style={{ flexShrink: 0 }}
               >
-                全文搜
+                {__t("k0669")}
               </button>
               <button
                 type="button"
@@ -863,7 +865,7 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({
                 disabled={discoverLoading}
                 onClick={() => void loadDiscovered()}
               >
-                刷新
+                {__t("k0670")}
               </button>
             </div>
           </div>
@@ -882,10 +884,10 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({
               data-testid="import-file-input"
             />
             <div style={{ fontSize: 13, fontWeight: 550, color: "var(--ink)" }}>
-              把 DOCX、PDF、Markdown、TXT、JSONL、.zst 文件或 Alt Theory 会话文件夹拖到这里直接导入
+              {__t("k0671")}
             </div>
             <div style={{ fontSize: 12, color: "var(--text-3)", marginTop: 2 }}>
-              无需知道本机路径，也支持直接打开系统文件/文件夹选择器批量扫描
+              {__t("k0672")}
             </div>
             <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
               <button
@@ -895,7 +897,7 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({
                 onClick={() => void handlePickNativeFiles()}
                 data-testid="pick-files-btn"
               >
-                选择本地文件…
+                {__t("k0673")}
               </button>
               <button
                 type="button"
@@ -904,11 +906,11 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({
                 onClick={() => void handlePickNativeFolder()}
                 data-testid="pick-folder-btn"
               >
-                选择本地文件夹…
+                {__t("k0674")}
               </button>
               {pickedFolder && (
                 <span style={{ fontSize: 11.5, color: "var(--text-2)", alignSelf: "center" }}>
-                  已扫描：{pickedFolder}（{folderSessions.length} 项）
+                  {__t("k0675")}{pickedFolder}{__t("k1312")}{folderSessions.length} {__t("k0676")}
                 </span>
               )}
             </div>
@@ -935,7 +937,7 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({
                 onChange={(e) => setArchiveRaw(e.target.checked)}
                 style={{ accentColor: "var(--steel)" }}
               />
-              保留原文件副本到 raw-library（跨设备保真）
+              {__t("k0677")}
             </label>
             {includesAltTheory && (
               <label style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 12, color: "var(--text-2)" }}>
@@ -945,7 +947,7 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({
                   onChange={(e) => setImportMarks(e.target.checked)}
                   style={{ accentColor: "var(--steel)" }}
                 />
-                同步导入 Alt Theory 书签
+                {__t("k0678")}
               </label>
             )}
           </div>
@@ -957,11 +959,11 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({
                 className="micro-btn"
                 onClick={() => setCheckedTargets(new Set())}
               >
-                清空勾选 ({checkedTargets.size})
+                {__t("k0679")}{checkedTargets.size})
               </button>
             )}
             <button type="button" className="flat-btn" onClick={onClose}>
-              取消
+              {__t("k0274")}
             </button>
             <button
               type="button"
@@ -971,10 +973,10 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({
               data-testid="import-confirm-btn"
             >
               {busy
-                ? "导入中…"
+                ? __t("k0680")
                 : checkedTargets.size > 0
-                  ? `导入所选 (${checkedTargets.size})`
-                  : "导入当前这条"}
+                  ? __t("k0681", { v0: checkedTargets.size })
+                  : __t("k0682")}
             </button>
           </div>
         </div>

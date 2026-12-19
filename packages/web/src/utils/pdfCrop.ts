@@ -1,3 +1,4 @@
+import { translate } from "../i18n/index.js";
 import type { PDFDocumentProxy, PageViewport } from "pdfjs-dist";
 import type { PdfBox, PdfPageLayout, PdfRegionTarget } from "@alt-review/core";
 
@@ -26,7 +27,7 @@ export function pdfBoxToViewportRect(box: PdfBox | Rect, page: PdfPageLayout, vi
 
 function png(canvas: HTMLCanvasElement) {
   return new Promise<Blob>((resolve, reject) =>
-    canvas.toBlob((b) => (b ? resolve(b) : reject(Error("无法生成图片"))), "image/png"),
+    canvas.toBlob((b) => (b ? resolve(b) : reject(Error(translate("k1300")))), "image/png"),
   );
 }
 
@@ -105,7 +106,7 @@ export async function copyPng(blob: Promise<Blob>) {
       reader.onerror = () => reject(reader.error);
       reader.readAsDataURL(data);
     });
-    if (!(await native(base64))) throw Error("桌面剪贴板写入失败");
+    if (!(await native(base64))) throw Error(translate("k1301"));
   } else {
     await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
   }

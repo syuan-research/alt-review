@@ -1,3 +1,4 @@
+import { translate, useI18n } from "../i18n/index.js";
 import React, { useEffect, useState } from "react";
 import type { Quotation, QuotationTarget, WorkbenchSourceDetailDto } from "@alt-review/core";
 import { selectionTarget } from "@alt-review/core/evidence";
@@ -10,11 +11,11 @@ type RangePart = { block_id:string; start_offset:number; end_offset:number };
 export function excerpt(q: Quotation, rangeText?: string) {
   const t = q.target;
   switch (t.kind) {
-    case "whole_source": return "整篇";
-    case "block_range": return rangeText ?? "段落";
+    case "whole_source": return translate("k1079");
+    case "block_range": return rangeText ?? translate("k1080");
     case "text_span": return t.exact;
     case "multi_span": return t.segments.map(s => s.exact).join(" … ");
-    case "pdf_region": return t.excerpt || "图片区域";
+    case "pdf_region": return t.excerpt || translate("k1081");
   }
 }
 
@@ -36,6 +37,7 @@ export function SegmentPassage({slug, quote, context, rangeText, onSelect, onErr
   slug:string; quote:Quotation; context:boolean; rangeText?:string;
   onSelect:(target:QuotationTarget,rect:DOMRect) => void; onError:(message:string)=>void;
 }) {
+  const { t: __t } = useI18n();
   const justSelected = React.useRef(false);
   const [loaded, setLoaded] = useState<WorkbenchSourceDetailDto>();
   const detail = loaded?.meta.source_id === quote.source_id ? loaded : undefined;
@@ -79,16 +81,16 @@ export function SegmentPassage({slug, quote, context, rangeText, onSelect, onErr
       const d = detail ?? await api.getSourceDetail(slug,quote.source_id);
       const parts = spans(d,quote);
       if (!context && t.kind === "multi_span" && parts.length !== t.segments.length)
-        throw Error("部分选段待核对，请从原文重新划选");
+        throw Error(__t("k1082"));
       const ranges = offsets.map(({index,start,end,text}) => {
         const part = parts[index];
         const block = part && d.blocks.find(b => b.block_id === part.block_id);
         if (!block || block.content_truncated || block.content.slice(part.start_offset,part.end_offset) !== text)
-          throw Error("该段无法精确定位，请在阅读器中划选");
+          throw Error(__t("k1083"));
         return {block_id:part.block_id,start_offset:part.start_offset+start,end_offset:part.start_offset+end};
       });
       onSelect(selectionTarget(d.blocks,ranges),rect);
-    } catch (e) { onError(e instanceof Error ? e.message : "无法定位选段"); }
+    } catch (e) { onError(e instanceof Error ? e.message : __t("k1084")); }
   };
   const stopSelectionClick = (e:React.MouseEvent) => {
     if (justSelected.current) {e.stopPropagation();justSelected.current=false;}
@@ -101,11 +103,11 @@ export function SegmentPassage({slug, quote, context, rangeText, onSelect, onErr
         <span data-part={i}>{piece}</span></React.Fragment>) : <span data-part="0">{rangeText}</span>}
     </div>;
   }
-  if (!detail || !resolved) return <div className="sg-muted">正在读取原文…</div>;
+  if (!detail || !resolved) return <div className="sg-muted">{__t("k1085")}</div>;
   const anchored = detail.quotations.find(q => q.quotation_id === quote.quotation_id);
   const byId = new Map(detail.blocks.map((b,i) => [b.block_id,i]));
   return <div className="sg-text sg-context" onMouseUp={select} onClick={stopSelectionClick}>
-    {anchored?.evidence && !anchored.evidence.matched && <div className="sg-warning">选段待核对</div>}
+    {anchored?.evidence && !anchored.evidence.matched && <div className="sg-warning">{__t("k1086")}</div>}
     {!resolved.length && excerpt(quote,rangeText)}
     {resolved.slice(0,t.kind === "whole_source" ? 4 : undefined).map((part,i) => {
       const index = byId.get(part.block_id);

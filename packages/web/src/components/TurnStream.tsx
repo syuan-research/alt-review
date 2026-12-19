@@ -1,3 +1,4 @@
+import { useI18n } from "../i18n/index.js";
 import { dragQuote } from "../utils/quoteDrag.js";
 import { EvidenceActions, RegionThumbnail } from "./EvidenceActions.js";
 import React, { useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -85,6 +86,7 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
     onDropCodeOnQuotation,
     onOpenCodePicker,
   }) => {
+  const { t: __t } = useI18n();
     const { quotation, coding } = item;
     const [memoDraft, setMemoDraft] = useState(coding.memo);
     const [memoFocused, setMemoFocused] = useState(false);
@@ -200,7 +202,7 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
     };
 
     const appendTemplate = async (tpl: string) => {
-      const next = memoDraft.trim() ? `${memoDraft.trim()}；${tpl}` : tpl;
+      const next = memoDraft.trim() ? `${memoDraft.trim()}${__t("k1309")}${tpl}` : tpl;
       setMemoDraft(next);
       await onUpdateCoding(coding, { memo: next });
     };
@@ -291,24 +293,24 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
               style={{ color: "var(--c-ochre)", borderColor: "var(--c-ochre)" }}
               title={
                 quotation.evidence.missing_excerpts.length > 0
-                  ? `迁移后部分引文缺失待核对：\n${quotation.evidence.missing_excerpts.join("\n")}`
-                  : "部分引文未定位，建议重框边界核对"
+                  ? __t("k1214", { v0: quotation.evidence.missing_excerpts.join("\n") })
+                  : __t("k1215")
               }
             >
-              部分待核对
+              {__t("k1216")}
             </span>
           )}
           {coding.code_ids.length === 0 && (
             <span className="uncoded-pill" data-testid={`uncoded-note-badge-${coding.coding_id}`}>
-              仅 Memo
+              {__t("k0317")}
             </span>
           )}
           {coding.code_ids.map((cid) => {
             const node = codeMap.get(cid);
             const chipTitle = node
               ? node.definition
-                ? `${node.name}\n${node.definition}\n（拖入编码：默认追加 · Alt 替换此码 · Shift 移除）`
-                : `${node.name}（拖入编码：默认追加 · Alt 替换此码 · Shift 移除）`
+                ? __t("k1217", { v0: node.name, v1: node.definition })
+                : __t("k1218", { v0: node.name })
               : cid;
             const cHover = chipDropHover?.cid === cid ? chipDropHover.mode : null;
             const cHoverCls =
@@ -361,7 +363,7 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
                 <button
                   type="button"
                   className="rm"
-                  aria-label="移除编码"
+                  aria-label={__t("k1126")}
                   onClick={(e) => {
                     e.stopPropagation();
                     void removeCode(cid);
@@ -385,17 +387,17 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
               );
             }}
           >
-            {coding.code_ids.length === 0 ? "+ 添加编码" : "+ 编码"}
+            {coding.code_ids.length === 0 ? __t("k0318") : __t("k1035")}
           </button>
         </div>
 
         <textarea
           ref={memoRef}
           className={`wc-memo${!memoFocused && memoDraft.trim() === "" ? " is-empty" : ""}${!memoFocused && !memoHoverExpanded && memoOverflowing ? " is-clamped" : ""}`}
-          placeholder="写一条 Memo…"
+          placeholder={__t("k1219")}
           value={memoDraft}
           rows={1}
-          title={!memoFocused && memoOverflowing ? "悬停片刻可临时展开，点击进入编辑" : undefined}
+          title={!memoFocused && memoOverflowing ? __t("k1220") : undefined}
           onMouseEnter={() => {
             if (memoFocused || !memoOverflowing) return;
             if (memoHoverTimerRef.current !== null) {
@@ -452,7 +454,7 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
                   type="button"
                   style={{ color: "var(--text-3)", fontSize: 10 }}
                   onClick={() => void removeField(k)}
-                  aria-label={`删除字段 ${k}`}
+                  aria-label={__t("k1221", { v0: k })}
                 >
                   ×
                 </button>
@@ -470,19 +472,19 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
             <input
               className="flat-input"
               style={{ flex: "0 0 84px" }}
-              placeholder="字段名"
+              placeholder={__t("k1222")}
               value={fieldKey}
               onChange={(e) => setFieldKey(e.target.value)}
               autoFocus
             />
             <input
               className="flat-input"
-              placeholder="值"
+              placeholder={__t("k1223")}
               value={fieldVal}
               onChange={(e) => setFieldVal(e.target.value)}
             />
             <button type="submit" className="flat-btn primary">
-              存
+              {__t("k1224")}
             </button>
             <button type="button" className="flat-btn" onClick={() => setAddingField(false)}>
               ×
@@ -521,23 +523,23 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
                 value={exRole}
                 onChange={(e) => setExRole(e.target.value as ExemplarRole)}
               >
-                <option value="typical">典型正例</option>
-                <option value="atypical">非典型正例</option>
-                <option value="close_but_no">边界反例</option>
+                <option value="typical">{__t("k0044")}</option>
+                <option value="atypical">{__t("k0045")}</option>
+                <option value="close_but_no">{__t("k0046")}</option>
               </select>
             </div>
             <input
               className="flat-input"
-              placeholder="可选：为什么作为典型 / 非典型 / 边界反例…"
+              placeholder={__t("k1225")}
               value={exRationale}
               onChange={(e) => setExRationale(e.target.value)}
             />
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 4 }}>
               <button type="button" className="flat-btn" onClick={() => setAddingExemplar(false)}>
-                取消
+                {__t("k0274")}
               </button>
               <button type="submit" className="flat-btn primary">
-                存入代表案例
+                {__t("k1226")}
               </button>
             </div>
           </form>
@@ -600,7 +602,7 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
               </>
             ) : (
               <label style={{ fontSize: 11, color: "var(--text-2)", display: "flex", flexDirection: "column", gap: 3 }}>
-                <span>从该块前拆开（右侧起块）：</span>
+                <span>{__t("k1227")}</span>
                 <select
                   className="flat-select"
                   value={splitBeforeBlockId}
@@ -636,15 +638,15 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
                 onChange={(e) => setSplitPolicy(e.target.value as "duplicate" | "keep_left" | "keep_right")}
                 data-testid={`split-policy-${quotation.quotation_id}`}
               >
-                <option value="duplicate">两边都保留编码</option>
-                <option value="keep_left">仅左半保留编码</option>
-                <option value="keep_right">仅右半保留编码</option>
+                <option value="duplicate">{__t("k1228")}</option>
+                <option value="keep_left">{__t("k1229")}</option>
+                <option value="keep_right">{__t("k1230")}</option>
               </select>
               <button type="button" className="flat-btn" onClick={() => setSplitting(false)}>
-                取消
+                {__t("k0274")}
               </button>
               <button type="submit" className="flat-btn primary" disabled={splitBusy} data-testid={`split-confirm-${quotation.quotation_id}`}>
-                {splitBusy ? "拆分中…" : "确认拆分"}
+                {splitBusy ? __t("k1231") : __t("k1232")}
               </button>
             </div>
           </form>
@@ -669,8 +671,8 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
             }}
             title={
               fullExcerptTooltip
-                ? `${fullExcerptTooltip}\n（拖到 Memo 正文或 Agent 对话框引用）`
-                : "拖到 Memo 正文或 Agent 对话框引用"
+                ? __t("k1233", { v0: fullExcerptTooltip })
+                : __t("k1234")
             }
           >
             {describeQuotationTarget(quotation.target, blockToTurn)}
@@ -684,8 +686,8 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
                 data-is-exemplar={isExemplar ? "true" : "false"}
                 title={
                   isExemplar
-                    ? "已收藏为代表案例（点击可继续添加到其他编码）"
-                    : "加入某个编码的代表案例（典型 / 非典型 / 边界反例）"
+                    ? __t("k1235")
+                    : __t("k1236")
                 }
                 onClick={(e) => {
                   e.stopPropagation();
@@ -694,15 +696,15 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
                   setAddingExemplar((v) => !v);
                 }}
               >
-                {isExemplar ? "★ 已为案例" : "☆ 案例"}
+                {isExemplar ? __t("k1237") : __t("k1238")}
               </button>
             )}
             <button
               type="button"
               className={`icon-menu-btn${moreOpen ? " active" : ""}`}
               data-testid={`note-more-btn-${quotation.quotation_id}`}
-              title="更多操作（重框边界、拆分片段、复制引用、自定义字段、删除）"
-              aria-label="更多批注操作"
+              title={__t("k1239")}
+              aria-label={__t("k1240")}
               onClick={(e) => {
                 e.stopPropagation();
                 if (moreOpen) {
@@ -746,7 +748,7 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
                       onStartTrim(quotation.quotation_id);
                     }}
                   >
-                    重框选区边界
+                    {__t("k1241")}
                   </button>
                 )}
                 {onSplitQuotation &&
@@ -776,7 +778,7 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
                         setSplitting((v) => !v);
                       }}
                     >
-                      拆分片段（一拆二）
+                      {__t("k1242")}
                     </button>
                   )}
                 {onCopyRef && (
@@ -789,7 +791,7 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
                       onCopyRef(item);
                     }}
                   >
-                    复制引用给外部代理
+                    {__t("k1243")}
                   </button>
                 )}
                 <button
@@ -801,7 +803,7 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
                     setAddingField((v) => !v);
                   }}
                 >
-                  + 自定义字段
+                  {__t("k1244")}
                 </button>
                 <div className="dropdown-sep" />
                 <button
@@ -813,7 +815,7 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
                     void onDeleteCoding(coding.coding_id);
                   }}
                 >
-                  删除此批注
+                  {__t("k1245")}
                 </button>
               </div>
             )}
@@ -839,28 +841,29 @@ interface AiSuggestionCardProps {
 
 export const AiSuggestionCard: React.FC<AiSuggestionCardProps> = React.memo(
   ({ item, codeMap, compact, onApprove, onReassign, onDismiss }) => {
+  const { t: __t } = useI18n();
     const resolvedTitle = (() => {
-      if (item.kind === "merge_conflict") return "快照合并冲突";
-      if (item.kind === "criteria_proposal") return "新评测标准建议";
+      if (item.kind === "merge_conflict") return __t("k1246");
+      if (item.kind === "criteria_proposal") return __t("k1247");
       if (item.kind === "exemplar_proposal") {
         const codeName =
           codeMap.get(item.code_id ?? item.suggested_code_id ?? "")?.name ??
           item.suggested_code_name ??
-          "编码";
+          __t("k0944");
         const roleTxt =
           item.role === "typical"
-            ? "典型正例"
+            ? __t("k0044")
             : item.role === "atypical"
-              ? "非典型正例"
+              ? __t("k0045")
               : item.role === "close_but_no"
-                ? "边界反例"
-                : "代表案例";
-        return `代表案例建议 · ${codeName} (${roleTxt})`;
+                ? __t("k0046")
+                : __t("k1149");
+        return __t("k1248", { v0: codeName, v1: roleTxt });
       }
       if (item.suggested_code_id) {
-        return codeMap.get(item.suggested_code_id)?.name ?? item.suggested_code_name ?? "建议编码";
+        return codeMap.get(item.suggested_code_id)?.name ?? item.suggested_code_name ?? __t("k1249");
       }
-      return item.suggested_code_name ?? "AI 建议";
+      return item.suggested_code_name ?? __t("k0159");
     })();
 
     return (
@@ -880,7 +883,7 @@ export const AiSuggestionCard: React.FC<AiSuggestionCardProps> = React.memo(
               className="ai-btn accept"
               onClick={(e) => onApprove(item, e.currentTarget.getBoundingClientRect())}
             >
-              采纳
+              {__t("k1250")}
             </button>
             {item.kind !== "criteria_proposal" && item.kind !== "merge_conflict" && (
               <button
@@ -888,7 +891,7 @@ export const AiSuggestionCard: React.FC<AiSuggestionCardProps> = React.memo(
                 className="ai-btn"
                 onClick={(e) => onReassign(item, e.currentTarget.getBoundingClientRect())}
               >
-                改判
+                {__t("k1251")}
               </button>
             )}
             <button
@@ -896,7 +899,7 @@ export const AiSuggestionCard: React.FC<AiSuggestionCardProps> = React.memo(
               className="ai-btn"
               onClick={(e) => onDismiss(item, e.currentTarget.getBoundingClientRect())}
             >
-              拒为噪音
+              {__t("k0065")}
             </button>
           </div>
         </div>
@@ -957,6 +960,7 @@ const BlockView: React.FC<BlockViewProps> = React.memo(
     expandedFoldIds,
     onToggleFold,
   }) => {
+  const { t: __t } = useI18n();
     const content = fullContentOverride ?? block.content;
     const isTruncated = Boolean(block.content_truncated && fullContentOverride === undefined);
     const isExpanded = expandedFoldIds.has(block.block_id);
@@ -971,7 +975,7 @@ const BlockView: React.FC<BlockViewProps> = React.memo(
 
     if (block.kind === "meta") {
       if (block.meta_kind === "compaction") {
-        return <div className="compact-sep">上下文压缩 · {content || "已折叠更早历史"}</div>;
+        return <div className="compact-sep">{__t("k1252")} {content || __t("k1253")}</div>;
       }
       if (block.meta_kind === "stop_reason" || block.meta_kind === "context_edit") {
         return <div className="compact-sep">{block.meta_kind} · {content}</div>;
@@ -984,7 +988,7 @@ const BlockView: React.FC<BlockViewProps> = React.memo(
             onClick={() => onToggleFold(block.block_id)}
           >
             <ChevronIcon open={isExpanded} size={10} />
-            <span>元事件 ({block.meta_kind || "meta"})</span>
+            <span>{__t("k1254")}{block.meta_kind || "meta"})</span>
           </button>
           {isExpanded && (
             <pre
@@ -1008,7 +1012,7 @@ const BlockView: React.FC<BlockViewProps> = React.memo(
             onClick={() => onToggleFold(block.block_id)}
           >
             <ChevronIcon open={isExpanded} size={10} />
-            <span>思考过程{tokLabel ? ` · ${tokLabel}` : ""}</span>
+            <span>{__t("k0269")}{tokLabel ? ` · ${tokLabel}` : ""}</span>
           </button>
           {/* Performance iron rule: do NOT mount body DOM while collapsed */}
           {isExpanded && (
@@ -1035,7 +1039,7 @@ const BlockView: React.FC<BlockViewProps> = React.memo(
             onClick={() => onToggleFold(block.block_id)}
           >
             <ChevronIcon open={isExpanded} size={10} />
-            <span>调用工具 · {block.tool_name || "tool"}</span>
+            <span>{__t("k1255")} {block.tool_name || "tool"}</span>
           </button>
           {isExpanded && (
             <pre className="fold-body mono" data-block-id={block.block_id}>
@@ -1060,9 +1064,9 @@ const BlockView: React.FC<BlockViewProps> = React.memo(
           >
             <ChevronIcon open={isExpanded} size={10} />
             <span>
-              工具结果 · {block.tool_name || "tool"}
-              {isErr ? " · 报错" : ""}
-              {isTruncated ? ` (预览${sizeStr})` : ""}
+              {__t("k1256")} {block.tool_name || "tool"}
+              {isErr ? __t("k1257") : ""}
+              {isTruncated ? __t("k1258", { v0: sizeStr }) : ""}
             </span>
           </button>
           {/* Performance iron rule: plain <pre>, unmounted when collapsed, on-demand full load */}
@@ -1074,7 +1078,7 @@ const BlockView: React.FC<BlockViewProps> = React.memo(
               {isTruncated && (
                 <div className="trunc-bar">
                   <span>
-                    当前显示头尾预览（原文 {formatBytes(block.content_length ?? content.length)}），划词标注前请先加载完整内容
+                    {__t("k1259")} {formatBytes(block.content_length ?? content.length)}{__t("k1260")}
                   </span>
                   <button
                     type="button"
@@ -1083,7 +1087,7 @@ const BlockView: React.FC<BlockViewProps> = React.memo(
                     disabled={loadingFull}
                     onClick={() => onLoadFullBlock(block.block_id)}
                   >
-                    {loadingFull ? "加载中…" : "查看完整"}
+                    {loadingFull ? __t("k0336") : __t("k1261")}
                   </button>
                 </div>
               )}
@@ -1099,7 +1103,7 @@ const BlockView: React.FC<BlockViewProps> = React.memo(
       return (
         <div className="t-prose" data-block-id={block.block_id}>
           <div className="pdf-scanned-note" data-testid={`pdf-scanned-page-${pageNum}`}>
-            第 {pageNum} 页无可选文字层（扫描页或纯图像页）—— 原件已归档，可点标题下「打开原件」查看。
+            {__t("k0984")} {pageNum} {__t("k1262")}
           </div>
         </div>
       );
@@ -1117,9 +1121,9 @@ const BlockView: React.FC<BlockViewProps> = React.memo(
               onClickQuotation(q.quotation_id);
             }}
           >
-            <span>需重新定位：</span>
+            <span>{__t("k1263")}</span>
             <span>
-              「{q.target.kind === "text_span" ? q.target.exact.slice(0, 40) : ""}」
+              {__t("k1305", { v0: q.target.kind === "text_span" ? q.target.exact.slice(0, 40) : "" })}
             </span>
           </div>
         ))}
@@ -1257,6 +1261,7 @@ export const TurnRow: React.FC<TurnRowProps> = React.memo(
     onCopyTurnRef,
     onCopyQuotationRef,
   }) => {
+  const { t: __t } = useI18n();
     const isUser = !isDocument && turn.role === "user";
     const durStr = formatDuration(turn.duration_ms);
     const tokStr = formatTokens(
@@ -1424,7 +1429,7 @@ export const TurnRow: React.FC<TurnRowProps> = React.memo(
         {appendMarker && (
           <div className="append-sep" data-testid={`append-divider-turn-${turn.turn_idx}`}>
             <span>
-              以下为续聊新增 {appendMarker.added_blocks} 个片段
+              {__t("k1264")} {appendMarker.added_blocks} {__t("k1265")}
               {appendTimeLabel ? ` · ${appendTimeLabel}` : ""}
             </span>
           </div>
@@ -1443,7 +1448,7 @@ export const TurnRow: React.FC<TurnRowProps> = React.memo(
           <input
             type="checkbox"
             className="t-chk-gutter"
-            aria-label={pageNumber !== null ? `选择第 ${pageNumber} 页` : isDocument ? `选择段落 §${turn.turn_idx}` : `选择轮次 #${turn.turn_idx}`}
+            aria-label={pageNumber !== null ? __t("k1266", { v0: pageNumber }) : isDocument ? __t("k1267", { v0: turn.turn_idx }) : __t("k1268", { v0: turn.turn_idx })}
             checked={multiSelected}
             onChange={() => {}}
             onClick={(e) => {
@@ -1459,7 +1464,7 @@ export const TurnRow: React.FC<TurnRowProps> = React.memo(
               </span>
               {/* Rule 3: Local focus cue placed right after role so left edge NEVER jitters */}
               {focused && (
-                <span className="focus-cue" aria-label="当前聚焦" title={isDocument ? "当前聚焦段落" : "当前聚焦轮次"}>
+                <span className="focus-cue" aria-label={__t("k1269")} title={isDocument ? __t("k1270") : __t("k1271")}>
                   <FocusMarkerIcon size={9} />
                 </span>
               )}
@@ -1473,17 +1478,17 @@ export const TurnRow: React.FC<TurnRowProps> = React.memo(
                   <button
                     type="button"
                     className="t-op"
-                    title="复制当前定位给外部代理"
+                    title={__t("k1272")}
                     onClick={(e) => {
                       e.stopPropagation();
                       onCopyTurnRef(turn);
                     }}
                   >
-                    复制引用
+                    {__t("k1273")}
                   </button>
                 )}
                 <button type="button" className="t-op" onClick={handleCodeThisTurn}>
-                  + 编码
+                  {__t("k1035")}
                 </button>
               </div>
             </div>
@@ -1548,7 +1553,7 @@ export const TurnRow: React.FC<TurnRowProps> = React.memo(
                     key={`${coding.coding_id}-uncoded`}
                     className="uncoded-pill"
                     data-testid={`inline-uncoded-${quotation.quotation_id}`}
-                    title={coding.memo || "仅 Memo，点击编辑或添加编码"}
+                    title={coding.memo || __t("k1274")}
                     onClick={(e) => {
                       e.stopPropagation();
                       const rect = e.currentTarget.getBoundingClientRect();
@@ -1563,8 +1568,8 @@ export const TurnRow: React.FC<TurnRowProps> = React.memo(
                     <button
                       type="button"
                       className="rm"
-                      aria-label="删除本段 Memo"
-                      title="删除本段标注"
+                      aria-label={__t("k1275")}
+                      title={__t("k1276")}
                       onClick={(e) => {
                         e.stopPropagation();
                         void onDeleteCoding(coding.coding_id);
@@ -1583,7 +1588,7 @@ export const TurnRow: React.FC<TurnRowProps> = React.memo(
                         data-testid={`inline-chip-${quotation.quotation_id}-${cid}`}
                         title={
                           (coding.memo || node?.memo || node?.definition || node?.name || cid) +
-                          "（点击编辑编码或 Memo · 拖入编码到此标签可替换）"
+                          __t("k1277")
                         }
                         onClick={(e) => {
                           e.stopPropagation();
@@ -1628,8 +1633,8 @@ export const TurnRow: React.FC<TurnRowProps> = React.memo(
                           type="button"
                           className="rm"
                           data-testid={`inline-chip-rm-${quotation.quotation_id}-${cid}`}
-                          aria-label={`移除编码 ${node?.name ?? cid}`}
-                          title={`移除编码「${node?.name ?? cid}」`}
+                          aria-label={__t("k1278", { v0: node?.name ?? cid })}
+                          title={__t("k1279", { v0: node?.name ?? cid })}
                           onClick={(e) => {
                             e.stopPropagation();
                             const next = coding.code_ids.filter((id) => id !== cid);
@@ -1782,6 +1787,7 @@ export const DocHeader: React.FC<DocHeaderProps> = React.memo(
     onForkResegment,
     resegmenting,
   }) => {
+  const { t: __t } = useI18n();
     const primaryWhole = wholeSourceAnnotations[0] ?? null;
     const isDoc = isDocumentSource(meta);
     const [opsHidden, setOpsHidden] = useState(false);
@@ -1811,14 +1817,14 @@ export const DocHeader: React.FC<DocHeaderProps> = React.memo(
         <div className="doc-kicker">
           <span>{meta.harness}</span>
           {!isDoc && meta.primary_model && <span>· {meta.primary_model}</span>}
-          <span>· {meta.turn_count} {meta.harness === "pdf" ? "页" : isDoc ? "段" : "轮"}</span>
+          <span>· {meta.turn_count} {meta.harness === "pdf" ? __t("k0342") : isDoc ? __t("k0343") : __t("k0344")}</span>
           {meta.source_truncated && (
-            <span className="warn-pill" title="原始导入文件本身已截断">
-              源日志有截断
+            <span className="warn-pill" title={__t("k1280")}>
+              {__t("k1281")}
             </span>
           )}
           {outlierFlags.map((flag, i) => (
-            <span key={i} className="outlier-pill" title={`超过项目 P90 基线 (${flag.p90_threshold})`}>
+            <span key={i} className="outlier-pill" title={__t("k1282", { v0: flag.p90_threshold })}>
               {flag.label}
             </span>
           ))}
@@ -1827,12 +1833,12 @@ export const DocHeader: React.FC<DocHeaderProps> = React.memo(
         <div className="doc-title-row">
           <h1 className="doc-title">{meta.title}</h1>
           {evalMode && (
-            <div className="verdict-group" aria-label="整条轨迹判定">
+            <div className="verdict-group" aria-label={__t("k1283")}>
               <button
                 type="button"
                 className={`thumb-btn${meta.verdict === "pass" ? " up-on" : ""}`}
                 onClick={() => void onUpdateVerdict(meta.verdict === "pass" ? null : "pass")}
-                title="整条通过 (Pass)"
+                title={__t("k1284")}
               >
                 <ThumbUpIcon size={12} />
                 <span>Pass</span>
@@ -1841,7 +1847,7 @@ export const DocHeader: React.FC<DocHeaderProps> = React.memo(
                 type="button"
                 className={`thumb-btn${meta.verdict === "fail" ? " dn-on" : ""}`}
                 onClick={() => void onUpdateVerdict(meta.verdict === "fail" ? null : "fail")}
-                title="整条失败 (Fail)"
+                title={__t("k1285")}
               >
                 <ThumbDownIcon size={12} />
                 <span>Fail</span>
@@ -1868,7 +1874,7 @@ export const DocHeader: React.FC<DocHeaderProps> = React.memo(
                 <span
                   key={`${coding.coding_id}-${cid}`}
                   className="chip"
-                  title={(coding.memo || node?.memo || node?.definition || node?.name || cid) + "（点击编辑编码或 Memo）"}
+                  title={(coding.memo || node?.memo || node?.definition || node?.name || cid) + __t("k1286")}
                   onClick={(e) => {
                     e.stopPropagation();
                     onClickQuotation(quotation.quotation_id);
@@ -1880,7 +1886,7 @@ export const DocHeader: React.FC<DocHeaderProps> = React.memo(
                   <button
                     type="button"
                     className="rm"
-                    aria-label="移除整篇编码"
+                    aria-label={__t("k1287")}
                     onClick={(e) => {
                       e.stopPropagation();
                       const next = coding.code_ids.filter((id) => id !== cid);
@@ -1898,7 +1904,7 @@ export const DocHeader: React.FC<DocHeaderProps> = React.memo(
               type="button"
               className="chip-add doc-ops-reveal"
               data-testid="doc-ops-reveal-btn"
-              title="展开整篇操作（+ 编码 / 复制给代理）"
+              title={__t("k1288")}
               onMouseEnter={() => {
                 if (revealTimerRef.current) window.clearTimeout(revealTimerRef.current);
                 revealTimerRef.current = window.setTimeout(() => {
@@ -1929,21 +1935,21 @@ export const DocHeader: React.FC<DocHeaderProps> = React.memo(
                   );
                 }}
               >
-                {isDoc ? "+ 整篇编码" : "+ 整条编码"}
+                {isDoc ? __t("k1289") : __t("k1290")}
               </button>
               {onOpenOriginal && (
                 <button
                   type="button"
                   className="chip-add"
                   data-testid="open-original-file-btn"
-                  title="打开源文件或下载归档原件"
+                  title={__t("k1291")}
                   onClick={(e) => {
                     e.stopPropagation();
                     setOpsTick((n) => n + 1);
                     onOpenOriginal();
                   }}
                 >
-                  打开源文件
+                  {__t("k0904")}
                 </button>
               )}
               {onCopySourceRef && (
@@ -1951,14 +1957,14 @@ export const DocHeader: React.FC<DocHeaderProps> = React.memo(
                   type="button"
                   className="chip-add"
                   data-testid="copy-source-ref-btn"
-                  title="复制此定位锚点，直接粘贴给任意外部代理"
+                  title={__t("k1292")}
                   onClick={(e) => {
                     e.stopPropagation();
                     setOpsTick((n) => n + 1);
                     onCopySourceRef();
                   }}
                 >
-                  复制给代理
+                  {__t("k1293")}
                 </button>
               )}
               {isDoc && canResegment && onForkResegment && (
@@ -1967,14 +1973,14 @@ export const DocHeader: React.FC<DocHeaderProps> = React.memo(
                   className="chip-add"
                   data-testid="resegment-doc-btn"
                   disabled={resegmenting}
-                  title="按自然段落规则重新切分并无损迁移已有编码与 Memo 链接（自动快照备份，旧版移入回收站）"
+                  title={__t("k1294")}
                   onClick={(e) => {
                     e.stopPropagation();
                     setOpsTick((n) => n + 1);
                     onForkResegment();
                   }}
                 >
-                  {resegmenting ? "分段迁移中…" : "按新规则分段（保留编码）"}
+                  {resegmenting ? __t("k1295") : __t("k1296")}
                 </button>
               )}
             </>

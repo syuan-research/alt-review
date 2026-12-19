@@ -1,3 +1,4 @@
+import { translate, useI18n } from "../i18n/index.js";
 import { RoundCell, exportRounds, type useReadingRounds } from "./ReadingRounds.js";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
@@ -46,21 +47,21 @@ interface AnalysisSheetProps {
   ) => void;
 }
 
-const ROLE_LABELS: Record<CodeExemplar["role"], string> = {
-  typical: "典型正例",
-  atypical: "非典型正例",
-  close_but_no: "边界反例",
+const ROLE_LABEL_KEYS: Record<CodeExemplar["role"], "k0044" | "k0045" | "k0046"> = {
+  typical: "k0044",
+  atypical: "k0045",
+  close_but_no: "k0046",
 };
 
 function quotationPreviewText(q: Quotation | undefined): string {
-  if (!q) return "（片段缺失）";
+  if (!q) return translate("k0306");
   const t = q.target;
   switch (t.kind) {
-    case "pdf_region": return `PDF p.${t.page_number} · ${t.excerpt || "区域"}`;
-    case "text_span": return `「${t.exact}」`;
-    case "multi_span": return `「${t.segments.map(s => s.exact).join(" … ")}」`;
-    case "whole_source": return "[整篇/整条]";
-    case "block_range": return `[块区间 ${t.start_block_id}..${t.end_block_id}]`;
+    case "pdf_region": return `PDF p.${t.page_number} · ${t.excerpt || translate("k0307")}`;
+    case "text_span": return translate("k1305", { v0: t.exact });
+    case "multi_span": return translate("k1305", { v0: t.segments.map(s => s.exact).join(" … ") });
+    case "whole_source": return translate("k0308");
+    case "block_range": return translate("k0309", { v0: t.start_block_id, v1: t.end_block_id });
   }
 }
 
@@ -92,6 +93,7 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
   onTrashSource,
   onOpenCodePicker,
 }) => {
+  const { t: __t } = useI18n();
   const activeCodes = useMemo(() => codes.filter((c) => !c.merged_into), [codes]);
   const codeMap = useMemo(() => new Map(codes.map((c) => [c.code_id, c])), [codes]);
   const sourceMap = useMemo(() => new Map(sources.map((s) => [s.source_id, s])), [sources]);
@@ -383,7 +385,7 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
         <div className="sheet-detail-head">
           <div style={{ minWidth: 0 }}>
             <div style={{ fontSize: "var(--fs-sm)", fontWeight: 600, color: "var(--ink)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-              {activeSource?.title ?? "选择左侧条目查看上下文"}
+              {activeSource?.title ?? __t("k0310")}
             </div>
             {activeSource && (
               <div style={{ fontSize: "var(--fs-xs)", color: "var(--text-3)" }}>
@@ -404,12 +406,12 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
                   })
                 }
               >
-                在阅读器中打开
+                {__t("k0311")}
               </button>
             )}
             {layoutMode === "peek" && (
               <button type="button" className="micro-btn" onClick={() => setPeekOpen(false)}>
-                关闭
+                {__t("k0312")}
               </button>
             )}
           </div>
@@ -418,7 +420,7 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
         <div className="sheet-detail-scroll">
           {!activeSource ? (
             <div style={{ fontSize: "var(--fs-sm)", color: "var(--text-3)" }}>
-              点击左侧任意标注片段或会话，即可在{layoutMode === "split" ? "右侧分屏" : "侧抽屉"}直接查看原文上下文并微调标注。
+              {__t("k0313")}{layoutMode === "split" ? __t("k0314") : __t("k0315")}{__t("k0316")}
             </div>
           ) : (
             <>
@@ -430,7 +432,7 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
                   {activeCoding && (
                     <div className="wc-chips" style={{ marginBottom: 6 }}>
                       {activeCoding.code_ids.length === 0 ? (
-                        <span className="uncoded-pill">仅 Memo</span>
+                        <span className="uncoded-pill">{__t("k0317")}</span>
                       ) : (
                         activeCoding.code_ids.map((cid) => {
                           const node = codeMap.get(cid);
@@ -457,23 +459,23 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
                           );
                         }}
                       >
-                        {activeCoding.code_ids.length === 0 ? "+ 添加编码" : "+ 改编码"}
+                        {activeCoding.code_ids.length === 0 ? __t("k0318") : __t("k0319")}
                       </button>
                     </div>
                   )}
                   {activeCoding?.memo && (
                     <div style={{ fontSize: "var(--fs-xs)", color: "var(--text-2)" }}>
-                      Memo：{activeCoding.memo}
+                      Memo{__t("k1308")}{activeCoding.memo}
                     </div>
                   )}
                 </div>
               )}
 
               <div className="sec-title" style={{ marginTop: 4 }}>
-                <span>原文上下文{previewTargetTurnIdx ? `（围绕 #${previewTargetTurnIdx}）` : ""}</span>
+                <span>{__t("k0320")}{previewTargetTurnIdx ? __t("k0321", { v0: previewTargetTurnIdx }) : ""}</span>
               </div>
               {previewLoading ? (
-                <div style={{ fontSize: "var(--fs-xs)", color: "var(--text-3)" }}>加载上下文中…</div>
+                <div style={{ fontSize: "var(--fs-xs)", color: "var(--text-3)" }}>{__t("k0322")}</div>
               ) : (
                 previewTurns.map((t) => {
                   const isTarget = previewTargetTurnIdx === t.turn_idx;
@@ -511,7 +513,7 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
     <div className="sheet-shell" data-testid="analysis-sheet">
       <header className="sheet-head">
         <div className="sheet-head-row">
-          <div className="sheet-view-tabs" role="tablist" aria-label="分析总表视图切换">
+          <div className="sheet-view-tabs" role="tablist" aria-label={__t("k0323")}>
             <button
               type="button"
               role="tab"
@@ -520,7 +522,7 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
               data-testid="sheet-view-codings"
               onClick={() => setView("codings")}
             >
-              选段
+              {__t("k0324")}
             </button>
             <button
               type="button"
@@ -530,7 +532,7 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
               data-testid="sheet-view-triage"
               onClick={() => setView("triage")}
             >
-              文件 ({sources.length})
+              {__t("k0325")}{sources.length})
             </button>
             <button
               type="button"
@@ -540,7 +542,7 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
               data-testid="sheet-view-code-focus"
               onClick={() => setView("code-focus")}
             >
-              编码案例
+              {__t("k0326")}
             </button>
           </div>
 
@@ -549,14 +551,14 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
 
         {view !== "codings" && <div className="sheet-filters">
           <div className="sheet-view-tabs">
-            <button className="sheet-view-tab" aria-pressed={layoutMode==="peek"} onClick={()=>setLayoutMode("peek")}>侧览</button>
-            <button className="sheet-view-tab" aria-pressed={layoutMode==="split"} onClick={()=>setLayoutMode("split")}>分屏</button>
+            <button className="sheet-view-tab" aria-pressed={layoutMode==="peek"} onClick={()=>setLayoutMode("peek")}>{__t("k0327")}</button>
+            <button className="sheet-view-tab" aria-pressed={layoutMode==="split"} onClick={()=>setLayoutMode("split")}>{__t("k0328")}</button>
           </div>
           {view !== "code-focus" && (
             <input
               className="flat-input"
               style={{ width: 210 }}
-              placeholder={view === "triage" ? "筛选文件名 / 模型…" : "搜索摘录 / 编码 / Memo…"}
+              placeholder={view === "triage" ? __t("k0329") : __t("k0330")}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
@@ -564,9 +566,9 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
 
           {view === "triage" && <>
             {reading.rounds.length > 1 && <button className="flat-btn" onClick={()=>setShowAllRounds(!showAllRounds)}>
-              {showAllRounds ? "当前轮次" : "历次记录"}
+              {showAllRounds ? __t("k0331") : __t("k0332")}
             </button>}
-            {reading.rounds.length > 0 && <button className="flat-btn" onClick={()=>exportRounds(reading.rounds,filteredSources)}>导出轮次</button>}
+            {reading.rounds.length > 0 && <button className="flat-btn" onClick={()=>exportRounds(reading.rounds,filteredSources)}>{__t("k0333")}</button>}
             {reading.error && <span role="alert">{reading.error}</span>}
           </>}
 
@@ -577,7 +579,7 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
               value={harnessFilter}
               onChange={(e) => setHarnessFilter(e.target.value)}
             >
-              <option value="">全部来源</option>
+              <option value="">{__t("k0334")}</option>
               {harnesses.map((h) => (
                 <option key={h} value={h}>
                   {h}
@@ -588,7 +590,7 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
 
           {view === "code-focus" && (
             <>
-              <span style={{ fontSize: "var(--fs-xs)", color: "var(--text-3)" }}>聚焦编码：</span>
+              <span style={{ fontSize: "var(--fs-xs)", color: "var(--text-3)" }}>{__t("k0335")}</span>
               <select
                 className="flat-select"
                 style={{ width: 220 }}
@@ -618,17 +620,17 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
       /> : <div className={`sheet-body${layoutMode === "split" ? " split-mode" : ""}`}>
         <div className="sheet-table-wrap">
           {loading ? (
-            <div style={{ padding: 20, fontSize: "var(--fs-sm)", color: "var(--text-3)" }}>加载中…</div>
+            <div style={{ padding: 20, fontSize: "var(--fs-sm)", color: "var(--text-3)" }}>{__t("k0336")}</div>
           ) : view === "triage" ? (
             <table className="sheet-table" data-testid="sheet-triage-table">
               <thead>
                 <tr>
-                  <th>文件</th>
+                  <th>{__t("k0337")}</th>
                   {columns.map(r=><th key={r.id}>{r.name}</th>)}
-                  <th>整条判定</th>
-                  <th>文件编码</th>
-                  <th>规模 / 待审</th>
-                  <th>操作</th>
+                  <th>{__t("k0338")}</th>
+                  <th>{__t("k0339")}</th>
+                  <th>{__t("k0340")}</th>
+                  <th>{__t("k0341")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -696,7 +698,7 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
                         </div>
                       </td>
                       <td style={{ whiteSpace: "nowrap", fontSize: "var(--fs-xs)", color: "var(--text-2)" }}>
-                        {s.turn_count} {s.harness === "pdf" ? "页" : s.content_kind === "document" ? "段" : "轮"} · {s.coded_segment_count ?? s.coding_count} 标
+                        {s.turn_count} {s.harness === "pdf" ? __t("k0342") : s.content_kind === "document" ? __t("k0343") : __t("k0344")} · {s.coded_segment_count ?? s.coding_count} {__t("k0345")}
                         {s.pending_ai_count > 0 ? ` · AI ${s.pending_ai_count}` : ""}
                       </td>
                       <td style={{ whiteSpace: "nowrap" }} onClick={(e) => e.stopPropagation()}>
@@ -706,7 +708,7 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
                             className="micro-btn"
                             onClick={() => onJumpToReader(s.source_id)}
                           >
-                            阅读
+                            {__t("k0346")}
                           </button>
                           <button
                             type="button"
@@ -714,7 +716,7 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
                             data-testid={`triage-trash-${s.source_id}`}
                             onClick={() => void onTrashSource(s)}
                           >
-                            移入回收站
+                            {__t("k0347")}
                           </button>
                         </div>
                       </td>
@@ -727,21 +729,21 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
             /* View 3: Single-Code Focus (Positive Hits vs Close-but-no Boundary) */
             <div data-testid="sheet-code-focus-view">
               <div className="sheet-section-label">
-                <span>正例命中（{focusPositiveItems.length}）</span>
-                <span style={{ fontWeight: 400, color: "var(--text-3)" }}>含子编码与典型/非典型标记</span>
+                <span>{__t("k0348")}{focusPositiveItems.length}{__t("k1307")}</span>
+                <span style={{ fontWeight: 400, color: "var(--text-3)" }}>{__t("k0349")}</span>
               </div>
               {focusPositiveItems.length === 0 ? (
                 <div style={{ padding: "8px 0 14px", fontSize: "var(--fs-xs)", color: "var(--text-3)" }}>
-                  该编码下暂无正例命中。
+                  {__t("k0350")}
                 </div>
               ) : (
                 <table className="sheet-table">
                   <thead>
                     <tr>
-                      <th>代表性</th>
-                      <th>摘录</th>
-                      <th>Memo / 理由</th>
-                      <th>来源</th>
+                      <th>{__t("k0351")}</th>
+                      <th>{__t("k0352")}</th>
+                      <th>{__t("k0353")}</th>
+                      <th>{__t("k0354")}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -754,10 +756,10 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
                         <td style={{ whiteSpace: "nowrap" }}>
                           {exemplar ? (
                             <span className={`role-badge ${exemplar.role}`}>
-                              {ROLE_LABELS[exemplar.role]}
+                              {__t(ROLE_LABEL_KEYS[exemplar.role])}
                             </span>
                           ) : (
-                            <span style={{ fontSize: "var(--fs-xs)", color: "var(--text-3)" }}>常规命中</span>
+                            <span style={{ fontSize: "var(--fs-xs)", color: "var(--text-3)" }}>{__t("k0355")}</span>
                           )}
                         </td>
                         <td>
@@ -774,23 +776,23 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
               )}
 
               <div className="sheet-section-label" style={{ marginTop: 20 }}>
-                <span>边界反例区 · Close-but-no（{focusCloseButNoItems.length}）</span>
+                <span>{__t("k0356")}{focusCloseButNoItems.length}{__t("k1307")}</span>
                 <span style={{ fontWeight: 400, color: "var(--text-3)" }}>
-                  未打此编码但极易误判的边界案例（不混入正例计数）
+                  {__t("k0357")}
                 </span>
               </div>
               {focusCloseButNoItems.length === 0 ? (
                 <div style={{ padding: "8px 0", fontSize: "var(--fs-xs)", color: "var(--text-3)" }}>
-                  尚未标记边界反例。可在阅读器右栏或单 Code 详情中把易混淆片段加入此区。
+                  {__t("k0358")}
                 </div>
               ) : (
                 <table className="sheet-table" data-testid="sheet-close-but-no-table">
                   <thead>
                     <tr>
-                      <th>角色</th>
-                      <th>摘录</th>
-                      <th>为何不算（边界理由）</th>
-                      <th>来源</th>
+                      <th>{__t("k0359")}</th>
+                      <th>{__t("k0352")}</th>
+                      <th>{__t("k0360")}</th>
+                      <th>{__t("k0354")}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -806,7 +808,7 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
                         }}
                       >
                         <td style={{ whiteSpace: "nowrap" }}>
-                          <span className="role-badge close_but_no">边界反例</span>
+                          <span className="role-badge close_but_no">{__t("k0046")}</span>
                         </td>
                         <td>
                           <div className="sheet-excerpt">{quotationPreviewText(q)}</div>

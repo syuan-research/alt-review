@@ -1,3 +1,4 @@
+import { translate, useI18n } from "../i18n/index.js";
 import { dragQuote } from "../utils/quoteDrag.js";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AnchoredQuotationDto, ReanchorResult, TextSpanTarget } from "@alt-review/core";
@@ -324,15 +325,15 @@ function renderSegmentMark(
   // Build informative hover tooltip showing all attached codes & short note
   const tipParts: string[] = [];
   if (savedIds.length > 1) {
-    tipParts.push(`此处有 ${savedIds.length} 条重叠片段（点击选择）`);
+    tipParts.push(translate("k0920", { v0: savedIds.length }));
   }
   if (meta?.codes.length) {
-    tipParts.push(`编码：${meta.codes.map((c) => c.name).join(" · ")}`);
+    tipParts.push(translate("k0921", { v0: meta.codes.map((c) => c.name).join(" · ") }));
   } else {
-    tipParts.push("仅 Memo（点击可添加编码或编辑）");
+    tipParts.push(translate("k0922"));
   }
   if (meta?.memo?.trim()) {
-    tipParts.push(`Memo：${meta.memo.trim().slice(0, 80)}`);
+    tipParts.push(`Memo${translate("k1308")}${meta.memo.trim().slice(0, 80)}`);
   }
 
   // Render inline code badges strictly at the final character of each ending quotation
@@ -356,7 +357,7 @@ function renderSegmentMark(
             data-code-badge="1"
             data-testid={`inline-code-badge-${qid}`}
             data-code-id={c.id}
-            title={`编码：${c.name}（拖入到此徽章：替换此码 · 拖到高亮正文：追加 · Shift 移除）`}
+            title={translate("k0923", { v0: c.name })}
             style={{
               background: hexToSoftBg(c.color, 0.14),
               color: c.color,
@@ -439,7 +440,7 @@ function renderSegmentMark(
           data-hl-handle="start"
           data-testid={`hl-handle-start-${activeId}`}
           style={{ ["--handle-color" as string]: activeColor }}
-          title="左右拖动以扩大或缩小高亮起点"
+          title={translate("k0924")}
           onPointerDown={(e) => ctx.onStartHandleDrag(activeId, "start", e)}
           onClick={(e) => e.stopPropagation()}
         />
@@ -515,7 +516,7 @@ function renderSegmentMark(
           data-hl-handle="end"
           data-testid={`hl-handle-end-${activeId}`}
           style={{ ["--handle-color" as string]: activeColor }}
-          title="左右拖动以扩大或缩小高亮终点"
+          title={translate("k0925")}
           onPointerDown={(e) => ctx.onStartHandleDrag(activeId, "end", e)}
           onClick={(e) => e.stopPropagation()}
         />
@@ -628,6 +629,7 @@ export const MarkdownText: React.FC<HighlightedTextProps> = React.memo(
     onResizeQuotation,
     onResizingChange,
   }) => {
+  const { t: __t } = useI18n();
     const [dragHoverTarget, setDragHoverTarget] = useState<{ key: string; mode: CodeDropMode } | null>(null);
     const [dragPreview, setDragPreview] = useState<{
       quotationId: string;
@@ -893,8 +895,8 @@ export const MarkdownText: React.FC<HighlightedTextProps> = React.memo(
               onClickQuotation(q.quotation_id, [q.quotation_id], e.currentTarget.getBoundingClientRect());
             }}
           >
-            <span>高亮未能在当前排版定位（点此查看或重框边界）：</span>
-            <span>「{q.target.kind === "text_span" ? q.target.exact.slice(0, 40) : ""}」</span>
+            <span>{__t("k0926")}</span>
+            <span>{__t("k1305", { v0: q.target.kind === "text_span" ? q.target.exact.slice(0, 40) : "" })}</span>
           </div>
         ))}
         {literal ? (

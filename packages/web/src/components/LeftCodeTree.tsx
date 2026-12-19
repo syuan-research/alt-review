@@ -1,3 +1,4 @@
+import { useI18n } from "../i18n/index.js";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { CodebookStatsDto, CodeNode, Coding, EvalMethod, MergeCodePreview, ProjectSummaryDto } from "@alt-review/core";
 import { api } from "../api.js";
@@ -106,6 +107,7 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
     onExportQdc,
     onOpenOrganize,
   }) => {
+  const { t: __t, locale } = useI18n();
     const [q, setQ] = useState("");
     const [onlyCurrentDoc, setOnlyCurrentDoc] = useState(false);
     const [activeGroup, setActiveGroup] = useState<string | null>(null);
@@ -193,13 +195,13 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
         }
       }
       const list = Array.from(grouped.entries())
-        .sort(([a], [b]) => a.localeCompare(b, "zh-CN"))
+        .sort(([a], [b]) => a.localeCompare(b, locale === "zh" ? "zh-CN" : "en"))
         .map(([name, sourceIds]) => ({ key: name, label: name, sourceIds }));
       if (list.length > 0 && ungrouped.length > 0) {
-        list.push({ key: "__ungrouped__", label: "未分组", sourceIds: ungrouped });
+        list.push({ key: "__ungrouped__", label: __t("k0792"), sourceIds: ungrouped });
       }
       return list;
-    }, [sources]);
+    }, [sources, locale]);
 
     const activeGroupEntry = useMemo(
       () => (activeGroup ? sourceGroups.find((g) => g.key === activeGroup) ?? null : null),
@@ -421,13 +423,13 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
         onFoldChange={onFoldChange}
         width={width}
         onWidthChange={onWidthChange}
-        foldLabel="编码树"
+        foldLabel={__t("k0793")}
         testId="left-col-2"
       >
         <section className="mod" style={{ flex: 1 }}>
           <div className="mod-head">
             <div className="mod-head-l">
-              <span>编码树</span>
+              <span>{__t("k0793")}</span>
               <span className="mod-cnt">{activeCodes.length}</span>
             </div>
             <div className="mod-ops" ref={treeMenuRef} style={{ position: "relative" }}>
@@ -436,9 +438,9 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                   type="button"
                   className="micro-btn"
                   onClick={() => onToggleFilterCode(null)}
-                  title="清除编码过滤"
+                  title={__t("k0794")}
                 >
-                  清除过滤
+                  {__t("k0795")}
                 </button>
               )}
               <button
@@ -451,14 +453,14 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                 }}
                 data-testid="new-code-btn"
               >
-                + 新建
+                {__t("k0796")}
               </button>
               <button
                 type="button"
                 className="icon-menu-btn rail-fold-btn"
                 onClick={() => onFoldChange(true)}
-                title="收起编码树（也可双击右侧边线）"
-                aria-label="收起编码树"
+                title={__t("k0797")}
+                aria-label={__t("k0798")}
               >
                 ‹
               </button>
@@ -467,8 +469,8 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                 className={`icon-menu-btn${treeMenuOpen ? " active" : ""}`}
                 data-testid="code-tree-menu-btn"
                 onClick={() => setTreeMenuOpen((v) => !v)}
-                title="更多编码树整理工具"
-                aria-label="更多编码树整理工具"
+                title={__t("k0799")}
+                aria-label={__t("k0799")}
               >
                 <DotsIcon size={13} />
               </button>
@@ -485,7 +487,7 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                         onOpenOrganize();
                       }}
                     >
-                      打开编码整理台（Creative Coding）
+                      {__t("k0800")}
                     </button>
                   )}
                   <button
@@ -497,7 +499,7 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                       setHealthOpen((v) => !v);
                     }}
                   >
-                    <span>检查未用 / 缺定义 / 重名码</span>
+                    <span>{__t("k0801")}</span>
                     {healthIssueCount > 0 && <span className="dropdown-badge">{healthIssueCount}</span>}
                   </button>
                   {(onOpenImportQdc || onExportQdc) && <div className="dropdown-sep" />}
@@ -512,7 +514,7 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                         onOpenImportQdc();
                       }}
                     >
-                      导入编码本 (.qdc)…
+                      {__t("k0802")}
                     </button>
                   )}
                   {onExportQdc && (
@@ -526,7 +528,7 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                         onExportQdc();
                       }}
                     >
-                      导出编码本 (.qdc)
+                      {__t("k0803")}
                     </button>
                   )}
                 </div>
@@ -539,7 +541,7 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
               <input
                 className="flat-input"
                 style={{ flex: 1, minWidth: 0 }}
-                placeholder="搜编码或定义…"
+                placeholder={__t("k0804")}
                 value={q}
                 onChange={(e) => setQ(e.target.value)}
               />
@@ -555,9 +557,9 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                     return next;
                   });
                 }}
-                title="仅显示当前打开文档/轨迹中出现的编码（保留父级路径）"
+                title={__t("k0805")}
               >
-                仅本篇
+                {__t("k0806")}
               </button>
             </div>
             {sourceGroups.length > 0 && (
@@ -574,7 +576,7 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                     setActiveGroup(null);
                   }}
                 >
-                  全部
+                  {__t("k0807")}
                 </button>
                 {sourceGroups.map((g) => (
                   <button
@@ -586,7 +588,7 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                       setOnlyCurrentDoc(false);
                       setActiveGroup((cur) => (cur === g.key ? null : g.key));
                     }}
-                    title={`仅显示分组「${g.label}」（${g.sourceIds.length} 份素材）中出现的编码`}
+                    title={__t("k0808", { v0: g.label, v1: g.sourceIds.length })}
                   >
                     {g.label} ({g.sourceIds.length})
                   </button>
@@ -597,19 +599,19 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
             {healthOpen && stats && (
               <div className="inline-panel-box" data-testid="code-health-panel" style={{ gap: 6, fontSize: 11.5 }}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <strong>编码清理检查</strong>
+                  <strong>{__t("k0809")}</strong>
                   <button type="button" className="micro-btn" onClick={() => setHealthOpen(false)}>
-                    关闭
+                    {__t("k0312")}
                   </button>
                 </div>
                 {healthIssueCount === 0 ? (
-                  <div style={{ color: "var(--c-green)" }}>未发现未用叶节点、缺定义或近似重名编码。</div>
+                  <div style={{ color: "var(--c-green)" }}>{__t("k0810")}</div>
                 ) : (
                   <>
                     {stats.health.unused_leaf_code_ids.length > 0 && (
                       <div>
                         <div style={{ color: "var(--text-3)", marginBottom: 2 }}>
-                          未使用叶编码 ({stats.health.unused_leaf_code_ids.length})：
+                          {__t("k0811")}{stats.health.unused_leaf_code_ids.length}){__t("k1308")}
                         </div>
                         <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
                           {stats.health.unused_leaf_code_ids.map((cid) => (
@@ -631,7 +633,7 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                     {stats.health.undefined_code_ids.length > 0 && (
                       <div>
                         <div style={{ color: "var(--text-3)", marginBottom: 2 }}>
-                          尚未写定义 ({stats.health.undefined_code_ids.length})：
+                          {__t("k0812")}{stats.health.undefined_code_ids.length}){__t("k1308")}
                         </div>
                         <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
                           {stats.health.undefined_code_ids.map((cid) => (
@@ -653,7 +655,7 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                     {stats.health.similar_names.length > 0 && (
                       <div>
                         <div style={{ color: "var(--c-ochre)", marginBottom: 2 }}>
-                          近似重名候选 ({stats.health.similar_names.length})：
+                          {__t("k0813")}{stats.health.similar_names.length}){__t("k1308")}
                         </div>
                         {stats.health.similar_names.map(([a, b], idx) => (
                           <div key={idx} style={{ color: "var(--text-2)" }}>
@@ -685,8 +687,8 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                 }}
               >
                 {codeMap.get(dragCodeId)?.parent_id != null
-                  ? "拖至此处移到顶层 · 按住 Alt 拖到另一编码可合并 · 拖到高亮可打标"
-                  : "拖到另一编码移入子级 · 按住 Alt 拖到另一编码可合并 · 拖到高亮可打标"}
+                  ? __t("k0814")
+                  : __t("k0815")}
               </div>
             )}
 
@@ -694,7 +696,7 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
               <form className="inline-panel-box" onSubmit={submitNewCode} data-testid="new-code-form">
                 <input
                   className="flat-input"
-                  placeholder="编码名称（回车保存）"
+                  placeholder={__t("k0816")}
                   value={newName}
                   onChange={(e) => setNewName(e.target.value)}
                   autoFocus
@@ -707,16 +709,16 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                       className={`color-swatch${newColor === col ? " active" : ""}`}
                       style={{ background: col }}
                       onClick={() => setNewColor(col)}
-                      aria-label={`颜色 ${col}`}
+                      aria-label={__t("k0817", { v0: col })}
                     />
                   ))}
-                  <label className="color-custom-wrap" title="自定义颜色">
+                  <label className="color-custom-wrap" title={__t("k0818")}>
                     <input
                       type="color"
                       className="color-custom-input"
                       value={newColor}
                       onChange={(e) => setNewColor(e.target.value)}
-                      aria-label="自定义编码颜色"
+                      aria-label={__t("k0819")}
                     />
                     <span>+</span>
                   </label>
@@ -728,7 +730,7 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                   style={{ alignSelf: "flex-start", paddingLeft: 0 }}
                   onClick={() => setNewAdvancedOpen((v) => !v)}
                 >
-                  {newAdvancedOpen ? "▾ 收起更多选项" : "▸ 更多选项（父级 / Code Memo / Definition）"}
+                  {newAdvancedOpen ? __t("k0820") : __t("k0821")}
                 </button>
                 {newAdvancedOpen && (
                   <>
@@ -737,24 +739,24 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                       value={newParent}
                       onChange={(e) => setNewParent(e.target.value)}
                     >
-                      <option value="">顶层编码（无父级）</option>
+                      <option value="">{__t("k0822")}</option>
                       {activeCodes.map((c) => (
                         <option key={c.code_id} value={c.code_id}>
-                          父级：{c.name}
+                          {__t("k0823")}{c.name}
                         </option>
                       ))}
                     </select>
                     <textarea
                       className="flat-input"
                       style={{ height: 52, padding: "4px 6px", resize: "vertical" }}
-                      placeholder="Code Memo（记录边界疑惑、对比与思考过程，可选）"
+                      placeholder={__t("k0824")}
                       value={newMemo}
                       onChange={(e) => setNewMemo(e.target.value)}
                     />
                     <textarea
                       className="flat-input"
                       style={{ height: 42, padding: "4px 6px", resize: "vertical" }}
-                      placeholder="正式定义 Definition（可选，定型后再填）"
+                      placeholder={__t("k0825")}
                       value={newDef}
                       onChange={(e) => setNewDef(e.target.value)}
                     />
@@ -770,10 +772,10 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                       setNewParent("");
                     }}
                   >
-                    取消
+                    {__t("k0274")}
                   </button>
                   <button type="submit" className="flat-btn primary" disabled={!newName.trim()}>
-                    保存
+                    {__t("k0250")}
                   </button>
                 </div>
               </form>
@@ -782,8 +784,8 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
             {rows.length === 0 ? (
               <div style={{ padding: "10px 12px", fontSize: 12, color: "var(--text-3)" }}>
                 {onlyCurrentDoc || activeGroup || q.trim()
-                  ? "当前筛选范围内暂无编码。"
-                  : "暂无编码，点右上角「+ 新建」开始建立编码本。"}
+                  ? __t("k0826")
+                  : __t("k0827")}
               </div>
             ) : (
               rows.map(({ node, depth }) => {
@@ -928,9 +930,9 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                             padding: "0 3px",
                             flexShrink: 0,
                           }}
-                          title="仅分类节点，不可直接贴码（可在编辑中开启直接贴码）"
+                          title={__t("k0828")}
                         >
-                          分类
+                          {__t("k0829")}
                         </span>
                       )}
                       {node.needs_review && (
@@ -942,9 +944,9 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                             padding: "0 4px",
                             flexShrink: 0,
                           }}
-                          title="拆分后待复核"
+                          title={__t("k0830")}
                         >
-                          复核
+                          {__t("k0831")}
                         </span>
                       )}
                       <span className="meta hide-hover" data-testid={`code-count-${node.code_id}`}>
@@ -958,8 +960,8 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                             data-testid={`code-apply-btn-${node.code_id}`}
                             onMouseDown={(e) => e.preventDefault()}
                             onClick={() => onApplyCodeToFocused(node.code_id)}
-                            title="将此编码应用到当前选中文本（无选区时应用到当前聚焦段）"
-                            aria-label="添加编码"
+                            title={__t("k0832")}
+                            aria-label={__t("k0833")}
                           >
                             +
                           </button>
@@ -970,8 +972,8 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                             className="micro-btn code-op-icon"
                             data-testid={`code-detail-btn-${node.code_id}`}
                             onClick={() => onInspectCode(node.code_id)}
-                            title="打开单编码详情、代表案例与编码 Memo"
-                            aria-label="单编码详情"
+                            title={__t("k0834")}
+                            aria-label={__t("k0835")}
                           >
                             ↗
                           </button>
@@ -981,8 +983,8 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                           className="micro-btn code-op-icon"
                           data-testid={`code-edit-btn-${node.code_id}`}
                           onClick={() => openEditor(node)}
-                          title="编辑正式定义 / 颜色 / 拆分 / 合并（也可右键此行）"
-                          aria-label="编辑编码"
+                          title={__t("k0836")}
+                          aria-label={__t("k0837")}
                         >
                           ✎
                         </button>
@@ -994,9 +996,9 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                         <div style={{ display: "flex", gap: 3 }}>
                           {(
                             [
-                              ["edit", "编辑"],
-                              ["split", "拆分"],
-                              ["merge", "合并"],
+                              ["edit", __t("k0838")],
+                              ["split", __t("k0839")],
+                              ["merge", __t("k0840")],
                             ] as const
                           ).map(([m, label]) => (
                             <button
@@ -1018,7 +1020,7 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                                 setEditingId(null);
                               }}
                             >
-                              已复核✓
+                              {__t("k0841")}
                             </button>
                           )}
                         </div>
@@ -1029,7 +1031,7 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                               className="flat-input"
                               value={editName}
                               onChange={(e) => setEditName(e.target.value)}
-                              placeholder="编码名"
+                              placeholder={__t("k0842")}
                             />
                             <textarea
                               className="flat-input"
@@ -1037,7 +1039,7 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                               style={{ height: 64, padding: "4px 6px", resize: "vertical" }}
                               value={editMemo}
                               onChange={(e) => setEditMemo(e.target.value)}
-                              placeholder="Code Memo（记录边界疑惑、对比与思考过程）"
+                              placeholder={__t("k0843")}
                             />
                             <button
                               type="button"
@@ -1046,7 +1048,7 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                               style={{ alignSelf: "flex-start", paddingLeft: 0 }}
                               onClick={() => setEditDefOpen((v) => !v)}
                             >
-                              {editDefOpen ? "▾ 收起更多（Definition / 分类属性）" : "▸ 更多（正式定义 Definition / 分类属性）"}
+                              {editDefOpen ? __t("k0844") : __t("k0845")}
                             </button>
                             {editDefOpen && (
                               <>
@@ -1056,7 +1058,7 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                                   style={{ height: 48, padding: "4px 6px", resize: "vertical" }}
                                   value={editDef}
                                   onChange={(e) => setEditDef(e.target.value)}
-                                  placeholder="正式定义 Definition（编码定型后填写）"
+                                  placeholder={__t("k0846")}
                                 />
                                 <label
                                   style={{
@@ -1074,7 +1076,7 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                                     checked={editIsCodable}
                                     onChange={(e) => setEditIsCodable(e.target.checked)}
                                   />
-                                  允许直接贴码（取消则作为仅分类节点）
+                                  {__t("k0847")}
                                 </label>
                               </>
                             )}
@@ -1088,7 +1090,7 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                                   onClick={() => setEditColor(col)}
                                 />
                               ))}
-                              <label className="color-custom-wrap" title="自定义颜色">
+                              <label className="color-custom-wrap" title={__t("k0818")}>
                                 <input
                                   type="color"
                                   className="color-custom-input"
@@ -1105,7 +1107,7 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                                 data-testid={`sync-children-color-${node.code_id}`}
                                 onClick={() => void onSyncChildrenColor(node.code_id, editColor)}
                               >
-                                子编码同步此颜色
+                                {__t("k0848")}
                               </button>
                             )}
                           </>
@@ -1117,7 +1119,7 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                               className="flat-input"
                               value={splitNames}
                               onChange={(e) => setSplitNames(e.target.value)}
-                              placeholder="新编码名，用 / 或逗号分隔"
+                              placeholder={__t("k0849")}
                             />
                             <label style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 11, color: "var(--text-2)" }}>
                               <input
@@ -1125,7 +1127,7 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                                 checked={splitAsChildren}
                                 onChange={(e) => setSplitAsChildren(e.target.checked)}
                               />
-                              作为子编码（并标记原编码待复核）
+                              {__t("k0850")}
                             </label>
                           </>
                         )}
@@ -1142,7 +1144,7 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                                 .filter((c) => c.code_id !== node.code_id && c.is_codable !== false)
                                 .map((c) => (
                                   <option key={c.code_id} value={c.code_id}>
-                                    合并入：{c.name}
+                                    {__t("k0473")}{c.name}
                                   </option>
                                 ))}
                             </select>
@@ -1159,10 +1161,10 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                                 }}
                               >
                                 <div>
-                                  去重合并后 <strong>|A ∪ B| = {mergePreview.union_count}</strong>（原 {mergePreview.from_count} + 目标 {mergePreview.to_count}，重叠 {mergePreview.overlap_count}）
+                                  {__t("k0851")} <strong>|A ∪ B| = {mergePreview.union_count}</strong>{__t("k0852")} {mergePreview.from_count} {__t("k0853")} {mergePreview.to_count}{__t("k0854")} {mergePreview.overlap_count}{__t("k1307")}
                                 </div>
                                 <div>
-                                  同步迁移：子编码 {mergePreview.moved_children} · Memo {mergePreview.migrated_memos} · 案例 {mergePreview.migrated_exemplars} · 标准 {mergePreview.updated_criteria}（支持撤销）
+                                  {__t("k0855")} {mergePreview.moved_children} · Memo {mergePreview.migrated_memos} {__t("k0856")} {mergePreview.migrated_exemplars} {__t("k0857")} {mergePreview.updated_criteria}{__t("k0858")}
                                 </div>
                               </div>
                             )}
@@ -1171,10 +1173,10 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
 
                         <div style={{ display: "flex", gap: 4, justifyContent: "flex-end" }}>
                           <button type="button" className="flat-btn" onClick={() => setEditingId(null)}>
-                            取消
+                            {__t("k0274")}
                           </button>
                           <button type="submit" className="flat-btn primary">
-                            确定
+                            {__t("k0859")}
                           </button>
                         </div>
                       </form>
@@ -1242,7 +1244,7 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                 setCtxMenu(null);
               }}
             >
-              + 新建子编码
+              {__t("k0860")}
             </button>
             {onOpenCodeMemo && (
               <button
@@ -1254,7 +1256,7 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                   setCtxMenu(null);
                 }}
               >
-                写 Code Memo
+                {__t("k0861")}
               </button>
             )}
             {onInspectCode && (
@@ -1266,7 +1268,7 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                   setCtxMenu(null);
                 }}
               >
-                查看详情与案例
+                {__t("k0862")}
               </button>
             )}
             <button
@@ -1277,7 +1279,7 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                 setCtxMenu(null);
               }}
             >
-              编辑 Code Memo / 颜色 / Definition
+              {__t("k0863")}
             </button>
             {onSyncChildrenColor && activeCodes.some((c) => c.parent_id === ctxMenu.code.code_id) && (
               <button
@@ -1289,7 +1291,7 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                   setCtxMenu(null);
                 }}
               >
-                子编码同步此颜色
+                {__t("k0848")}
               </button>
             )}
             <div className="dropdown-sep" />
@@ -1301,7 +1303,7 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                 setCtxMenu(null);
               }}
             >
-              合并到其他编码…
+              {__t("k0864")}
             </button>
             <button
               type="button"
@@ -1311,7 +1313,7 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                 setCtxMenu(null);
               }}
             >
-              拆分此编码…
+              {__t("k0865")}
             </button>
             <div className="dropdown-sep" />
             <button
@@ -1322,7 +1324,7 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                 setCtxMenu(null);
               }}
             >
-              {activeFilterCodeId === ctxMenu.code.code_id ? "取消按此编码筛选" : "按此编码筛选正文"}
+              {activeFilterCodeId === ctxMenu.code.code_id ? __t("k0866") : __t("k0867")}
             </button>
           </div>
         )}

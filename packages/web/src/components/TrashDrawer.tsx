@@ -1,3 +1,4 @@
+import { useI18n } from "../i18n/index.js";
 import React, { useCallback, useEffect, useState } from "react";
 import type { PurgeSourcePreview, RestoreSnapshotResult, SourceListItemDto } from "@alt-review/core";
 import { api } from "../api.js";
@@ -11,6 +12,7 @@ interface TrashDrawerProps {
 }
 
 export const TrashDrawer: React.FC<TrashDrawerProps> = ({ projectSlug, onClose, onChanged }) => {
+  const { t: __t } = useI18n();
   const [items, setItems] = useState<SourceListItemDto[]>([]);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -25,7 +27,7 @@ export const TrashDrawer: React.FC<TrashDrawerProps> = ({ projectSlug, onClose, 
       const all = await api.listSources(projectSlug, { include_trashed: true });
       setItems(all.filter((s) => Boolean(s.trashed_at)));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "读取回收站失败");
+      setError(err instanceof Error ? err.message : __t("k1180"));
     } finally {
       setLoading(false);
     }
@@ -45,9 +47,9 @@ export const TrashDrawer: React.FC<TrashDrawerProps> = ({ projectSlug, onClose, 
         setPurgePreview(null);
       }
       await loadTrash();
-      await onChanged(`已从回收站恢复「${item.title}」`);
+      await onChanged(__t("k1181", { v0: item.title }));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "恢复失败");
+      setError(err instanceof Error ? err.message : __t("k1182"));
     } finally {
       setBusyId(null);
     }
@@ -67,7 +69,7 @@ export const TrashDrawer: React.FC<TrashDrawerProps> = ({ projectSlug, onClose, 
       setPurgeTargetId(sourceId);
       setPurgePreview(preview);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "读取清空影响失败");
+      setError(err instanceof Error ? err.message : __t("k1183"));
     } finally {
       setBusyId(null);
     }
@@ -82,9 +84,9 @@ export const TrashDrawer: React.FC<TrashDrawerProps> = ({ projectSlug, onClose, 
       setPurgeTargetId(null);
       setPurgePreview(null);
       await loadTrash();
-      await onChanged(`已彻底清空「${item.title}」`);
+      await onChanged(__t("k1184", { v0: item.title }));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "彻底清空失败");
+      setError(err instanceof Error ? err.message : __t("k1185"));
     } finally {
       setBusyId(null);
     }
@@ -99,15 +101,15 @@ export const TrashDrawer: React.FC<TrashDrawerProps> = ({ projectSlug, onClose, 
         onClick={(e) => e.stopPropagation()}
       >
         <div className="m-head">
-          <strong style={{ flex: 1, fontSize: 13 }}>回收站（已移出当前分析的会话）</strong>
+          <strong style={{ flex: 1, fontSize: 13 }}>{__t("k1186")}</strong>
           <button type="button" className="micro-btn" onClick={onClose}>
-            关闭
+            {__t("k0312")}
           </button>
         </div>
 
         <div style={{ padding: 14, overflowY: "auto", display: "flex", flexDirection: "column", gap: 10 }}>
           <div style={{ fontSize: "var(--fs-xs)", color: "var(--text-3)", lineHeight: 1.5 }}>
-            移入回收站的会话不计入 Code 统计与默认导出，但底层片段与标注完好保留，随时可恢复；只有点「彻底清空」才会删除文件。
+            {__t("k1187")}
           </div>
 
           {error && (
@@ -115,10 +117,10 @@ export const TrashDrawer: React.FC<TrashDrawerProps> = ({ projectSlug, onClose, 
           )}
 
           {loading ? (
-            <div style={{ fontSize: "var(--fs-sm)", color: "var(--text-3)" }}>加载中…</div>
+            <div style={{ fontSize: "var(--fs-sm)", color: "var(--text-3)" }}>{__t("k0336")}</div>
           ) : items.length === 0 ? (
             <div style={{ fontSize: "var(--fs-sm)", color: "var(--text-3)", padding: "12px 0" }}>
-              回收站为空。
+              {__t("k1188")}
             </div>
           ) : (
             items.map((item) => {
@@ -133,7 +135,7 @@ export const TrashDrawer: React.FC<TrashDrawerProps> = ({ projectSlug, onClose, 
                         {item.title}
                       </div>
                       <div style={{ fontSize: "var(--fs-xs)", color: "var(--text-3)" }}>
-                        {item.harness} · {item.turn_count} 轮 · {item.coding_count} 条批注
+                        {item.harness} · {item.turn_count} {__t("k1189")} {item.coding_count} {__t("k1190")}
                       </div>
                     </div>
                     <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
@@ -144,7 +146,7 @@ export const TrashDrawer: React.FC<TrashDrawerProps> = ({ projectSlug, onClose, 
                         data-testid={`trash-restore-${item.source_id}`}
                         onClick={() => void handleRestore(item)}
                       >
-                        恢复
+                        {__t("k0733")}
                       </button>
                       <button
                         type="button"
@@ -153,7 +155,7 @@ export const TrashDrawer: React.FC<TrashDrawerProps> = ({ projectSlug, onClose, 
                         data-testid={`trash-purge-init-${item.source_id}`}
                         onClick={() => void handleOpenPurgeConfirm(item.source_id)}
                       >
-                        {confirming ? "取消" : "彻底清空"}
+                        {confirming ? __t("k0274") : __t("k1191")}
                       </button>
                     </div>
                   </div>
@@ -161,23 +163,23 @@ export const TrashDrawer: React.FC<TrashDrawerProps> = ({ projectSlug, onClose, 
                   {confirming && purgePreview && (
                     <div className="trash-purge-box" data-testid={`trash-purge-confirm-box-${item.source_id}`}>
                       <div>
-                        二次确认：将永久删除 <strong>{purgePreview.coding_count}</strong> 条标注、
-                        <strong>{purgePreview.exemplar_count}</strong> 条代表案例
+                        {__t("k1192")} <strong>{purgePreview.coding_count}</strong> {__t("k1193")}
+                        <strong>{purgePreview.exemplar_count}</strong> {__t("k1194")}
                         {brokenTotal > 0 ? (
                           <>
-                            ，并将使 <strong>{brokenTotal}</strong> 处分析 Memo 证据引用变为「来源已删」
+                            {__t("k1195")} <strong>{brokenTotal}</strong> {__t("k1196")}
                           </>
                         ) : (
-                          "（无分析 Memo 引用受影响）"
+                          __t("k1197")
                         )}
-                        。此操作不可撤销。
+                        {__t("k1198")}
                       </div>
                       {purgePreview.broken_memo_refs.length > 0 && (
                         <div style={{ color: "var(--text-2)" }}>
-                          受影响 Memo：
+                          {__t("k1199")}
                           {purgePreview.broken_memo_refs
-                            .map((r) => `「${r.title}」(${r.count} 处)`)
-                            .join("、")}
+                            .map((r) => __t("k1200", { v0: r.title, v1: r.count }))
+                            .join(__t("k1310"))}
                         </div>
                       )}
                       <div style={{ display: "flex", justifyContent: "flex-end", gap: 6 }}>
@@ -189,7 +191,7 @@ export const TrashDrawer: React.FC<TrashDrawerProps> = ({ projectSlug, onClose, 
                             setPurgePreview(null);
                           }}
                         >
-                          先保留
+                          {__t("k1201")}
                         </button>
                         <button
                           type="button"
@@ -198,7 +200,7 @@ export const TrashDrawer: React.FC<TrashDrawerProps> = ({ projectSlug, onClose, 
                           data-testid={`trash-purge-confirm-${item.source_id}`}
                           onClick={() => void handleConfirmPurge(item)}
                         >
-                          确认永久清空
+                          {__t("k1202")}
                         </button>
                       </div>
                     </div>
@@ -228,6 +230,7 @@ export const SnapshotRestoreReportModal: React.FC<SnapshotRestoreReportModalProp
   onClose,
   onRestoredSources,
 }) => {
+  const { t: __t } = useI18n();
   const [selected, setSelected] = useState<Set<string>>(
     () => new Set(result.trashed_referenced_sources),
   );
@@ -266,21 +269,21 @@ export const SnapshotRestoreReportModal: React.FC<SnapshotRestoreReportModalProp
         onClick={(e) => e.stopPropagation()}
       >
         <div className="m-head">
-          <strong style={{ flex: 1, fontSize: 13 }}>快照「{result.restored.name}」已恢复</strong>
+          <strong style={{ flex: 1, fontSize: 13 }}>{__t("k1203")}{result.restored.name}{__t("k1204")}</strong>
           <button type="button" className="micro-btn" onClick={onClose}>
-            关闭
+            {__t("k0312")}
           </button>
         </div>
 
         <div style={{ padding: 14, display: "flex", flexDirection: "column", gap: 10, fontSize: "var(--fs-sm)" }}>
           <div style={{ color: "var(--text-2)" }}>
-            标注层已恢复（当前状态已自动备份为「{result.backup.name}」）。快照只管标注层，检测到以下来源状态差异：
+            {__t("k1205")}{result.backup.name}{__t("k1206")}
           </div>
 
           {result.trashed_referenced_sources.length > 0 && (
             <div className="trash-row">
               <div style={{ fontWeight: 550 }}>
-                有 {result.trashed_referenced_sources.length} 条被引用的会话目前在回收站：
+                {__t("k1207")} {result.trashed_referenced_sources.length} {__t("k1208")}
               </div>
               {result.trashed_referenced_sources.map((id) => (
                 <label key={id} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: "var(--fs-xs)" }}>
@@ -300,7 +303,7 @@ export const SnapshotRestoreReportModal: React.FC<SnapshotRestoreReportModalProp
                   data-testid="snapshot-report-restore-trashed"
                   onClick={() => void handleRestoreSelected()}
                 >
-                  {busy ? "恢复中…" : `顺带恢复所选 ${selected.size} 条会话`}
+                  {busy ? __t("k1209") : __t("k1210", { v0: selected.size })}
                 </button>
               </div>
             </div>
@@ -309,15 +312,15 @@ export const SnapshotRestoreReportModal: React.FC<SnapshotRestoreReportModalProp
           {result.deleted_referenced_sources.length > 0 && (
             <div className="trash-purge-box">
               <div>
-                有 <strong>{result.deleted_referenced_sources.length}</strong> 条被引用的会话已被彻底清空（
-                {result.deleted_referenced_sources.join(", ")}）。对应编码已完整保留并标为「来源已删」，未静默丢失。
+                {__t("k1207")} <strong>{result.deleted_referenced_sources.length}</strong> {__t("k1211")}
+                {result.deleted_referenced_sources.join(", ")}{__t("k1212")}
               </div>
             </div>
           )}
 
           <div style={{ display: "flex", justifyContent: "flex-end" }}>
             <button type="button" className="flat-btn" onClick={onClose}>
-              知道了
+              {__t("k1213")}
             </button>
           </div>
         </div>

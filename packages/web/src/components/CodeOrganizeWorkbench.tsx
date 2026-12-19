@@ -1,3 +1,4 @@
+import { translate, useI18n } from "../i18n/index.js";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   CodebookStatsDto,
@@ -57,15 +58,15 @@ const CHILD_INDENT = 26;
 
 function excerptFromQuotation(q: Quotation): string {
   const t = q.target;
-  if (t.kind === "pdf_region") return `PDF p.${t.page_number} · ${t.excerpt || "区域"}`;
+  if (t.kind === "pdf_region") return `PDF p.${t.page_number} · ${t.excerpt || translate("k0307")}`;
   if (t.kind === "text_span") return t.exact;
   if (t.kind === "multi_span") return t.segments.map((s) => s.exact).join(" … ");
   if (t.kind === "block_range") {
     return t.start_block_id === t.end_block_id
-      ? `[段落 ${t.start_block_id}]`
-      : `[段落 ${t.start_block_id}..${t.end_block_id}]`;
+      ? translate("k0397", { v0: t.start_block_id })
+      : translate("k0398", { v0: t.start_block_id, v1: t.end_block_id });
   }
-  return t.kind === "whole_source" ? "[整篇来源]" : "[未知选区]";
+  return t.kind === "whole_source" ? translate("k0399") : translate("k0400");
 }
 
 function firstBlockFromQuotation(q: Quotation): string | undefined {
@@ -229,6 +230,7 @@ const CodeColumnCard: React.FC<CodeColumnCardProps> = ({
   otherCompareCodes,
   onRequestQuickMerge,
 }) => {
+  const { t: __t } = useI18n();
   const [nameDraft, setNameDraft] = useState(code.name);
   const [memoDraft, setMemoDraft] = useState(code.memo ?? "");
   const [defDraft, setDefDraft] = useState(code.definition ?? "");
@@ -280,7 +282,7 @@ const CodeColumnCard: React.FC<CodeColumnCardProps> = ({
             type="button"
             className="org-color-dot-btn"
             style={{ background: code.color }}
-            title="点击修改颜色"
+            title={__t("k0401")}
             onClick={() => setShowColorRow((v) => !v)}
           />
           <input
@@ -296,9 +298,9 @@ const CodeColumnCard: React.FC<CodeColumnCardProps> = ({
                 e.currentTarget.blur();
               }
             }}
-            aria-label="编码名称"
+            aria-label={__t("k0402")}
           />
-          <span className="org-cnt-pill" title="本编码直接片段数（含子编码总数）">
+          <span className="org-cnt-pill" title={__t("k0403")}>
             {hasChildren ? `${ownCount} (${branchCount})` : ownCount}
           </span>
           {onRemoveFromCompare && (
@@ -306,7 +308,7 @@ const CodeColumnCard: React.FC<CodeColumnCardProps> = ({
               type="button"
               className="micro-btn"
               onClick={onRemoveFromCompare}
-              title="移出对照列"
+              title={__t("k0404")}
             >
               ×
             </button>
@@ -325,7 +327,7 @@ const CodeColumnCard: React.FC<CodeColumnCardProps> = ({
                   setShowColorRow(false);
                   void commitPatch({ color: hex });
                 }}
-                aria-label={`改为颜色 ${hex}`}
+                aria-label={__t("k0405", { v0: hex })}
               />
             ))}
           </div>
@@ -334,13 +336,13 @@ const CodeColumnCard: React.FC<CodeColumnCardProps> = ({
         <div className="org-meta-controls">
           {onReparent && (
             <label className="org-parent-label">
-              <span>父编码</span>
+              <span>{__t("k0406")}</span>
               <select
                 className="org-parent-select"
                 value={code.parent_id ?? ""}
                 onChange={(e) => void onReparent(code.code_id, e.target.value || null)}
               >
-                <option value="">（顶层）</option>
+                <option value="">{__t("k0407")}</option>
                 {parentCandidates.map((p) => (
                   <option key={p.code_id} value={p.code_id}>
                     {p.name}
@@ -356,10 +358,10 @@ const CodeColumnCard: React.FC<CodeColumnCardProps> = ({
                   key={other.code_id}
                   type="button"
                   className="micro-btn"
-                  title={`将「${code.name}」合并入「${other.name}」`}
+                  title={__t("k0408", { v0: code.name, v1: other.name })}
                   onClick={() => onRequestQuickMerge(code.code_id, other.code_id)}
                 >
-                  合并入「{other.name.slice(0, 8)}」
+                  {__t("k0409")}{other.name.slice(0, 8)}{__t("k1304")}
                 </button>
               ))}
             </div>
@@ -370,7 +372,7 @@ const CodeColumnCard: React.FC<CodeColumnCardProps> = ({
       {/* Primary Code Memo */}
       <div className="org-memo-box">
         <div className="org-sec-head">
-          <span>Code Memo（过程笔记 / 边界比较）</span>
+          <span>{__t("k0410")}</span>
           {memoDirty && (
             <button
               type="button"
@@ -379,14 +381,14 @@ const CodeColumnCard: React.FC<CodeColumnCardProps> = ({
               disabled={saving}
               onClick={() => void commitPatch({ memo: memoDraft })}
             >
-              保存
+              {__t("k0250")}
             </button>
           )}
         </div>
         <textarea
           className="org-memo-textarea"
           rows={compact ? 3 : 4}
-          placeholder="记录这个编码目前的边界思考、疑问或待拆分/合并的想法…"
+          placeholder={__t("k0411")}
           value={memoDraft}
           onChange={(e) => setMemoDraft(e.target.value)}
           onBlur={() => {
@@ -404,15 +406,15 @@ const CodeColumnCard: React.FC<CodeColumnCardProps> = ({
       {/* Collapsed Definition & Advanced */}
       <details className="org-adv-details">
         <summary>
-          <span>正式定义 (Definition) 与高级选项</span>
-          {code.definition?.trim() ? <span className="org-has-def-dot">已填</span> : null}
-          {code.is_codable === false ? <span className="org-has-def-dot">仅分类</span> : null}
+          <span>{__t("k0412")}</span>
+          {code.definition?.trim() ? <span className="org-has-def-dot">{__t("k0413")}</span> : null}
+          {code.is_codable === false ? <span className="org-has-def-dot">{__t("k0414")}</span> : null}
         </summary>
         <div className="org-adv-body">
           <textarea
             className="org-memo-textarea"
             rows={2}
-            placeholder="正式 Definition（后期定型再填，可留空）"
+            placeholder={__t("k0415")}
             value={defDraft}
             onChange={(e) => setDefDraft(e.target.value)}
             onBlur={() => {
@@ -425,7 +427,7 @@ const CodeColumnCard: React.FC<CodeColumnCardProps> = ({
               checked={code.is_codable !== false}
               onChange={(e) => void commitPatch({ is_codable: e.target.checked })}
             />
-            <span>允许直接贴码（取消则作为仅分类父节点）</span>
+            <span>{__t("k0416")}</span>
           </label>
         </div>
       </details>
@@ -433,7 +435,7 @@ const CodeColumnCard: React.FC<CodeColumnCardProps> = ({
       {/* Evidence Excerpts List */}
       <div className="org-evidence-sec">
         <div className="org-sec-head">
-          <span>关联片段 ({shownEvidence.length})</span>
+          <span>{__t("k0417")}{shownEvidence.length})</span>
           {hasChildren && (
             <label className="org-include-ch">
               <input
@@ -441,13 +443,13 @@ const CodeColumnCard: React.FC<CodeColumnCardProps> = ({
                 checked={includeChildren}
                 onChange={(e) => setIncludeChildren(e.target.checked)}
               />
-              <span>含子编码</span>
+              <span>{__t("k0418")}</span>
             </label>
           )}
         </div>
         <div className="org-evidence-list">
           {shownEvidence.length === 0 ? (
-            <div className="org-evidence-empty">暂无已标片段</div>
+            <div className="org-evidence-empty">{__t("k0419")}</div>
           ) : (
             shownEvidence.map((item) => (
               <button
@@ -457,12 +459,12 @@ const CodeColumnCard: React.FC<CodeColumnCardProps> = ({
                 onClick={() =>
                   onJumpToQuotation(item.quotation.source_id, item.quotation.quotation_id, item.blockId)
                 }
-                title="点击跳转到阅读器对应位置"
+                title={__t("k0420")}
               >
                 <div className="org-ev-src">{item.sourceTitle}</div>
                 <div className="org-ev-excerpt">{item.excerpt}</div>
                 {item.coding.memo?.trim() && (
-                  <div className="org-ev-memo">Memo：{item.coding.memo}</div>
+                  <div className="org-ev-memo">Memo{__t("k1308")}{item.coding.memo}</div>
                 )}
               </button>
             ))
@@ -488,6 +490,7 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
   onBackToReader,
   onToast,
 }) => {
+  const { t: __t } = useI18n();
   const [mode, setMode] = useState<OrganizeMode>(() => {
     try {
       const saved = window.localStorage.getItem("tc.organizeMode");
@@ -604,7 +607,7 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
         setCodings(anns.codings);
       })
       .catch((err) => {
-        if (!cancelled) onToast(err instanceof Error ? err.message : "加载编码数据失败", true);
+        if (!cancelled) onToast(err instanceof Error ? err.message : __t("k0421"), true);
       })
       .finally(() => {
         if (!cancelled) setLoadingData(false);
@@ -786,7 +789,7 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
         await api.patchCode(projectSlug, codeId, patch);
         if (prev) {
           onPushUndo({
-            label: `撤销修改编码「${prev.name}」`,
+            label: __t("k0422", { v0: prev.name }),
             undo: async () => {
               await api.patchCode(projectSlug, codeId, {
                 name: prev.name,
@@ -800,9 +803,9 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
           });
         }
         await onDataMutated();
-        onToast("已保存编码更新");
+        onToast(__t("k0423"));
       } catch (err) {
-        onToast(err instanceof Error ? err.message : "保存失败", true);
+        onToast(err instanceof Error ? err.message : __t("k0424"), true);
       }
     },
     [projectSlug, codeMap, onPushUndo, onDataMutated, onToast],
@@ -813,24 +816,24 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
       const node = codeMap.get(codeId);
       if (!node || node.parent_id === newParentId) return;
       if (newParentId && (newParentId === codeId || isDescendant(newParentId, codeId))) {
-        onToast("不能把编码移动到自己或子编码下", true);
+        onToast(__t("k0425"), true);
         return;
       }
       const prevParent = node.parent_id;
       try {
         await api.moveCode(projectSlug, codeId, newParentId);
         onPushUndo({
-          label: `撤销移动「${node.name}」`,
+          label: __t("k0426", { v0: node.name }),
           undo: async () => {
             await api.moveCode(projectSlug, codeId, prevParent);
             await onDataMutated();
           },
         });
         await onDataMutated();
-        const targetName = newParentId ? codeMap.get(newParentId)?.name ?? newParentId : "顶层";
-        onToast(`已将「${node.name}」移至「${targetName}」`);
+        const targetName = newParentId ? codeMap.get(newParentId)?.name ?? newParentId : __t("k0427");
+        onToast(__t("k0428", { v0: node.name, v1: targetName }));
       } catch (err) {
-        onToast(err instanceof Error ? err.message : "移动失败", true);
+        onToast(err instanceof Error ? err.message : __t("k0429"), true);
       }
     },
     [projectSlug, codeMap, isDescendant, onPushUndo, onDataMutated, onToast],
@@ -847,9 +850,9 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
       setFocusedId(created.code_id);
       setSelectedOrder([created.code_id]);
       await onDataMutated();
-      onToast(`已新建编码「${created.name}」`);
+      onToast(__t("k0430", { v0: created.name }));
     } catch (err) {
-      onToast(err instanceof Error ? err.message : "新建编码失败", true);
+      onToast(err instanceof Error ? err.message : __t("k0030"), true);
     }
   };
 
@@ -882,7 +885,7 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
         return next;
       });
       onPushUndo({
-        label: `撤销归入新父编码「${parent.name}」`,
+        label: __t("k0431", { v0: parent.name }),
         undo: async () => {
           for (const item of prevParents) {
             await api.moveCode(projectSlug, item.codeId, item.prevParentId);
@@ -895,16 +898,16 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
       setFocusedId(parent.code_id);
       setSelectedOrder([parent.code_id]);
       await onDataMutated();
-      onToast(`已将 ${toMove.length} 个编码归入新父编码「${parent.name}」`);
+      onToast(__t("k0432", { v0: toMove.length, v1: parent.name }));
     } catch (err) {
-      onToast(err instanceof Error ? err.message : "归入新父编码失败", true);
+      onToast(err instanceof Error ? err.message : __t("k0433"), true);
     }
   };
 
   const handleBatchMoveToRoot = async () => {
     const toMove = selectedOrder.filter((id) => Boolean(codeMap.get(id)?.parent_id));
     if (toMove.length === 0) {
-      onToast("所选编码已在顶层");
+      onToast(__t("k0434"));
       return;
     }
     const prevParents = toMove.map((id) => ({
@@ -916,7 +919,7 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
         await api.moveCode(projectSlug, id, null);
       }
       onPushUndo({
-        label: `撤销移至顶层（${toMove.length} 个编码）`,
+        label: __t("k0435", { v0: toMove.length }),
         undo: async () => {
           for (const item of prevParents) {
             await api.moveCode(projectSlug, item.codeId, item.prevParentId);
@@ -925,9 +928,9 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
         },
       });
       await onDataMutated();
-      onToast(`已将 ${toMove.length} 个编码移至顶层`);
+      onToast(__t("k0436", { v0: toMove.length }));
     } catch (err) {
-      onToast(err instanceof Error ? err.message : "批量移动失败", true);
+      onToast(err instanceof Error ? err.message : __t("k0437"), true);
     }
   };
 
@@ -946,7 +949,7 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
         await api.patchCode(projectSlug, id, { color: hex });
       }
       onPushUndo({
-        label: `撤销批量改色（${targets.length} 个编码）`,
+        label: __t("k0438", { v0: targets.length }),
         undo: async () => {
           for (const item of prevColors) {
             await api.patchCode(projectSlug, item.codeId, { color: item.prevColor });
@@ -956,9 +959,9 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
       });
       setShowBatchColor(false);
       await onDataMutated();
-      onToast(`已为 ${targets.length} 个编码更新颜色`);
+      onToast(__t("k0439", { v0: targets.length }));
     } catch (err) {
-      onToast(err instanceof Error ? err.message : "批量改色失败", true);
+      onToast(err instanceof Error ? err.message : __t("k0440"), true);
     }
   };
 
@@ -981,7 +984,7 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
       }
       const targetName = codeMap.get(toId)?.name ?? toId;
       onPushUndo({
-        label: `撤销合并入「${targetName}」`,
+        label: __t("k0441", { v0: targetName }),
         undo: async () => {
           for (let i = opIds.length - 1; i >= 0; i--) {
             await api.undoCodebookOp(projectSlug, opIds[i]);
@@ -994,9 +997,9 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
       setFocusedId(toId);
       setSelectedOrder([toId]);
       await onDataMutated();
-      onToast(`已将 ${fromIds.length} 个编码合并入「${targetName}」（迁移 ${totalMigrated} 条标注，可撤销）`);
+      onToast(__t("k0442", { v0: fromIds.length, v1: targetName, v2: totalMigrated }));
     } catch (err) {
-      onToast(err instanceof Error ? err.message : "合并失败", true);
+      onToast(err instanceof Error ? err.message : __t("k0443"), true);
     }
   };
 
@@ -1007,7 +1010,7 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
     setPositions(next);
     savePositions(projectSlug, next);
     setDropChoice(null);
-    onToast("已按层级分支自动排布");
+    onToast(__t("k0444"));
   };
 
   const handleCardPointerDown = (e: React.PointerEvent<HTMLDivElement>, codeId: string) => {
@@ -1236,9 +1239,9 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
       {/* Header Toolbar */}
       <header className="org-header">
         <div className="org-header-l">
-          <span className="org-title">编码整理台</span>
-          <span className="org-count-badge">{activeCodes.length} 个编码</span>
-          <div className="org-mode-switch" role="tablist" aria-label="整理台模式">
+          <span className="org-title">{__t("k0445")}</span>
+          <span className="org-count-badge">{activeCodes.length} {__t("k0446")}</span>
+          <div className="org-mode-switch" role="tablist" aria-label={__t("k0447")}>
             <button
               type="button"
               role="tab"
@@ -1247,7 +1250,7 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
               data-testid="organize-mode-canvas"
               onClick={() => setMode("canvas")}
             >
-              自由画布
+              {__t("k0448")}
             </button>
             <button
               type="button"
@@ -1257,13 +1260,13 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
               data-testid="organize-mode-split"
               onClick={() => setMode("split")}
             >
-              多选对照
+              {__t("k0449")}
             </button>
           </div>
           <input
             type="search"
             className="org-search"
-            placeholder="搜索编码名或 Code Memo…"
+            placeholder={__t("k0450")}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             data-testid="org-search-input"
@@ -1278,16 +1281,16 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
                 className="flat-btn"
                 data-testid="org-auto-layout-btn"
                 onClick={handleAutoLayout}
-                title="按当前父子分支自动重新排布画布卡片"
+                title={__t("k0451")}
               >
-                自动排布
+                {__t("k0452")}
               </button>
               <div className="org-zoom-grp">
                 <button
                   type="button"
                   className="flat-btn"
                   onClick={() => setZoom((z) => Math.max(0.65, Math.round((z - 0.15) * 100) / 100))}
-                  title="缩小"
+                  title={__t("k0453")}
                 >
                   −
                 </button>
@@ -1296,7 +1299,7 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
                   type="button"
                   className="flat-btn"
                   onClick={() => setZoom((z) => Math.min(1.4, Math.round((z + 0.15) * 100) / 100))}
-                  title="放大"
+                  title={__t("k0454")}
                 >
                   +
                 </button>
@@ -1309,7 +1312,7 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
             data-testid="org-new-code-btn"
             onClick={() => setShowNewCode((v) => !v)}
           >
-            + 新建编码
+            {__t("k0455")}
           </button>
           {undoLabel && (
             <button
@@ -1319,11 +1322,11 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
               onClick={() => void onUndo()}
               title={undoLabel}
             >
-              撤销
+              {__t("k0138")}
             </button>
           )}
           <button type="button" className="flat-btn" onClick={onBackToReader}>
-            返回阅读器
+            {__t("k0375")}
           </button>
         </div>
       </header>
@@ -1331,11 +1334,11 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
       {/* Inline New Code Bar */}
       {showNewCode && (
         <form className="org-inline-bar" onSubmit={(e) => void handleCreateNewCode(e)}>
-          <span className="org-bar-label">新建编码</span>
+          <span className="org-bar-label">{__t("k0456")}</span>
           <input
             type="text"
             className="org-bar-input"
-            placeholder="输入编码名称…"
+            placeholder={__t("k0457")}
             value={newCodeName}
             onChange={(e) => setNewCodeName(e.target.value)}
             autoFocus
@@ -1353,10 +1356,10 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
             ))}
           </div>
           <button type="submit" className="flat-btn primary" disabled={!newCodeName.trim()}>
-            创建
+            {__t("k0458")}
           </button>
           <button type="button" className="flat-btn" onClick={() => setShowNewCode(false)}>
-            取消
+            {__t("k0274")}
           </button>
         </form>
       )}
@@ -1366,12 +1369,12 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
         {selectedOrder.length === 0 ? (
           <span className="org-batch-hint">
             {mode === "canvas"
-              ? "提示：框选空白处或 Shift+点击可多选；拖一张卡片叠到另一张上可直接设为子编码或合并。"
-              : "提示：左侧勾选 1–3 个编码即可右侧并排对照 Code Memo 与原文片段；支持 Shift 连选与拖放归组/合并。"}
+              ? __t("k0459")
+              : __t("k0460")}
           </span>
         ) : (
           <>
-            <span className="org-batch-count">已选 {selectedOrder.length} 个编码</span>
+            <span className="org-batch-count">{__t("k0461")} {selectedOrder.length} {__t("k0446")}</span>
             <button
               type="button"
               className="flat-btn primary"
@@ -1382,7 +1385,7 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
                 setPendingMerge(null);
               }}
             >
-              归入新父编码
+              {__t("k0462")}
             </button>
             <button
               type="button"
@@ -1390,7 +1393,7 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
               data-testid="org-move-root-btn"
               onClick={() => void handleBatchMoveToRoot()}
             >
-              移至顶层
+              {__t("k0463")}
             </button>
             <button
               type="button"
@@ -1401,7 +1404,7 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
                 setShowGroupParent(false);
               }}
             >
-              批量改色
+              {__t("k0464")}
             </button>
             <button
               type="button"
@@ -1416,7 +1419,7 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
                 openMergeConfirm(selectedOrder.slice(1), toId);
               }}
             >
-              合并所选
+              {__t("k0465")}
             </button>
             <button
               type="button"
@@ -1428,7 +1431,7 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
                 setPendingMerge(null);
               }}
             >
-              清空选择
+              {__t("k0466")}
             </button>
           </>
         )}
@@ -1442,13 +1445,13 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
           onSubmit={(e) => void handleGroupUnderNewParent(e)}
         >
           <span className="org-bar-label">
-            将 {selectedOrder.length} 个编码归入新父编码：
+            {__t("k0467")} {selectedOrder.length} {__t("k0468")}
           </span>
           <input
             type="text"
             className="org-bar-input"
             data-testid="org-group-parent-input"
-            placeholder="输入新父编码名称…"
+            placeholder={__t("k0469")}
             value={groupParentName}
             onChange={(e) => setGroupParentName(e.target.value)}
             autoFocus
@@ -1470,10 +1473,10 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
             data-testid="org-group-parent-submit"
             disabled={!groupParentName.trim()}
           >
-            确定归组
+            {__t("k0470")}
           </button>
           <button type="button" className="flat-btn" onClick={() => setShowGroupParent(false)}>
-            取消
+            {__t("k0274")}
           </button>
         </form>
       )}
@@ -1481,7 +1484,7 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
       {/* Inline Batch Color Sub-bar */}
       {showBatchColor && selectedOrder.length > 0 && (
         <div className="org-inline-bar">
-          <span className="org-bar-label">为 {selectedOrder.length} 个编码统一改色：</span>
+          <span className="org-bar-label">{__t("k0471")} {selectedOrder.length} {__t("k0472")}</span>
           <div className="org-swatch-inline">
             {MUTED_CODE_COLORS.map((hex) => (
               <button
@@ -1494,7 +1497,7 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
             ))}
           </div>
           <button type="button" className="flat-btn" onClick={() => setShowBatchColor(false)}>
-            取消
+            {__t("k0274")}
           </button>
         </div>
       )}
@@ -1503,7 +1506,7 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
       {pendingMerge && (
         <div className="org-inline-bar org-merge-bar" data-testid="org-merge-confirm-bar">
           <span className="org-bar-label">
-            将 {pendingMerge.fromIds.map((id) => `「${codeMap.get(id)?.name ?? id}」`).join("、")} 合并入：
+            {__t("k0467")} {pendingMerge.fromIds.map((id) => __t("k1305", { v0: codeMap.get(id)?.name ?? id })).join(__t("k1310"))} {__t("k0473")}
           </span>
           {selectedOrder.length >= 2 &&
           pendingMerge.fromIds.every((id) => selectedIds.has(id)) &&
@@ -1526,16 +1529,16 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
               ))}
             </select>
           ) : (
-            <strong>「{codeMap.get(pendingMerge.toId)?.name ?? pendingMerge.toId}」</strong>
+            <strong>{__t("k1305", { v0: codeMap.get(pendingMerge.toId)?.name ?? pendingMerge.toId })}</strong>
           )}
           <span className="org-merge-preview-txt">
             {pendingMerge.loading
-              ? "计算影响中…"
+              ? __t("k0474")
               : pendingMerge.preview
                 ? pendingMerge.fromIds.length === 1
-                  ? `合并后去重共 ${pendingMerge.preview.union_count} 条（重叠 ${pendingMerge.preview.overlap_count} 条，迁移子编码 ${pendingMerge.preview.moved_children} 个）`
-                  : `将按序合并 ${pendingMerge.fromIds.length} 个编码（全部可一键撤销）`
-                : "可一键撤销"}
+                  ? __t("k0475", { v0: pendingMerge.preview.union_count, v1: pendingMerge.preview.overlap_count, v2: pendingMerge.preview.moved_children })
+                  : __t("k0476", { v0: pendingMerge.fromIds.length })
+                : __t("k0477")}
           </span>
           <button
             type="button"
@@ -1543,10 +1546,10 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
             data-testid="org-merge-confirm-btn"
             onClick={() => void executePendingMerge()}
           >
-            确认合并
+            {__t("k0478")}
           </button>
           <button type="button" className="flat-btn" onClick={() => setPendingMerge(null)}>
-            取消
+            {__t("k0274")}
           </button>
         </div>
       )}
@@ -1554,7 +1557,7 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
       {/* MAIN BODY */}
       {activeCodes.length === 0 ? (
         <div className="org-empty-state">
-          <div>当前项目还没有编码。点击右上角「+ 新建编码」开始搭建编码本。</div>
+          <div>{__t("k0479")}</div>
         </div>
       ) : mode === "canvas" ? (
         /* ==================== MODE 1: FREE 2D CANVAS + RIGHT DRAWER ==================== */
@@ -1652,9 +1655,9 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
                       </div>
                       {parentName && <div className="org-card-parent">↳ {parentName}</div>}
                       <div className={`org-card-memo${previewText ? "" : " empty"}`}>
-                        {previewText || "暂无 Code Memo"}
+                        {previewText || __t("k0480")}
                       </div>
-                      {c.is_codable === false && <div className="org-card-tag">仅分类</div>}
+                      {c.is_codable === false && <div className="org-card-tag">{__t("k0414")}</div>}
                     </div>
                   );
                 })}
@@ -1686,7 +1689,7 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
                       onPointerDown={(e) => e.stopPropagation()}
                     >
                       <div className="org-drop-pop-head">
-                        将「{dragged.name}」放到「{target.name}」上：
+                        {__t("k0481")}{dragged.name}{__t("k0482")}{target.name}{__t("k0483")}
                       </div>
                       <button
                         type="button"
@@ -1698,8 +1701,8 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
                           void handleReparentSingle(dragged.code_id, target.code_id);
                         }}
                       >
-                        设为「{target.name}」的子编码
-                        {cycleBlocked ? "（不可成环）" : ""}
+                        {__t("k0484")}{target.name}{__t("k0485")}
+                        {cycleBlocked ? __t("k0486") : ""}
                       </button>
                       <button
                         type="button"
@@ -1710,10 +1713,10 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
                           openMergeConfirm([dragged.code_id], target.code_id);
                         }}
                       >
-                        <span>合并入「{target.name}」</span>
+                        <span>{__t("k0409")}{target.name}{__t("k1304")}</span>
                         {dropChoice.mergePreview && (
                           <span className="org-drop-pop-sub">
-                            去重后 {dropChoice.mergePreview.union_count} 条（重叠 {dropChoice.mergePreview.overlap_count}）
+                            {__t("k0487")} {dropChoice.mergePreview.union_count} {__t("k0488")} {dropChoice.mergePreview.overlap_count}{__t("k1307")}
                           </span>
                         )}
                       </button>
@@ -1732,7 +1735,7 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
                           setDropChoice(null);
                         }}
                       >
-                        仅放在旁边
+                        {__t("k0489")}
                       </button>
                     </div>
                   );
@@ -1758,7 +1761,7 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
                 onJumpToQuotation={onJumpToQuotation}
               />
             ) : (
-              <div className="org-empty-state">点击任意卡片查看 Code Memo 与原文片段</div>
+              <div className="org-empty-state">{__t("k0490")}</div>
             )}
           </aside>
         </div>
@@ -1767,21 +1770,21 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
         <div className="org-split-layout" data-testid="org-split-view">
           <div className="org-tree-pane">
             <div className="org-tree-pane-head">
-              <span>编码树（勾选即可右侧并排对照）</span>
+              <span>{__t("k0491")}</span>
               <div style={{ display: "flex", gap: 6 }}>
                 <button
                   type="button"
                   className="micro-btn"
                   onClick={() => setSelectedOrder(visibleTreeRows.map((r) => r.node.code_id))}
                 >
-                  全选
+                  {__t("k0492")}
                 </button>
                 <button
                   type="button"
                   className="micro-btn"
                   onClick={() => setSelectedOrder([])}
                 >
-                  清空
+                  {__t("k0493")}
                 </button>
               </div>
             </div>
@@ -1801,7 +1804,7 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
                   if (id) void handleReparentSingle(id, null);
                 }}
               >
-                拖放到此处 → 移至顶层
+                {__t("k0494")}
               </div>
             )}
 
@@ -1891,7 +1894,7 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
                     <div className="org-tree-row-main">
                       <div className="org-tree-row-top">
                         <span className="org-tree-row-name">{node.name}</span>
-                        {node.is_codable === false && <span className="org-mini-tag">仅分类</span>}
+                        {node.is_codable === false && <span className="org-mini-tag">{__t("k0414")}</span>}
                         <span className="org-tree-row-cnt">
                           {hasCh ? `${own} (${total})` : own}
                         </span>
@@ -1926,7 +1929,7 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
                           }
                         }}
                       >
-                        合并至此
+                        {__t("k0495")}
                       </div>
                     )}
                   </div>
@@ -1939,16 +1942,16 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
           <div className="org-compare-pane" data-testid="org-compare-pane">
             {selectedOrder.length === 0 ? (
               <div className="org-empty-state">
-                <div>在左侧勾选 1–3 个编码，这里会并排展开它们的 Code Memo 与全部原文片段。</div>
+                <div>{__t("k0496")}</div>
                 <div style={{ fontSize: "var(--fs-xs)", color: "var(--text-3)", marginTop: 6 }}>
-                  {loadingData ? "正在加载片段数据…" : `当前项目共有 ${codings.length} 条编码标注可供对照`}
+                  {loadingData ? __t("k0497") : __t("k0498", { v0: codings.length })}
                 </div>
               </div>
             ) : (
               <>
                 {selectedOrder.length > 3 && (
                   <div className="org-compare-pills">
-                    <span className="org-bar-label">已选 {selectedOrder.length} 个（最多并排 3 列，点击切换展示）：</span>
+                    <span className="org-bar-label">{__t("k0461")} {selectedOrder.length} {__t("k0499")}</span>
                     {selectedOrder.map((id) => {
                       const c = codeMap.get(id);
                       if (!c) return null;

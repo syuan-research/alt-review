@@ -1,3 +1,4 @@
+import { useI18n } from "../i18n/index.js";
 import React, { useEffect, useState } from "react";
 import type { CodeNode } from "@alt-review/core";
 import { api } from "../api.js";
@@ -17,6 +18,7 @@ export const ExportHtmlModal: React.FC<ExportHtmlModalProps> = ({
   onClose,
   onToast,
 }) => {
+  const { t: __t } = useI18n();
   const [title, setTitle] = useState(projectName);
   const [selectedCodeId, setSelectedCodeId] = useState("");
   const [includeMemos, setIncludeMemos] = useState(true);
@@ -62,10 +64,10 @@ export const ExportHtmlModal: React.FC<ExportHtmlModalProps> = ({
       a.click();
       a.remove();
       URL.revokeObjectURL(url);
-      onToast(`已下载到浏览器默认「下载」文件夹：${filename}（单向只读，双击即可离线打开）`);
+      onToast(__t("k0577", { v0: filename }));
       onClose();
     } catch (err) {
-      onToast(`导出失败：${err instanceof Error ? err.message : String(err)}`, true);
+      onToast(__t("k0578", { v0: err instanceof Error ? err.message : String(err) }), true);
     } finally {
       setDownloading(false);
     }
@@ -79,9 +81,9 @@ export const ExportHtmlModal: React.FC<ExportHtmlModalProps> = ({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="m-head">
-          <strong style={{ flex: 1, fontSize: "var(--fs-base)" }}>导出只读离线网页（.html）</strong>
+          <strong style={{ flex: 1, fontSize: "var(--fs-base)" }}>{__t("k0579")}</strong>
           <button type="button" className="micro-btn" onClick={onClose}>
-            关闭
+            {__t("k0312")}
           </button>
         </div>
 
@@ -97,12 +99,11 @@ export const ExportHtmlModal: React.FC<ExportHtmlModalProps> = ({
               lineHeight: 1.55,
             }}
           >
-            将当前项目的轨迹、编码、Memo 与代表案例打包成一个<strong>零依赖的单文件只读 HTML</strong>，
-            适合断网双击查阅或发给合作者。<strong>不会写回项目</strong>，每次导出都会按当前状态生成一份独立副本。
+            {__t("k0580")}<strong>{__t("k0581")}</strong>{__t("k0582")}<strong>{__t("k0583")}</strong>{__t("k0584")}
           </div>
 
           <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: "var(--fs-xs)", color: "var(--text-2)" }}>
-            <span>页面标题</span>
+            <span>{__t("k0585")}</span>
             <input
               className="flat-input"
               value={title}
@@ -112,16 +113,16 @@ export const ExportHtmlModal: React.FC<ExportHtmlModalProps> = ({
           </label>
 
           <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: "var(--fs-xs)", color: "var(--text-2)" }}>
-            <span>导出范围（按编码筛选，自动含子编码）</span>
+            <span>{__t("k0586")}</span>
             <select
               className="flat-select"
               value={selectedCodeId}
               onChange={(e) => setSelectedCodeId(e.target.value)}
             >
-              <option value="">全部活跃轨迹与编码</option>
+              <option value="">{__t("k0587")}</option>
               {activeCodes.map((c) => (
                 <option key={c.code_id} value={c.code_id}>
-                  仅含编码：{c.name}
+                  {__t("k0588")}{c.name}
                 </option>
               ))}
             </select>
@@ -134,7 +135,7 @@ export const ExportHtmlModal: React.FC<ExportHtmlModalProps> = ({
                 checked={includeMemos}
                 onChange={(e) => setIncludeMemos(e.target.checked)}
               />
-              包含分析 Memo 与引用跳转
+              {__t("k0589")}
             </label>
             <label style={{ display: "flex", alignItems: "center", gap: 5, cursor: "pointer" }}>
               <input
@@ -142,7 +143,7 @@ export const ExportHtmlModal: React.FC<ExportHtmlModalProps> = ({
                 checked={includeExemplars}
                 onChange={(e) => setIncludeExemplars(e.target.checked)}
               />
-              包含代表案例（Key Cases）
+              {__t("k0590")}
             </label>
           </div>
         </div>
@@ -163,7 +164,7 @@ export const ExportHtmlModal: React.FC<ExportHtmlModalProps> = ({
             data-testid="export-html-preview-btn"
             onClick={handlePreview}
           >
-            新标签页预览
+            {__t("k0591")}
           </button>
           <button
             type="button"
@@ -172,7 +173,7 @@ export const ExportHtmlModal: React.FC<ExportHtmlModalProps> = ({
             disabled={downloading}
             onClick={() => void handleDownload()}
           >
-            {downloading ? "生成中…" : "下载 .html 文件"}
+            {downloading ? __t("k0266") : __t("k0592")}
           </button>
         </div>
       </div>

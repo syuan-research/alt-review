@@ -1,3 +1,4 @@
+import { translate, useI18n } from "../i18n/index.js";
 import { dragQuote } from "../utils/quoteDrag.js";
 import { createPortal } from "react-dom";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -370,7 +371,7 @@ export async function resolveOutlineTree(
     }
     const children = item.items?.length ? await resolveOutlineTree(doc, item.items) : [];
     out.push({
-      title: (item.title || "").trim() || (pageNumber ? `第 ${pageNumber} 页` : "未命名目录项"),
+      title: (item.title || "").trim() || (pageNumber ? translate("k0914", { v0: pageNumber }) : translate("k0976")),
       pageNumber,
       destTop,
       destLeft,
@@ -447,6 +448,7 @@ const PdfPageSlot: React.FC<PdfPageSlotProps> = React.memo(
     onFinishRegionDraw,
     onUpdateRegionTarget,
   }) => {
+  const { t: __t } = useI18n();
     const slotRef = useRef<HTMLDivElement | null>(null);
     const canvasRef = useRef<HTMLCanvasElement | null>(null);
     const textLayerRef = useRef<HTMLDivElement | null>(null);
@@ -572,7 +574,7 @@ const PdfPageSlot: React.FC<PdfPageSlotProps> = React.memo(
           if (cancelled) return;
           const name = err && typeof err === "object" && "name" in err ? String((err as { name: string }).name) : "";
           if (name === "RenderingCancelledException" || name === "AbortException") return;
-          setRenderError(err instanceof Error ? err.message : "页面渲染失败");
+          setRenderError(err instanceof Error ? err.message : __t("k0977"));
         }
       })();
 
@@ -723,8 +725,8 @@ const PdfPageSlot: React.FC<PdfPageSlotProps> = React.memo(
       >
         <span className="pdf-page-badge">p.{pageLayout.page_number}</span>
         {!pageLayout.has_text_layer && (
-          <span className="pdf-page-scan-tag" title="本页无可选文字层，可直接框选区域标注">
-            扫描页 · 可框选
+          <span className="pdf-page-scan-tag" title={__t("k0978")}>
+            {__t("k0979")}
           </span>
         )}
 
@@ -773,7 +775,7 @@ const PdfPageSlot: React.FC<PdfPageSlotProps> = React.memo(
                         borderBottomColor: hexToSoftBg(primaryColor, 0.7),
                       }}
                       title={
-                        (meta?.codes.map((c) => c.name).join(" / ") || "仅 Memo") +
+                        (meta?.codes.map((c) => c.name).join(" / ") || __t("k0317")) +
                         (meta?.memo ? `\nMemo: ${meta.memo.slice(0, 80)}` : "")
                       }
                       onClick={(e) => {
@@ -824,7 +826,7 @@ const PdfPageSlot: React.FC<PdfPageSlotProps> = React.memo(
                             color: c.color,
                             borderColor: hexToSoftBg(c.color, 0.4),
                           }}
-                          title={`编码：${c.name}（点击编辑 · 拖入码到此徽章替换）`}
+                          title={__t("k0980", { v0: c.name })}
                           onClick={(e) => {
                             e.stopPropagation();
                             onClickQuotationBadge(qid, e.currentTarget.getBoundingClientRect());
@@ -909,7 +911,7 @@ const PdfPageSlot: React.FC<PdfPageSlotProps> = React.memo(
                     background: hexToSoftBg(primaryColor, isActive ? 0.18 : 0.1),
                   }}
                   title={
-                    (q.target.excerpt || `区域 p.${q.target.page_number}`) +
+                    (q.target.excerpt || __t("k0981", { v0: q.target.page_number })) +
                     (meta?.memo ? `\nMemo: ${meta.memo.slice(0, 80)}` : "")
                   }
                   onClick={(e) => {
@@ -966,13 +968,13 @@ const PdfPageSlot: React.FC<PdfPageSlotProps> = React.memo(
                           onClickQuotationBadge(qid, e.currentTarget.getBoundingClientRect());
                         }}
                       >
-                        区域 Memo
+                        {__t("k0982")}
                       </span>
                     )}
                   </div>
                   <span
                     className="pdf-region-resize-handle"
-                    title="拖动调整区域大小"
+                    title={__t("k0983")}
                     onPointerDown={(e) => startRegionResize(e, q, baseRect)}
                   />
                 </div>
@@ -1014,7 +1016,7 @@ const PdfPageSlot: React.FC<PdfPageSlotProps> = React.memo(
           />
         )}
 
-        {!mounted && <div className="pdf-page-placeholder">第 {pageLayout.page_number} 页</div>}
+        {!mounted && <div className="pdf-page-placeholder">{__t("k0984")} {pageLayout.page_number} {__t("k0342")}</div>}
         {renderError && <div className="pdf-page-err">{renderError}</div>}
       </div>
     );
@@ -1053,6 +1055,7 @@ export const PdfOriginalReader: React.FC<PdfOriginalReaderProps> = ({
   upgradingCanonical = false,
   onToast,
 }) => {
+  const { t: __t } = useI18n();
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const pageElsRef = useRef<Map<number, HTMLDivElement>>(new Map());
   const textLayersRef = useRef<Map<number, TextLayerRegistryEntry>>(new Map());
@@ -1361,7 +1364,7 @@ export const PdfOriginalReader: React.FC<PdfOriginalReaderProps> = ({
     const reject = () => {
       setPinnedSelectionPages(new Set());
       onClearSelection();
-      onToast("无法准确定位这段文字。请重新划选，或切换到文本流。", true);
+      onToast(__t("k0985"), true);
     };
     if (!scrollRef.current?.contains(range.commonAncestorContainer)) return reject();
 
@@ -1412,7 +1415,7 @@ export const PdfOriginalReader: React.FC<PdfOriginalReaderProps> = ({
             className="flat-btn"
             disabled={currentPage <= 1}
             onClick={() => scrollToPage(Math.max(1, currentPage - 1))}
-            title="上一页"
+            title={__t("k0986")}
           >
             ‹
           </button>
@@ -1424,7 +1427,7 @@ export const PdfOriginalReader: React.FC<PdfOriginalReaderProps> = ({
             className="flat-btn"
             disabled={currentPage >= pageCount}
             onClick={() => scrollToPage(Math.min(pageCount, currentPage + 1))}
-            title="下一页"
+            title={__t("k0987")}
           >
             ›
           </button>
@@ -1435,7 +1438,7 @@ export const PdfOriginalReader: React.FC<PdfOriginalReaderProps> = ({
             type="button"
             className="flat-btn"
             onClick={() => setScale((s) => Math.max(0.55, Math.round((s - 0.15) * 100) / 100))}
-            title="缩小"
+            title={__t("k0453")}
           >
             −
           </button>
@@ -1443,7 +1446,7 @@ export const PdfOriginalReader: React.FC<PdfOriginalReaderProps> = ({
             type="button"
             className="flat-btn"
             onClick={applyFitWidth}
-            title="适合窗口宽度"
+            title={__t("k0988")}
           >
             {Math.round(scale * 100)}%
           </button>
@@ -1451,7 +1454,7 @@ export const PdfOriginalReader: React.FC<PdfOriginalReaderProps> = ({
             type="button"
             className="flat-btn"
             onClick={() => setScale((s) => Math.min(2.6, Math.round((s + 0.15) * 100) / 100))}
-            title="放大"
+            title={__t("k0454")}
           >
             +
           </button>
@@ -1463,18 +1466,18 @@ export const PdfOriginalReader: React.FC<PdfOriginalReaderProps> = ({
             className={`flat-btn${toolMode === "text" && !altPressed ? " primary" : ""}`}
             data-testid="pdf-tool-text"
             onClick={() => setToolMode("text")}
-            title="划选原文文字标注（随时按住 Alt 拖动也可直接框选区域）"
+            title={__t("k0989")}
           >
-            划词
+            {__t("k0990")}
           </button>
           <button
             type="button"
             className={`flat-btn${toolMode === "region" || altPressed ? " primary" : ""}`}
             data-testid="pdf-tool-region"
             onClick={() => setToolMode((m) => (m === "region" ? "text" : "region"))}
-            title="在原页上框选图/表/公式/扫描页区域（快捷键：按住 Alt 拖拽，Esc 退出）"
+            title={__t("k0991")}
           >
-            框选
+            {__t("k0992")}
           </button>
         </div>
 
@@ -1486,9 +1489,9 @@ export const PdfOriginalReader: React.FC<PdfOriginalReaderProps> = ({
               data-testid="pdf-upgrade-canonical-btn"
               disabled={upgradingCanonical}
               onClick={() => void onUpgradeCanonical()}
-              title="使用 band-v2 双栏读序从归档原件升级正文并自动迁移已有标注（自动保存回滚快照）"
+              title={__t("k0993")}
             >
-              {upgradingCanonical ? "升级中…" : "升级双栏读序"}
+              {upgradingCanonical ? __t("k0994") : __t("k0995")}
             </button>
           )}
         </div>
@@ -1497,11 +1500,11 @@ export const PdfOriginalReader: React.FC<PdfOriginalReaderProps> = ({
       {/* Main Scroll Viewport */}
       {loadState === "unavailable" ? (
         <div className="pdf-unavailable-box" data-testid="pdf-unavailable-box">
-          <div className="pdf-unavail-title">无法加载 PDF 原页视图</div>
-          <div className="pdf-unavail-msg">{loadError || "归档原件缺失或版本校验未通过"}</div>
+          <div className="pdf-unavail-title">{__t("k0996")}</div>
+          <div className="pdf-unavail-msg">{loadError || __t("k0997")}</div>
           <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
             <button type="button" className="flat-btn primary" onClick={onSwitchToTextView}>
-              切到文本流视图继续查看标注
+              {__t("k0998")}
             </button>
           </div>
         </div>
@@ -1517,7 +1520,7 @@ export const PdfOriginalReader: React.FC<PdfOriginalReaderProps> = ({
           onMouseUp={handleMouseUp}
         >
           {loadState === "loading" && !layout && (
-            <div className="pdf-loading-hint">正在加载 PDF 原页与布局索引…</div>
+            <div className="pdf-loading-hint">{__t("k0999")}</div>
           )}
           {layout && (
             <div className="pdf-pages-column" style={{ gap: PAGE_GAP }}>
@@ -1550,7 +1553,7 @@ export const PdfOriginalReader: React.FC<PdfOriginalReaderProps> = ({
                   onFinishRegionDraw={(target, rect) => {
                     onSelectTarget(target, rect);
                     if (toolMode === "region") {
-                      onToast(`已框选第 ${target.page_number} 页区域，可直接输入 Memo 或添加编码`);
+                      onToast(__t("k1000", { v0: target.page_number }));
                     }
                   }}
                   onUpdateRegionTarget={onUpdateRegionTarget}

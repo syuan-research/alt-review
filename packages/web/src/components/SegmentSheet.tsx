@@ -1,3 +1,4 @@
+import { translate, useI18n } from "../i18n/index.js";
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { CodeNode, Coding, Quotation, QuotationTarget, SourceListItemDto } from "@alt-review/core";
@@ -20,13 +21,14 @@ const initialFilters = {file:"",group:"",harness:"",text:"",field:"both",memo:fa
 const toggle = (ids:string[],id:string) => ids.includes(id) ? ids.filter(i=>i!==id) : [...ids,id];
 
 function position({source,loc,q}:Row) {
-  if (q.target.kind === "whole_source") return "整篇";
+  if (q.target.kind === "whole_source") return translate("k1079");
   if (!loc) return "";
   const prefix = source.harness === "pdf" ? "p." : source.content_kind === "document" ? "§" : "#";
   return prefix + loc.first + (loc.first === loc.last ? "" : "–" + loc.last);
 }
 
 export function SegmentSheet({slug,sources,codes,codings,quotes,locations,initialCode,refresh,onUndo,toast,jump,edit}:Props) {
+  const { t: __t } = useI18n();
   const [layout,setLayout] = useState(() => localStorage.getItem("tc.segmentLayout") === "compare" ? "compare" : "table");
   const compare = layout === "compare";
   const [filter,setFilter] = useState({...initialFilters,codes:initialCode?[initialCode]:[]});
@@ -126,11 +128,11 @@ export function SegmentSheet({slug,sources,codes,codings,quotes,locations,initia
     setBusy(true);
     try {
       await api.changeCodingCodes(slug,changes);
-      onUndo({label:"修改选段编码",undo:async()=>{
+      onUndo({label:__t("k1087"),undo:async()=>{
         await api.changeCodingCodes(slug,changes.map(({coding_id,before,after})=>({coding_id,before:after,after:before})));
         await refresh();
       }});
-      if (items.length>1) toast("已更新 "+changes.length+" 段编码");
+      if (items.length>1) toast(__t("k1088")+changes.length+__t("k1089"));
       setChecked([]);
       await refresh();
     } catch (e) {error(e);} finally {setBusy(false);}
@@ -150,7 +152,7 @@ export function SegmentSheet({slug,sources,codes,codings,quotes,locations,initia
     setBusy(true);
     try {
       await api.patchCode(slug,code.code_id,{name:name.trim()});
-      onUndo({label:"重命名编码",undo:async()=>{await api.patchCode(slug,code.code_id,{name:code.name});await refresh();}});
+      onUndo({label:__t("k1090"),undo:async()=>{await api.patchCode(slug,code.code_id,{name:code.name});await refresh();}});
       setMenu(undefined); await refresh();
     } catch (e) {error(e);} finally {setBusy(false);}
   };
@@ -159,12 +161,12 @@ export function SegmentSheet({slug,sources,codes,codings,quotes,locations,initia
     aria-pressed={pressed} title={code.definition || code.name} onClick={e=>{e.stopPropagation();click();}}>
     <span className="code-dot" style={{background:code.color}}/>{code.name}
   </button>;
-  const check = (row:Row) => <input type="checkbox" aria-label={"选择 "+row.source.title+" "+position(row)}
+  const check = (row:Row) => <input type="checkbox" aria-label={__t("k1091")+row.source.title+" "+position(row)}
     checked={checked.includes(row.c.coding_id)} onClick={e=>e.stopPropagation()}
     onChange={()=>setChecked(toggle(checked,row.c.coding_id))}/>;
-  const more = (r:Row) => <button className="sg-more" aria-label="选段操作" onClick={e=>open(e,"row",r)}>•••</button>;
+  const more = (r:Row) => <button className="sg-more" aria-label={__t("k1092")} onClick={e=>open(e,"row",r)}>•••</button>;
   const passage = (r:Row,context:boolean) => <div className="sg-passage"
-    title={compare ? undefined : context ? "收起上下文" : "展开上下文"}
+    title={compare ? undefined : context ? __t("k1093") : __t("k1094")}
     onClick={e=>{
       if (compare || (e.target as Element).closest("button,a") || window.getSelection()?.toString()) return;
       setExpanded(ids=>toggle(ids,r.c.coding_id));
@@ -173,7 +175,7 @@ export function SegmentSheet({slug,sources,codes,codings,quotes,locations,initia
       onSelect={(target,rect)=>{focus(r);edit(r.c.source_id,target,null,[],"",rect);}} onError={error}/>
     {showNotes && r.c.memo && <button className="sg-note" onClick={e=>{e.stopPropagation();editRow(r,e.currentTarget.getBoundingClientRect(),e.currentTarget);}}>{r.c.memo}</button>}
   </div>;
-  const selectAll = <input type="checkbox" aria-label="全选筛选结果" disabled={!rows.length}
+  const selectAll = <input type="checkbox" aria-label={__t("k1095")} disabled={!rows.length}
     ref={el=>{if(el) el.indeterminate=selected.length>0 && selected.length<rows.length;}}
     checked={!!rows.length && selected.length===rows.length}
     onChange={e=>setChecked(e.target.checked ? rows.map(r=>r.c.coding_id) : [])}/>;
@@ -181,16 +183,16 @@ export function SegmentSheet({slug,sources,codes,codings,quotes,locations,initia
   const rowMenu = menu?.row;
   const targetChoices = menu?.kind === "remove" || menu?.kind === "replace" && !from;
   const steps = <>
-    <button aria-label="上一段" title="筛选结果中的上一段" disabled={!index} onClick={()=>focus(rows[index-1])}>‹</button>
-    <button aria-label="下一段" title="筛选结果中的下一段" disabled={index>=rows.length-1} onClick={()=>focus(rows[index+1])}>›</button>
+    <button aria-label={__t("k1096")} title={__t("k1097")} disabled={!index} onClick={()=>focus(rows[index-1])}>‹</button>
+    <button aria-label={__t("k1098")} title={__t("k1099")} disabled={index>=rows.length-1} onClick={()=>focus(rows[index+1])}>›</button>
   </>;
   return <div className="sg-shell">
     <aside className="sg-facets">
-      <section><h3>文件</h3>{sources.map(s=><button key={s.source_id}
+      <section><h3>{__t("k0337")}</h3>{sources.map(s=><button key={s.source_id}
         aria-pressed={filter.file===s.source_id} onClick={()=>update({file:filter.file===s.source_id?"":s.source_id})}>
         <span title={s.title}>{s.title}</span><small>{s.coding_count}</small>
       </button>)}</section>
-      <section><h3>编码</h3>{usable.map(code=><button key={code.code_id} title={code.definition || code.name}
+      <section><h3>{__t("k0944")}</h3>{usable.map(code=><button key={code.code_id} title={code.definition || code.name}
         aria-pressed={filter.codes.includes(code.code_id)} onClick={()=>codeFilter(code.code_id)}>
         <i className="code-dot" style={{background:code.color}}/><span>{code.name}</span>
         <small>{counts.get(code.code_id) ?? 0}</small>
@@ -202,54 +204,54 @@ export function SegmentSheet({slug,sources,codes,codings,quotes,locations,initia
           <button key={mode} className={"sheet-view-tab"+(layout===mode?" active":"")} aria-pressed={layout===mode}
             data-testid={mode==="table"?"sheet-layout-peek":"sheet-layout-split"} onClick={()=>{
               localStorage.setItem("tc.segmentLayout",mode);setLayout(mode);
-            }}>{mode==="table"?"表格":"对照"}</button>)}</div>
+            }}>{mode==="table"?__t("k0959"):__t("k1100")}</button>)}</div>
         <span className="sg-muted">{rows.length}</span>
         {!compare && rows.length>1 && <div className="sg-steps">{steps}</div>}
-        <input className="flat-input sg-query" type="search" placeholder="搜索选段或 Memo" value={filter.text}
+        <input className="flat-input sg-query" type="search" placeholder={__t("k1101")} value={filter.text}
           onChange={e=>update({text:e.target.value})}/>
-        <button className="flat-btn" onClick={e=>open(e,"filter")}>筛选 ▾</button>
-        <button className="sg-more" aria-label="显示与编码设置" onClick={e=>open(e,"display")}>•••</button>
+        <button className="flat-btn" onClick={e=>open(e,"filter")}>{__t("k1102")}</button>
+        <button className="sg-more" aria-label={__t("k1103")} onClick={e=>open(e,"display")}>•••</button>
       </div>
       {!!filtered && <div className="sg-filters">
-        {!!filter.codes.length && <select aria-label="匹配编码" className="flat-select" value={filter.logic} onChange={e=>update({logic:e.target.value})}>
-          <option value="any">任一</option><option value="all">同时有</option><option value="none">不含</option>
+        {!!filter.codes.length && <select aria-label={__t("k1104")} className="flat-select" value={filter.logic} onChange={e=>update({logic:e.target.value})}>
+          <option value="any">{__t("k1105")}</option><option value="all">{__t("k1106")}</option><option value="none">{__t("k1107")}</option>
         </select>}
         {filter.codes.map(id=>codeMap.has(id)&&tag(codeMap.get(id)!,true,()=>codeFilter(id)))}
         {filter.file && <button onClick={()=>update({file:""})}>{sources.find(s=>s.source_id===filter.file)?.title} ×</button>}
         {filter.group && <button onClick={()=>update({group:""})}>{filter.group} ×</button>}
         {filter.harness && <button onClick={()=>update({harness:""})}>{filter.harness} ×</button>}
-        {filter.field!=="both" && <button onClick={()=>update({field:"both"})}>{filter.field==="text"?"仅正文":"仅 Memo"} ×</button>}
-        {filter.memo && <button onClick={()=>update({memo:false})}>有 Memo ×</button>}
-        {filter.uncoded && <button onClick={()=>update({uncoded:false})}>未编码 ×</button>}
-        <button className="sg-muted" onClick={()=>update(initialFilters)}>清空</button>
+        {filter.field!=="both" && <button onClick={()=>update({field:"both"})}>{filter.field==="text"?__t("k1108"):__t("k0317")} ×</button>}
+        {filter.memo && <button onClick={()=>update({memo:false})}>{__t("k1109")}</button>}
+        {filter.uncoded && <button onClick={()=>update({uncoded:false})}>{__t("k1110")}</button>}
+        <button className="sg-muted" onClick={()=>update(initialFilters)}>{__t("k0493")}</button>
       </div>}
       {selected.length>0 && <div className="sg-batch">
-        已选 {selected.length}
-        <button onClick={e=>open(e,"add")}>＋ 编码</button>
-        <button disabled={!touched.size} onClick={e=>open(e,"replace")}>替换</button>
-        <button disabled={!touched.size} onClick={e=>open(e,"remove")}>移除</button>
-        <button onClick={()=>setChecked([])}>清除选择</button>
+        {__t("k0461")} {selected.length}
+        <button onClick={e=>open(e,"add")}>{__t("k1111")}</button>
+        <button disabled={!touched.size} onClick={e=>open(e,"replace")}>{__t("k1112")}</button>
+        <button disabled={!touched.size} onClick={e=>open(e,"remove")}>{__t("k0393")}</button>
+        <button onClick={()=>setChecked([])}>{__t("k1113")}</button>
       </div>}
-      {!cur ? <div className="sg-empty">没有匹配的选段</div> :
+      {!cur ? <div className="sg-empty">{__t("k1114")}</div> :
         <div className={"sg-body"+(compare?" sg-compare":"")} data-testid="sheet-codings-table">
           <div className="sg-list" ref={listRef}>
-            <div className="sg-row sg-heading">{selectAll}<span>出处</span>{!compare && <><span>选段</span><span>编码</span></>}</div>
+            <div className="sg-row sg-heading">{selectAll}<span>{__t("k1115")}</span>{!compare && <><span>{__t("k0324")}</span><span>{__t("k0944")}</span></>}</div>
             {rows.map(r=>{
               const {c,source}=r;
               return <div key={c.coding_id} data-testid={"sheet-coding-row-"+c.coding_id}
                 className={"sg-row"+(currentId===c.coding_id?" sg-current":"")+(checked.includes(c.coding_id)?" sg-selected":"")}
                 onClick={()=>focus(r)}>
                 {check(r)}
-                <button className="sg-by" title={compare ? source.title : "展开或收起上下文"} onClick={()=>{
+                <button className="sg-by" title={compare ? source.title : __t("k1116")} onClick={()=>{
                   if (!compare) setExpanded(toggle(expanded,c.coding_id));
                 }}>{source.title}<span>{position(r)}</span></button>
                 {compare ? <div className="sg-summary">{excerpt(r.q,r.loc?.excerpt)}</div> :
                   <>{passage(r,expanded.includes(c.coding_id))}
-                    <button className="sg-edit-codes" title="编辑编码和 Memo" onClick={e=>{
+                    <button className="sg-edit-codes" title={__t("k1117")} onClick={e=>{
                       e.stopPropagation();editRow(r,e.currentTarget.getBoundingClientRect(),e.currentTarget);
                     }}>
                       {c.code_ids.map(id=><span className="sg-chip" key={id}><i className="code-dot" style={{background:codeMap.get(id)?.color}}/>{codeMap.get(id)?.name ?? id}</span>)}
-                      {!c.code_ids.length && <span className="sg-muted">＋ 编码</span>}
+                      {!c.code_ids.length && <span className="sg-muted">{__t("k1111")}</span>}
                     </button>
                     {more(r)}
                   </>}
@@ -258,7 +260,7 @@ export function SegmentSheet({slug,sources,codes,codings,quotes,locations,initia
           </div>
           {compare && <article className="sg-review" key={cur.c.coding_id} data-testid="sheet-detail-split">
             <div className="sg-nav">
-              <button title="在阅读器中打开" onClick={()=>jump(cur.c.source_id,{quotationId:cur.q.quotation_id})}>
+              <button title={__t("k0311")} onClick={()=>jump(cur.c.source_id,{quotationId:cur.q.quotation_id})}>
                 {cur.source.title} {position(cur)} ↗
               </button>
               {steps}
@@ -266,7 +268,7 @@ export function SegmentSheet({slug,sources,codes,codings,quotes,locations,initia
             </div>
             {passage(cur,true)}
             <div className="sg-direct">
-              <button className="flat-btn" onClick={e=>{e.stopPropagation();editRow(cur,e.currentTarget.getBoundingClientRect(),e.currentTarget);}}>编辑选段</button>
+              <button className="flat-btn" onClick={e=>{e.stopPropagation();editRow(cur,e.currentTarget.getBoundingClientRect(),e.currentTarget);}}>{__t("k1072")}</button>
               {usable.filter(c=>c.is_codable!==false).map(c=>tag(c,cur.c.code_ids.includes(c.code_id),
                 ()=>void changeCodes([cur],ids=>toggle(ids,c.code_id))))}
             </div>
@@ -278,42 +280,42 @@ export function SegmentSheet({slug,sources,codes,codings,quotes,locations,initia
         ? {bottom:window.innerHeight-menu.rect.top+5,maxHeight:menu.rect.top-16}
         : {top:menu.rect.bottom+5,maxHeight:window.innerHeight-menu.rect.bottom-16})}}>
       {rowMenu ? <>
-        <button onClick={()=>editRow(rowMenu,menu.rect)}>编辑编码和 Memo</button>
-        <button onClick={()=>{focus(rowMenu);setMenu(undefined);jump(rowMenu.c.source_id,{quotationId:rowMenu.q.quotation_id});}}>在阅读器中打开</button>
+        <button onClick={()=>editRow(rowMenu,menu.rect)}>{__t("k1117")}</button>
+        <button onClick={()=>{focus(rowMenu);setMenu(undefined);jump(rowMenu.c.source_id,{quotationId:rowMenu.q.quotation_id});}}>{__t("k0311")}</button>
         <SourceEvidence sourceId={rowMenu.c.source_id}><EvidenceActions menu quote={rowMenu.q} coding={rowMenu.c} close={()=>setMenu(undefined)}/></SourceEvidence>
       </> : menu.kind==="filter" ? <>
         <select className="flat-select" value={filter.file} onChange={e=>update({file:e.target.value})}>
-          <option value="">所有文件</option>{sources.map(s=><option value={s.source_id} key={s.source_id}>{s.title}</option>)}
+          <option value="">{__t("k1118")}</option>{sources.map(s=><option value={s.source_id} key={s.source_id}>{s.title}</option>)}
         </select>
         {!!groups.length && <select className="flat-select" value={filter.group} onChange={e=>update({group:e.target.value})}>
-          <option value="">所有文件组</option>{groups.map(g=><option key={g}>{g}</option>)}
+          <option value="">{__t("k1119")}</option>{groups.map(g=><option key={g}>{g}</option>)}
         </select>}
         {harnesses.length>1 && <select className="flat-select" value={filter.harness} onChange={e=>update({harness:e.target.value})}>
-          <option value="">全部来源</option>{harnesses.map(h=><option key={h}>{h}</option>)}
+          <option value="">{__t("k0334")}</option>{harnesses.map(h=><option key={h}>{h}</option>)}
         </select>}
         <select className="flat-select" value={filter.field} onChange={e=>update({field:e.target.value})}>
-          <option value="both">全部字段</option><option value="text">仅正文</option><option value="memo">仅 Memo</option>
+          <option value="both">{__t("k1120")}</option><option value="text">{__t("k1108")}</option><option value="memo">{__t("k0317")}</option>
         </select>
-        <label><input type="checkbox" checked={filter.memo} onChange={e=>update({memo:e.target.checked})}/> 有 Memo</label>
-        <label><input type="checkbox" checked={filter.uncoded} onChange={e=>update({uncoded:e.target.checked})}/> 未编码</label>
+        <label><input type="checkbox" checked={filter.memo} onChange={e=>update({memo:e.target.checked})}/> {__t("k1121")}</label>
+        <label><input type="checkbox" checked={filter.uncoded} onChange={e=>update({uncoded:e.target.checked})}/> {__t("k1049")}</label>
         <div className="sg-filters">{usable.map(c=>tag(c,filter.codes.includes(c.code_id),()=>codeFilter(c.code_id)))}</div>
-        <button onClick={()=>update(initialFilters)}>清空筛选</button>
+        <button onClick={()=>update(initialFilters)}>{__t("k0891")}</button>
       </> : menu.kind==="display" ? <>
-        <button onClick={()=>{setShowNotes(!showNotes);setMenu(undefined);}}>{showNotes?"隐藏":"显示"} Memo</button>
-        <button onClick={()=>{update(initialFilters);setMenu(undefined);}}>清空筛选</button>
-        {filter.codes.length===1 && <button onClick={()=>{setMenu({...menu,kind:"rename"});setName(codeMap.get(filter.codes[0])?.name||"");}}>重命名编码…</button>}
+        <button onClick={()=>{setShowNotes(!showNotes);setMenu(undefined);}}>{showNotes?__t("k1122"):__t("k1123")} Memo</button>
+        <button onClick={()=>{update(initialFilters);setMenu(undefined);}}>{__t("k0891")}</button>
+        {filter.codes.length===1 && <button onClick={()=>{setMenu({...menu,kind:"rename"});setName(codeMap.get(filter.codes[0])?.name||"");}}>{__t("k1124")}</button>}
       </> : menu.kind==="rename" ? <>
-        <strong>全项目重命名</strong>
+        <strong>{__t("k1125")}</strong>
         <input className="flat-input" autoFocus value={name} onChange={e=>setName(e.target.value)} onKeyDown={e=>{if(e.key==="Enter"&&!e.nativeEvent.isComposing) void rename();}}/>
-        <button className="flat-btn primary" onClick={()=>void rename()}>保存</button>
+        <button className="flat-btn primary" onClick={()=>void rename()}>{__t("k0250")}</button>
       </> : <>
-        <strong>{menu.kind==="add"?"添加编码":menu.kind==="remove"?"移除编码":from?codeMap.get(from)?.name+" →":"替换哪个编码"}</strong>
-        <input type="search" className="flat-input" autoFocus placeholder="查找编码" value={name} onChange={e=>setName(e.target.value)}/>
+        <strong>{menu.kind==="add"?__t("k0833"):menu.kind==="remove"?__t("k1126"):from?codeMap.get(from)?.name+" →":__t("k1127")}</strong>
+        <input type="search" className="flat-input" autoFocus placeholder={__t("k1128")} value={name} onChange={e=>setName(e.target.value)}/>
         {usable.filter(c=>(targetChoices?touched.has(c.code_id):c.is_codable!==false && c.code_id!==from) &&
           c.name.toLowerCase().includes(name.trim().toLowerCase())).map(c=><button key={c.code_id} onClick={()=>batch(c.code_id)}>
           <span className="code-dot" style={{background:c.color}}/> {c.name}</button>)}
         {menu.kind==="add" && name.trim() && !usable.some(c=>c.name===name.trim()) &&
-          <button onClick={()=>void api.addCode(slug,{name:name.trim()}).then(c=>batch(c.code_id)).catch(error)}>新建并添加</button>}
+          <button onClick={()=>void api.addCode(slug,{name:name.trim()}).then(c=>batch(c.code_id)).catch(error)}>{__t("k1129")}</button>}
       </>}
     </div>,document.body)}
   </div>;

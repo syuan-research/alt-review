@@ -1,3 +1,4 @@
+import { useI18n } from "../i18n/index.js";
 import React, { useMemo, useRef, useState } from "react";
 import type { TurnOutlineEntry } from "@alt-review/core";
 import { formatDuration, roleLabel } from "../utils.js";
@@ -93,6 +94,7 @@ export const CoupledNavPair: React.FC<CoupledNavPairProps> = React.memo(
     rangeFilter,
     onSetRangeFilter,
   }) => {
+  const { t: __t } = useI18n();
     const [tip, setTip] = useState<{ text: string; x: number; y: number } | null>(null);
     const lastTipKey = useRef<string>("");
 
@@ -104,8 +106,8 @@ export const CoupledNavPair: React.FC<CoupledNavPairProps> = React.memo(
     const showTip = (entry: TurnOutlineEntry, e: React.MouseEvent) => {
       const dur = formatDuration(entry.duration_ms);
       const prefix = isDocument ? `§${entry.turn_idx}` : `#${entry.turn_idx} ${roleLabel(entry.role)}`;
-      const colorNote = entry.code_colors.length > 1 ? ` · ${entry.code_colors.length} 色编码` : "";
-      const text = `${prefix}${dur ? ` (${dur})` : ""}${colorNote} · ${entry.preview_60 || "（无正文）"}`;
+      const colorNote = entry.code_colors.length > 1 ? __t("k0500", { v0: entry.code_colors.length }) : "";
+      const text = `${prefix}${dur ? ` (${dur})` : ""}${colorNote} · ${entry.preview_60 || __t("k0501")}`;
       const key = `${entry.turn_idx}`;
       if (lastTipKey.current === key && tip) return;
       lastTipKey.current = key;
@@ -137,7 +139,7 @@ export const CoupledNavPair: React.FC<CoupledNavPairProps> = React.memo(
                 className="nav-tiny-btn"
                 data-testid="nav-snap-toggle"
                 onClick={onToggleSnapSide}
-                title={snapSide === "right" ? "整组导航条吸附到左侧" : "整组导航条吸附到右侧"}
+                title={snapSide === "right" ? __t("k0502") : __t("k0503")}
               >
                 ⇄
               </button>
@@ -148,7 +150,7 @@ export const CoupledNavPair: React.FC<CoupledNavPairProps> = React.memo(
                 onClick={() =>
                   onChangeDshDock(dshDock === "attached" ? "collapsed" : "attached")
                 }
-                title={dshDock === "attached" ? "收起轨迹缩略带" : "展开轨迹缩略带"}
+                title={dshDock === "attached" ? __t("k0504") : __t("k0505")}
               >
                 ▤
               </button>
@@ -186,15 +188,15 @@ export const CoupledNavPair: React.FC<CoupledNavPairProps> = React.memo(
             <div className="dsh-attached" data-testid="dsh-attached">
               <div className="dsh-mini-head">
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <span>轨迹带</span>
+                  <span>{__t("k0506")}</span>
                   <button
                     type="button"
                     className="micro-btn"
                     style={{ height: 16, fontSize: 10, padding: "0 3px" }}
                     onClick={() => onChangeDshDock("top")}
-                    title="放到顶部横向展示"
+                    title={__t("k0507")}
                   >
-                    置顶
+                    {__t("k0508")}
                   </button>
                 </div>
                 <div className="dsh-mode-row">
@@ -203,14 +205,14 @@ export const CoupledNavPair: React.FC<CoupledNavPairProps> = React.memo(
                     className={dshScale === "sequence" ? "active" : ""}
                     onClick={() => onChangeDshScale("sequence")}
                   >
-                    等宽
+                    {__t("k0509")}
                   </button>
                   <button
                     type="button"
                     className={dshScale === "duration" ? "active" : ""}
                     onClick={() => onChangeDshScale("duration")}
                   >
-                    耗时
+                    {__t("k0510")}
                   </button>
                 </div>
               </div>
@@ -253,7 +255,7 @@ export const CoupledNavPair: React.FC<CoupledNavPairProps> = React.memo(
                   style={{ height: 20, fontSize: 10 }}
                   onClick={() => onSetRangeFilter(null)}
                 >
-                  清除区间
+                  {__t("k0511")}
                 </button>
               )}
             </div>
@@ -292,6 +294,7 @@ export const TopDshDock: React.FC<TopDshDockProps> = React.memo(
     onChangeDshDock,
     onJumpTurn,
   }) => {
+  const { t: __t } = useI18n();
     const segments = useMemo(
       () => computeDshSegments(turnOutline, dshScale),
       [turnOutline, dshScale],
@@ -301,7 +304,7 @@ export const TopDshDock: React.FC<TopDshDockProps> = React.memo(
       <div className="dsh-top-dock" data-testid="dsh-top-dock">
         <div className="dsh-h-bar">
           <span style={{ fontSize: 11, color: "var(--text-3)", whiteSpace: "nowrap" }}>
-            轨迹带
+            {__t("k0506")}
           </span>
           <div className="dsh-h-track">
             {segments.map(({ entry, size, color }) => (
@@ -319,28 +322,28 @@ export const TopDshDock: React.FC<TopDshDockProps> = React.memo(
             className={`filter-chip${dshScale === "sequence" ? " active" : ""}`}
             onClick={() => onChangeDshScale("sequence")}
           >
-            等宽
+            {__t("k0509")}
           </button>
           <button
             type="button"
             className={`filter-chip${dshScale === "duration" ? " active" : ""}`}
             onClick={() => onChangeDshScale("duration")}
           >
-            耗时
+            {__t("k0510")}
           </button>
           <button
             type="button"
             className="micro-btn"
             onClick={() => onChangeDshDock("attached")}
           >
-            贴回导航条
+            {__t("k0512")}
           </button>
           <button
             type="button"
             className="micro-btn"
             onClick={() => onChangeDshDock("collapsed")}
           >
-            收起
+            {__t("k0513")}
           </button>
         </div>
       </div>

@@ -1,3 +1,4 @@
+import { useI18n } from "./i18n/index.js";
 import { useSelectionPreview } from "./utils/useSelectionPreview.js";
 import { RoundMenu, useReadingRounds } from "./components/ReadingRounds.js";
 import { usePdfSource } from "./utils/usePdfSource.js";
@@ -136,6 +137,7 @@ interface StageCodePopState {
 }
 
 export const App: React.FC = () => {
+  const { t: __t } = useI18n();
   // ---- Layout & Display Modes (persisted lightly in localStorage) ----
   const [left1Folded, setLeft1Folded] = useState(false);
   const [left1Width, setLeft1Width] = useState(232);
@@ -717,7 +719,7 @@ export const App: React.FC = () => {
           }
         }
       } catch (err) {
-        showToast(err instanceof Error ? err.message : "加载工作区失败", true);
+        showToast(err instanceof Error ? err.message : __t("k0001"), true);
       }
     })();
     return () => {
@@ -811,7 +813,7 @@ export const App: React.FC = () => {
       try {
         await loadFullSource(activeSlug, sourceId);
       } catch (err) {
-        showToast(err instanceof Error ? err.message : "打开轨迹失败", true);
+        showToast(err instanceof Error ? err.message : __t("k0002"), true);
       }
     },
     [activeSlug, activeSourceId, loadFullSource, showToast],
@@ -825,9 +827,9 @@ export const App: React.FC = () => {
         const list = await api.listProjects();
         setProjects(list);
         await handleSelectProject(created.slug);
-        showToast(`已创建项目「${created.name}」`);
+        showToast(__t("k0003", { v0: created.name }));
       } catch (err) {
-        showToast(err instanceof Error ? err.message : "创建项目失败", true);
+        showToast(err instanceof Error ? err.message : __t("k0004"), true);
       }
     },
     [handleSelectProject, showToast],
@@ -916,14 +918,14 @@ export const App: React.FC = () => {
             }
           }
           if (okCount === 0) {
-            showToast(errs[0] || "未能识别拖入的文件格式", true);
+            showToast(errs[0] || __t("k0005"), true);
             return;
           }
           await handleImportedDone(
             lastId,
             okCount === 1
-              ? `已导入并关联原路径：${lastTitle}`
-              : `已导入并关联原路径：${okCount} 个文件`,
+              ? __t("k0006", { v0: lastTitle })
+              : __t("k0007", { v0: okCount }),
           );
           return;
         }
@@ -935,18 +937,18 @@ export const App: React.FC = () => {
           archive_raw: archiveRaw,
         });
         if (res.imported.length === 0) {
-          showToast(res.errors[0]?.error || "未能识别拖入的文件格式", true);
+          showToast(res.errors[0]?.error || __t("k0005"), true);
           return;
         }
         const last = res.imported[res.imported.length - 1];
         await handleImportedDone(
           last.meta.source_id,
           res.imported.length === 1
-            ? `已导入：${last.meta.title}`
-            : `已导入 ${res.imported.length} 个文件`,
+            ? __t("k0008", { v0: last.meta.title })
+            : __t("k0009", { v0: res.imported.length }),
         );
       } catch (err) {
-        showToast(err instanceof Error ? err.message : "拖入导入失败", true);
+        showToast(err instanceof Error ? err.message : __t("k0010"), true);
       }
     },
     [activeSlug, importDialogOpen, projects, handleImportedDone, showToast],
@@ -967,9 +969,9 @@ export const App: React.FC = () => {
           document.execCommand("copy");
           document.body.removeChild(ta);
         }
-        showToast(`已复制${label}给外部代理`);
+        showToast(__t("k0011", { v0: label }));
       } catch {
-        showToast("复制失败，请检查浏览器剪贴板权限", true);
+        showToast(__t("k0012"), true);
       }
     },
     [showToast],
@@ -978,7 +980,7 @@ export const App: React.FC = () => {
   const handleCopySourceRef = useCallback(() => {
     if (!activeSlug || !sourceMeta) return;
     const text = `Alt Review context: project=${activeSlug}, source=${sourceMeta.source_id} ("${sourceMeta.title}"), turns=1..${sourceMeta.turn_count}\nUse the alt-review CLI/skill to inspect this Source and its current Codings.`;
-    void copyTextToClipboard(text, "轨迹定位");
+    void copyTextToClipboard(text, __t("k0013"));
   }, [activeSlug, sourceMeta, copyTextToClipboard]);
 
   const handleCopyTurnRef = useCallback(
@@ -987,7 +989,7 @@ export const App: React.FC = () => {
       const firstId = turn.blocks[0].block_id;
       const lastId = turn.blocks[turn.blocks.length - 1].block_id;
       const text = `Alt Review context: project=${activeSlug}, source=${sourceMeta.source_id} ("${sourceMeta.title}"), turns=${turn.turn_idx} (blocks ${firstId}..${lastId})\nUse \`alt-review show ${sourceMeta.source_id} --turns ${turn.turn_idx} --project ${activeSlug}\` to read this turn.`;
-      void copyTextToClipboard(text, `轮次 #${turn.turn_idx} 定位`);
+      void copyTextToClipboard(text, __t("k0014", { v0: turn.turn_idx }));
     },
     [activeSlug, sourceMeta, copyTextToClipboard],
   );
@@ -999,7 +1001,7 @@ export const App: React.FC = () => {
       const targetDesc = describeQuotationTarget(item.quotation.target, blockToTurn);
       const memoPart = item.coding.memo ? `, memo=${JSON.stringify(item.coding.memo)}` : "";
       const text = `Alt Review context: project=${activeSlug}, source=${sourceMeta.source_id} ("${sourceMeta.title}"), quotation=${item.quotation.quotation_id} (${targetDesc}), codes=[${codeNames.join(", ")}]${memoPart}`;
-      void copyTextToClipboard(text, "片段与编码定位");
+      void copyTextToClipboard(text, __t("k0015"));
     },
     [activeSlug, sourceMeta, codeMap, blockToTurn, copyTextToClipboard],
   );
@@ -1011,7 +1013,7 @@ export const App: React.FC = () => {
         const res = await api.getWorkingDoc(slug);
         setWorkingDocState(res);
       } catch (err) {
-        showToast(err instanceof Error ? err.message : "读取工作文档失败", true);
+        showToast(err instanceof Error ? err.message : __t("k0016"), true);
       } finally {
         setWorkingDocLoading(false);
       }
@@ -1033,25 +1035,25 @@ export const App: React.FC = () => {
           : desktop.openPath;
         const result = await open?.(localPath);
         if (result?.ok) {
-          if ("revealedOnly" in result && result.revealedOnly) showToast("已在文件管理器中定位源文件");
+          if ("revealedOnly" in result && result.revealedOnly) showToast(__t("k0017"));
           return;
         }
         localError = result?.error;
       }
       if (!ref?.archived_path) {
-        throw new Error(localError ?? (localPath ? "请在桌面版打开源文件" : "这份材料没有可打开的源文件"));
+        throw new Error(localError ?? (localPath ? __t("k0018") : __t("k0019")));
       }
       const response = await fetch(api.sourceOriginalUrl(activeSlug, sourceId));
-      if (!response.ok) throw new Error(localError ?? "无法读取归档原件");
+      if (!response.ok) throw new Error(localError ?? __t("k0020"));
       const url = URL.createObjectURL(await response.blob());
       const link = document.createElement("a");
       link.href = url;
       link.download = (localPath ?? ref.archived_path).split(/[\\/]/).at(-1) || meta.title;
       link.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-      showToast("已下载归档原件");
+      showToast(__t("k0021"));
     } catch (error) {
-      showToast(error instanceof Error ? error.message : "无法打开源文件", true);
+      showToast(error instanceof Error ? error.message : __t("k0022"), true);
     }
   }, [activeSlug, showToast]);
 
@@ -1074,9 +1076,9 @@ export const App: React.FC = () => {
         });
         setProjects((prev) => prev.map((p) => (p.slug === updated.slug ? updated : p)));
         await loadWorkingDoc(activeSlug);
-        showToast("已保存项目工作文档与原件库配置");
+        showToast(__t("k0023"));
       } catch (err) {
-        showToast(err instanceof Error ? err.message : "保存项目配置失败", true);
+        showToast(err instanceof Error ? err.message : __t("k0024"), true);
       }
     },
     [activeSlug, loadWorkingDoc, showToast],
@@ -1090,7 +1092,7 @@ export const App: React.FC = () => {
         setSourceMeta(next);
         await refreshLight(activeSlug, activeSourceId);
       } catch (err) {
-        showToast(err instanceof Error ? err.message : "更新轨迹状态失败", true);
+        showToast(err instanceof Error ? err.message : __t("k0025"), true);
       }
     },
     [activeSlug, activeSourceId, refreshLight, showToast],
@@ -1108,9 +1110,9 @@ export const App: React.FC = () => {
           setSourceMeta(next);
         }
         await refreshLight(activeSlug, activeSourceId);
-        showToast(trimmed ? `已移入分组「${trimmed}」` : "已移出分组");
+        showToast(trimmed ? __t("k0026", { v0: trimmed }) : __t("k0027"));
       } catch (err) {
-        showToast(err instanceof Error ? err.message : "更新分组失败", true);
+        showToast(err instanceof Error ? err.message : __t("k0028"), true);
       }
     },
     [activeSlug, activeSourceId, refreshLight, showToast],
@@ -1138,7 +1140,7 @@ export const App: React.FC = () => {
         const full = await api.getFullBlock(activeSlug, activeSourceId, blockId);
         setFullBlockCache((prev) => ({ ...prev, [blockId]: full.content }));
       } catch (err) {
-        showToast(err instanceof Error ? err.message : "读取完整块失败", true);
+        showToast(err instanceof Error ? err.message : __t("k0029"), true);
       } finally {
         setLoadingBlockIds((prev) => {
           const next = new Set(prev);
@@ -1175,7 +1177,7 @@ export const App: React.FC = () => {
         await api.addCode(activeSlug, payload);
         await refreshLight(activeSlug, activeSourceId);
       } catch (err) {
-        showToast(err instanceof Error ? err.message : "新建编码失败", true);
+        showToast(err instanceof Error ? err.message : __t("k0030"), true);
       }
     },
     [activeSlug, activeSourceId, refreshLight, showToast],
@@ -1183,7 +1185,7 @@ export const App: React.FC = () => {
 
   const handleQuickAddCode = useCallback(
     async (name: string): Promise<CodeNode> => {
-      if (!activeSlug) throw new Error("未选择项目");
+      if (!activeSlug) throw new Error(__t("k0031"));
       const created = await api.addCode(activeSlug, {
         name,
         color: MUTED_CODE_COLORS[codes.length % MUTED_CODE_COLORS.length],
@@ -1213,7 +1215,7 @@ export const App: React.FC = () => {
         await api.patchCode(activeSlug, codeId, payload);
         await refreshLight(activeSlug, activeSourceId);
       } catch (err) {
-        showToast(err instanceof Error ? err.message : "更新编码失败", true);
+        showToast(err instanceof Error ? err.message : __t("k0032"), true);
       }
     },
     [activeSlug, activeSourceId, refreshLight, showToast],
@@ -1232,9 +1234,9 @@ export const App: React.FC = () => {
       a.click();
       a.remove();
       URL.revokeObjectURL(url);
-      showToast(`已导出 REFI-QDA 编码本：${filename}`);
+      showToast(__t("k0033", { v0: filename }));
     } catch (err) {
-      showToast(err instanceof Error ? err.message : "导出编码本失败", true);
+      showToast(err instanceof Error ? err.message : __t("k0034"), true);
     }
   }, [activeSlug, showToast]);
 
@@ -1244,9 +1246,9 @@ export const App: React.FC = () => {
       try {
         await api.moveCode(activeSlug, codeId, newParentId);
         await refreshLight(activeSlug, activeSourceId);
-        showToast("已调整编码层级");
+        showToast(__t("k0035"));
       } catch (err) {
-        showToast(err instanceof Error ? err.message : "移动编码失败", true);
+        showToast(err instanceof Error ? err.message : __t("k0036"), true);
       }
     },
     [activeSlug, activeSourceId, refreshLight, showToast],
@@ -1270,7 +1272,7 @@ export const App: React.FC = () => {
         }
       }
       if (descendants.length === 0) {
-        showToast("当前编码下暂无子编码");
+        showToast(__t("k0037"));
         return;
       }
       const prevColors = descendants.map((d) => ({ code_id: d.code_id, color: d.color }));
@@ -1281,7 +1283,7 @@ export const App: React.FC = () => {
           }
         }
         pushUndo({
-          label: `子编码颜色同步 (${descendants.length} 个)`,
+          label: __t("k0038", { v0: descendants.length }),
           undo: async () => {
             for (const item of prevColors) {
               await api.patchCode(slug, item.code_id, { color: item.color });
@@ -1290,9 +1292,9 @@ export const App: React.FC = () => {
           },
         });
         await refreshLight(slug, activeSourceId);
-        showToast(`已将 ${descendants.length} 个子编码同步为同色（按 u 可撤销）`);
+        showToast(__t("k0039", { v0: descendants.length }));
       } catch (err) {
-        showToast(err instanceof Error ? err.message : "同步子编码颜色失败", true);
+        showToast(err instanceof Error ? err.message : __t("k0040"), true);
       }
     },
     [activeSlug, activeSourceId, codes, pushUndo, refreshLight, showToast],
@@ -1311,16 +1313,16 @@ export const App: React.FC = () => {
         if (filterCodeId === fromCodeId) setFilterCodeId(toCodeId);
         if (inspectedCodeId === fromCodeId) setInspectedCodeId(toCodeId);
         pushUndo({
-          label: "合并编码",
+          label: __t("k0041"),
           undo: async () => {
             await api.undoCodebookOp(slug, res.op_id);
             await refreshLight(slug, activeSourceId);
           },
         });
         await refreshLight(slug, activeSourceId);
-        showToast(`已合并编码（迁移 ${res.migrated_codings} 条批注，可按 u 或点「撤销」回滚）`);
+        showToast(__t("k0042", { v0: res.migrated_codings }));
       } catch (err) {
-        showToast(err instanceof Error ? err.message : "合并编码失败", true);
+        showToast(err instanceof Error ? err.message : __t("k0043"), true);
       }
     },
     [activeSlug, activeSourceId, filterCodeId, inspectedCodeId, pushUndo, refreshLight, showToast],
@@ -1337,10 +1339,10 @@ export const App: React.FC = () => {
           rationale,
         });
         await refreshLight(activeSlug, activeSourceId);
-        const roleTxt = role === "typical" ? "典型正例" : role === "atypical" ? "非典型正例" : "边界反例";
-        showToast(`已加入代表案例（${roleTxt}）`);
+        const roleTxt = role === "typical" ? __t("k0044") : role === "atypical" ? __t("k0045") : __t("k0046");
+        showToast(__t("k0047", { v0: roleTxt }));
       } catch (err) {
-        showToast(err instanceof Error ? err.message : "标记代表案例失败", true);
+        showToast(err instanceof Error ? err.message : __t("k0048"), true);
       }
     },
     [activeSlug, activeSourceId, refreshLight, showToast],
@@ -1356,9 +1358,9 @@ export const App: React.FC = () => {
           as_children: asChildren,
         });
         await refreshLight(activeSlug, activeSourceId);
-        showToast("已拆分编码，并保留原编码供整理");
+        showToast(__t("k0049"));
       } catch (err) {
-        showToast(err instanceof Error ? err.message : "拆分编码失败", true);
+        showToast(err instanceof Error ? err.message : __t("k0050"), true);
       }
     },
     [activeSlug, activeSourceId, refreshLight, showToast],
@@ -1372,7 +1374,7 @@ export const App: React.FC = () => {
       try {
         await api.trashSource(slug, source.source_id);
         pushUndo({
-          label: `移入回收站：${source.title}`,
+          label: __t("k0051", { v0: source.title }),
           undo: async () => {
             await api.restoreSource(slug, source.source_id);
             await loadProjectMeta(slug);
@@ -1395,9 +1397,9 @@ export const App: React.FC = () => {
             setStaging([]);
           }
         }
-        showToast(`已将「${source.title}」移入回收站（可随时恢复）`);
+        showToast(__t("k0052", { v0: source.title }));
       } catch (err) {
-        showToast(err instanceof Error ? err.message : "移入回收站失败", true);
+        showToast(err instanceof Error ? err.message : __t("k0053"), true);
       }
     },
     [activeSlug, activeSourceId, loadProjectMeta, loadFullSource, pushUndo, showToast],
@@ -1517,7 +1519,7 @@ export const App: React.FC = () => {
         const slug = activeSlug;
         const srcId = targetSrcId;
         pushUndo({
-          label: prevForUndo ? "更新批注" : "新增批注",
+          label: prevForUndo ? __t("k0054") : __t("k0055"),
           undo: async () => {
             if (prevForUndo) {
               await api.upsertCoding(slug, {
@@ -1539,7 +1541,7 @@ export const App: React.FC = () => {
         await refreshLight(activeSlug, activeSourceId);
         return true;
       } catch (err) {
-        showToast(err instanceof Error ? err.message : "保存批注失败", true);
+        showToast(err instanceof Error ? err.message : __t("k0056"), true);
         return false;
       }
     },
@@ -1564,7 +1566,7 @@ export const App: React.FC = () => {
         const slug = activeSlug;
         const srcId = activeSourceId;
         pushUndo({
-          label: "修改批注",
+          label: __t("k0057"),
           undo: async () => {
             await api.upsertCoding(slug, {
               source_id: srcId,
@@ -1578,7 +1580,7 @@ export const App: React.FC = () => {
         });
         await refreshLight(activeSlug, activeSourceId);
       } catch (err) {
-        showToast(err instanceof Error ? err.message : "更新批注失败", true);
+        showToast(err instanceof Error ? err.message : __t("k0058"), true);
       }
     },
     [activeSlug, activeSourceId, pushUndo, refreshLight, showToast],
@@ -1594,7 +1596,7 @@ export const App: React.FC = () => {
         const slug = activeSlug;
         const srcId = activeSourceId;
         pushUndo({
-          label: "删除批注",
+          label: __t("k0059"),
           undo: async () => {
             await api.restoreCoding(slug, {
               coding: deleted,
@@ -1608,7 +1610,7 @@ export const App: React.FC = () => {
         }
         await refreshLight(activeSlug, activeSourceId);
       } catch (err) {
-        showToast(err instanceof Error ? err.message : "删除批注失败", true);
+        showToast(err instanceof Error ? err.message : __t("k0060"), true);
       }
     },
     [activeSlug, activeSourceId, codings, quotationMap, activeQuotationId, pushUndo, refreshLight, showToast],
@@ -1658,7 +1660,7 @@ export const App: React.FC = () => {
       if (!activeSlug || !activeSourceId) return;
       const targetCode = codeMap.get(codeId);
       if (targetCode?.is_codable === false) {
-        showToast(`「${targetCode.name}」是仅分类节点，不能直接贴码（可在编辑中开启直接贴码）`, true);
+        showToast(__t("k0061", { v0: targetCode.name }), true);
         return;
       }
       // If text is currently selected in the reader, apply directly to that selection!
@@ -1673,7 +1675,7 @@ export const App: React.FC = () => {
         if (activeAnn) {
           const codeName = codeMap.get(codeId)?.name ?? codeId;
           if (activeAnn.coding.code_ids.includes(codeId)) {
-            showToast(`当前选中片段已有「${codeName}」`);
+            showToast(__t("k0062", { v0: codeName }));
             return;
           }
           await handleUpsertCoding(
@@ -1682,12 +1684,12 @@ export const App: React.FC = () => {
             [...activeAnn.coding.code_ids, codeId],
             activeAnn.coding.memo,
           );
-          showToast(`已将「${codeName}」追加到当前选中片段`);
+          showToast(__t("k0063", { v0: codeName }));
           return;
         }
       }
       if (structuredPdf) {
-        showToast("请先划选文字、框选区域或点击高亮。整页编码请用右栏的「+ 编码」。");
+        showToast(__t("k0064"));
         return;
       }
       if (!focusedTurnTarget) return;
@@ -1730,7 +1732,7 @@ export const App: React.FC = () => {
         const slug = activeSlug;
         const srcId = activeSourceId;
         pushUndo({
-          label: action === "dismiss" ? "拒为噪音" : action === "reassign" ? "改判 AI 建议" : "采纳 AI 建议",
+          label: action === "dismiss" ? __t("k0065") : action === "reassign" ? __t("k0066") : __t("k0067"),
           undo: async () => {
             // Snapshot retraction already restores both evidence and Coding in the server transaction.
             if (!res.event.snapshot_edit) {
@@ -1743,7 +1745,7 @@ export const App: React.FC = () => {
         });
         await refreshLight(activeSlug, activeSourceId);
       } catch (err) {
-        showToast(err instanceof Error ? err.message : "审校操作失败", true);
+        showToast(err instanceof Error ? err.message : __t("k0068"), true);
       }
     },
     [activeSlug, activeSourceId, pushUndo, refreshLight, showToast],
@@ -1796,7 +1798,7 @@ export const App: React.FC = () => {
         });
         decided += 1;
       }
-      showToast(`已批量处理 ${decided} 条建议`);
+      showToast(__t("k0069", { v0: decided }));
     },
     [executeStagingDecision, showToast],
   );
@@ -1806,7 +1808,7 @@ export const App: React.FC = () => {
       for (const item of items) {
         await executeStagingDecision(item, "dismiss");
       }
-      showToast(`已批量拒为噪音 ${items.length} 条`);
+      showToast(__t("k0070", { v0: items.length }));
     },
     [executeStagingDecision, showToast],
   );
@@ -1819,7 +1821,7 @@ export const App: React.FC = () => {
         await api.addCriterion(activeSlug, payload);
         await refreshLight(activeSlug, activeSourceId);
       } catch (err) {
-        showToast(err instanceof Error ? err.message : "新建标准失败", true);
+        showToast(err instanceof Error ? err.message : __t("k0071"), true);
       }
     },
     [activeSlug, activeSourceId, refreshLight, showToast],
@@ -1835,7 +1837,7 @@ export const App: React.FC = () => {
         await api.patchCriterion(activeSlug, criterionId, payload);
         await refreshLight(activeSlug, activeSourceId);
       } catch (err) {
-        showToast(err instanceof Error ? err.message : "更新标准失败", true);
+        showToast(err instanceof Error ? err.message : __t("k0072"), true);
       }
     },
     [activeSlug, activeSourceId, refreshLight, showToast],
@@ -1848,7 +1850,7 @@ export const App: React.FC = () => {
         await api.deleteCriterion(activeSlug, criterionId);
         await refreshLight(activeSlug, activeSourceId);
       } catch (err) {
-        showToast(err instanceof Error ? err.message : "删除标准失败", true);
+        showToast(err instanceof Error ? err.message : __t("k0073"), true);
       }
     },
     [activeSlug, activeSourceId, refreshLight, showToast],
@@ -1864,7 +1866,7 @@ export const App: React.FC = () => {
         });
         await refreshLight(activeSlug, activeSourceId);
       } catch (err) {
-        showToast(err instanceof Error ? err.message : "打分失败", true);
+        showToast(err instanceof Error ? err.message : __t("k0074"), true);
       }
     },
     [activeSlug, activeSourceId, refreshLight, showToast],
@@ -1877,9 +1879,9 @@ export const App: React.FC = () => {
     setUndoStack((prev) => prev.slice(0, -1));
     try {
       await last.undo();
-      showToast(`已撤销：${last.label}`);
+      showToast(__t("k0075", { v0: last.label }));
     } catch (err) {
-      showToast(err instanceof Error ? err.message : "撤销失败", true);
+      showToast(err instanceof Error ? err.message : __t("k0076"), true);
     }
   }, [undoStack, showToast]);
 
@@ -1896,7 +1898,7 @@ export const App: React.FC = () => {
         setSnapshots(list);
         setSnapshotPopRect(rect);
       } catch (err) {
-        showToast(err instanceof Error ? err.message : "读取快照列表失败", true);
+        showToast(err instanceof Error ? err.message : __t("k0077"), true);
       }
     },
     [activeSlug, snapshotPopRect, showToast],
@@ -1908,16 +1910,16 @@ export const App: React.FC = () => {
     try {
       const res = await api.forkUpgradePdfSource(activeSlug, activeSourceId);
       if (res.action === "unchanged") {
-        showToast("当前 PDF 已是最新版 band-v2 读序");
+        showToast(__t("k0078"));
       } else {
         await loadProjectMeta(activeSlug);
         await loadFullSource(activeSlug, res.meta.source_id);
         const m = res.migration;
-        const warn = m && m.unmatched_quotations > 0 ? `，${m.unmatched_quotations} 条需核对` : "";
-        showToast(`已升级为 band-v2 读序并迁移 ${m?.migrated_codings ?? 0} 条编码${warn}（已保存回滚快照）`);
+        const warn = m && m.unmatched_quotations > 0 ? __t("k0079", { v0: m.unmatched_quotations }) : "";
+        showToast(__t("k0080", { v0: m?.migrated_codings ?? 0, v1: warn }));
       }
     } catch (err) {
-      showToast(err instanceof Error ? err.message : "升级 PDF 读序失败", true);
+      showToast(err instanceof Error ? err.message : __t("k0081"), true);
     } finally {
       setUpgradingPdf(false);
     }
@@ -1933,7 +1935,7 @@ export const App: React.FC = () => {
         const updated = await api.updateQuotationTarget(slug, quotationId, nextTarget, prevQuotation);
         if (prevQuotation) {
           pushUndo({
-            label: "调整 PDF 区域边界",
+            label: __t("k0082"),
             undo: async () => {
               await api.updateQuotationTarget(slug, quotationId, prevQuotation.target, updated, prevQuotation);
               await refreshLight(slug, srcId);
@@ -1941,9 +1943,9 @@ export const App: React.FC = () => {
           });
         }
         await refreshLight(slug, srcId);
-        showToast("已更新区域框选边界（按 u 可撤销）");
+        showToast(__t("k0083"));
       } catch (err) {
-        showToast(err instanceof Error ? err.message : "更新区域边界失败", true);
+        showToast(err instanceof Error ? err.message : __t("k0084"), true);
       }
     },
     [activeSlug, activeSourceId, quotationMap, pushUndo, refreshLight, showToast],
@@ -2049,19 +2051,19 @@ export const App: React.FC = () => {
         // A Memo or Exemplar can keep a highlight alive after its last Coding was removed.
         const quote = quotationMap.get(quotationId);
         if (!quote) return;
-        if (mode === "remove") showToast(`该片段未包含「${codeName}」`);
+        if (mode === "remove") showToast(__t("k0085", { v0: codeName }));
         else await handleUpsertCoding(quote.target, quotationId, [codeId], "");
         return;
       }
       let nextIds: string[];
       if (mode === "remove") {
         if (!existing.code_ids.includes(codeId)) {
-          showToast(`该片段未包含「${codeName}」`);
+          showToast(__t("k0085", { v0: codeName }));
           return;
         }
         nextIds = existing.code_ids.filter((id) => id !== codeId);
         await handleUpdateCodingInline(existing, { code_ids: nextIds });
-        showToast(`已从片段移除编码「${codeName}」`);
+        showToast(__t("k0086", { v0: codeName }));
         return;
       }
       if (mode === "replace") {
@@ -2073,11 +2075,11 @@ export const App: React.FC = () => {
             nextIds.length === existing.code_ids.length &&
             nextIds.every((id, i) => id === existing.code_ids[i])
           ) {
-            showToast(`该位置已是「${codeName}」`);
+            showToast(__t("k0087", { v0: codeName }));
             return;
           }
           await handleUpdateCodingInline(existing, { code_ids: nextIds });
-          showToast(`已将「${oldName}」替换为「${codeName}」`);
+          showToast(__t("k0088", { v0: oldName, v1: codeName }));
           return;
         }
         nextIds = [codeId];
@@ -2090,11 +2092,11 @@ export const App: React.FC = () => {
         nextIds.length === existing.code_ids.length &&
         nextIds.every((id, i) => id === existing.code_ids[i])
       ) {
-        showToast(`该片段已包含「${codeName}」`);
+        showToast(__t("k0089", { v0: codeName }));
         return;
       }
       await handleUpdateCodingInline(existing, { code_ids: nextIds });
-      showToast(mode === "replace" ? `已将片段编码替换为「${codeName}」` : `已为片段追加编码「${codeName}」`);
+      showToast(mode === "replace" ? __t("k0090", { v0: codeName }) : __t("k0091", { v0: codeName }));
     },
     [codingByQuotation, quotationMap, codeMap, handleUpsertCoding, handleUpdateCodingInline, showToast],
   );
@@ -2147,7 +2149,7 @@ export const App: React.FC = () => {
       setPendingSelection(null);
       setCodePicker(null);
       setOverlapPop(null);
-      showToast("重框边界模式：请在原文中重新划选目标文字");
+      showToast(__t("k0092"));
     },
     [showToast],
   );
@@ -2159,16 +2161,16 @@ export const App: React.FC = () => {
       try {
         const res = await api.splitQuotation(slug, quotationId, input);
         pushUndo({
-          label: "拆分片段",
+          label: __t("k0093"),
           undo: async () => {
             await api.undoSplitQuotation(slug, res.undo_record.quotation.quotation_id, res.undo_record);
             await refreshLight(slug, activeSourceId);
           },
         });
         await refreshLight(slug, activeSourceId);
-        showToast("已拆分为两段独立片段（按 u 可撤销）");
+        showToast(__t("k0094"));
       } catch (err) {
-        showToast(`拆分片段失败：${err instanceof Error ? err.message : String(err)}`, true);
+        showToast(__t("k0095", { v0: err instanceof Error ? err.message : String(err) }), true);
         throw err;
       }
     },
@@ -2198,15 +2200,15 @@ export const App: React.FC = () => {
       }
       setChangedSourcePaths(next);
       if (res.sources.some(s=>s.status === "inaccessible") && !updated.length) {
-        showToast("部分原件不可用，其余文件没有变化");
+        showToast(__t("k0096"));
       } else if (updated.length === 0) {
-        showToast(`已检查 ${res.sources.length} 份文件，均与原件一致`);
+        showToast(__t("k0097", { v0: res.sources.length }));
       } else {
-        showToast(`发现 ${updated.length} 份文件的原件有更新（点击列表中的「有更新」同步）`);
+        showToast(__t("k0098", { v0: updated.length }));
       }
     } catch (err) {
       if (activeSlugRef.current === reqSlug) {
-        showToast(`检查更新失败：${err instanceof Error ? err.message : String(err)}`, true);
+        showToast(__t("k0099", { v0: err instanceof Error ? err.message : String(err) }), true);
       }
     } finally {
       setCheckingBatchUpdates(false);
@@ -2231,11 +2233,11 @@ export const App: React.FC = () => {
           return next;
         });
         if (res.action === "appended") {
-          showToast(`已为「${src.title}」追加 ${res.added_blocks ?? 0} 个新块`);
+          showToast(__t("k0100", { v0: src.title, v1: res.added_blocks ?? 0 }));
           if (activeSourceId === src.source_id) await loadFullSource(activeSlug, src.source_id);
           else await refreshLight(activeSlug, activeSourceId);
         } else {
-          showToast(`「${src.title}」已是最新`);
+          showToast(__t("k0101", { v0: src.title }));
         }
       } catch (err) {
         if (isImportConflictError(err)) {
@@ -2250,7 +2252,7 @@ export const App: React.FC = () => {
             details: err.details ?? {},
           });
         } else {
-          showToast(`同步失败：${err instanceof Error ? err.message : String(err)}`, true);
+          showToast(__t("k0102", { v0: err instanceof Error ? err.message : String(err) }), true);
         }
       }
     },
@@ -2268,7 +2270,7 @@ export const App: React.FC = () => {
         const applied = await api.updateQuotationTarget(slug, quotationId, newTarget, prevQuote);
         if (prevTarget) {
           pushUndo({
-            label: "拖拽调整高亮边界",
+            label: __t("k0103"),
             undo: async () => {
               await api.updateQuotationTarget(slug, quotationId, prevTarget, applied, prevQuote);
               await refreshLight(slug, srcId);
@@ -2277,9 +2279,9 @@ export const App: React.FC = () => {
         }
         setActiveQuotationId(quotationId);
         await refreshLight(slug, srcId);
-        showToast("已调整高亮边界（按 u 可撤销）");
+        showToast(__t("k0104"));
       } catch (err) {
-        showToast(err instanceof Error ? err.message : "调整高亮边界失败", true);
+        showToast(err instanceof Error ? err.message : __t("k0105"), true);
       }
     },
     [activeSlug, activeSourceId, quotationMap, pushUndo, refreshLight, showToast],
@@ -2296,7 +2298,7 @@ export const App: React.FC = () => {
       const applied = await api.updateQuotationTarget(slug, qid, pendingSelection.target, prevQuote);
       if (prevTarget) {
         pushUndo({
-          label: "重框片段边界",
+          label: __t("k0106"),
           undo: async () => {
             await api.updateQuotationTarget(slug, qid, prevTarget, applied, prevQuote);
             await refreshLight(slug, srcId);
@@ -2308,9 +2310,9 @@ export const App: React.FC = () => {
       window.getSelection()?.removeAllRanges();
       setActiveQuotationId(qid);
       await refreshLight(slug, srcId);
-      showToast("已更新片段边界，原编码与引用 ID 保持不变");
+      showToast(__t("k0107"));
     } catch (err) {
-      showToast(err instanceof Error ? err.message : "更新边界失败", true);
+      showToast(err instanceof Error ? err.message : __t("k0108"), true);
     }
   }, [activeSlug, activeSourceId, trimmingQuotationId, pendingSelection, quotationMap, pushUndo, refreshLight, showToast]);
 
@@ -2326,7 +2328,7 @@ export const App: React.FC = () => {
             title: `${code.name} — Code Memo`,
             scope: "code",
             code_id: code.code_id,
-            markdown: `## 过程思考与边界疑惑\n\n`,
+            markdown: __t("k0109"),
           });
           setActiveMemoId(created.memo_id);
           await refreshLight(activeSlug, activeSourceId);
@@ -2334,7 +2336,7 @@ export const App: React.FC = () => {
         setRightTab("memo");
         setRightFolded(false);
       } catch (err) {
-        showToast(err instanceof Error ? err.message : "打开 Code Memo 失败", true);
+        showToast(err instanceof Error ? err.message : __t("k0110"), true);
       }
     },
     [activeSlug, activeSourceId, refreshLight, showToast],
@@ -2351,18 +2353,18 @@ export const App: React.FC = () => {
       if (change?.status === "updated" && path) {
         setChangedSourcePaths(prev => new Map(prev).set(sourceMeta.source_id, path));
         showToast(change.change === "append" && change.new_turns
-          ? `新增 ${change.new_turns} 轮，点击「有更新」同步`
-          : "原件已变化，点击「有更新」查看");
+          ? __t("k0111", { v0: change.new_turns })
+          : __t("k0112"));
       } else if (change?.status === "unchanged") {
         setChangedSourcePaths(prev => {
           const next = new Map(prev);
           next.delete(sourceMeta.source_id);
           return next;
         });
-        showToast("已是最新");
-      } else showToast(change?.reason || "原件不可用", true);
+        showToast(__t("k0113"));
+      } else showToast(change?.reason || __t("k0114"), true);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : "检查更新失败", true);
+      showToast(err instanceof Error ? err.message : __t("k0115"), true);
     } finally {
       setCheckingUpdate(false);
     }
@@ -2378,16 +2380,16 @@ export const App: React.FC = () => {
       setDataVersion((v) => v + 1);
       const m = res.migration;
       if (m) {
-        const multiNote = m.migrated_multi_span > 0 ? `（含 ${m.migrated_multi_span} 条跨段）` : "";
-        const warnNote = m.unmatched_quotations > 0 ? `，${m.unmatched_quotations} 条需核对定位` : "";
+        const multiNote = m.migrated_multi_span > 0 ? __t("k0116", { v0: m.migrated_multi_span }) : "";
+        const warnNote = m.unmatched_quotations > 0 ? __t("k0117", { v0: m.unmatched_quotations }) : "";
         showToast(
-          `已按新规则切为 ${m.new_block_count} 段，迁移 ${m.migrated_codings} 条编码${multiNote}${warnNote}（已自动快照备份）`,
+          __t("k0118", { v0: m.new_block_count, v1: m.migrated_codings, v2: multiNote, v3: warnNote }),
         );
       } else {
-        showToast(`已按新规则分段：${res.meta.title}`);
+        showToast(__t("k0119", { v0: res.meta.title }));
       }
     } catch (err) {
-      showToast(err instanceof Error ? err.message : "重新分段失败", true);
+      showToast(err instanceof Error ? err.message : __t("k0120"), true);
     } finally {
       setResegmentingDoc(false);
     }
@@ -2427,17 +2429,17 @@ export const App: React.FC = () => {
         const added = res.added_blocks ?? res.appended_blocks ?? 0;
         if (res.migration) {
           const m = res.migration;
-          const multiNote = m.migrated_multi_span > 0 ? `（含 ${m.migrated_multi_span} 条跨段）` : "";
-          const warnNote = m.unmatched_quotations > 0 ? `，${m.unmatched_quotations} 条需核对定位` : "";
+          const multiNote = m.migrated_multi_span > 0 ? __t("k0116", { v0: m.migrated_multi_span }) : "";
+          const warnNote = m.unmatched_quotations > 0 ? __t("k0117", { v0: m.unmatched_quotations }) : "";
           showToast(
-            `已分叉新版并迁移 ${m.migrated_codings} 条编码${multiNote}${warnNote}（已自动快照备份）`,
+            __t("k0121", { v0: m.migrated_codings, v1: multiNote, v2: warnNote }),
           );
         } else if (res.action === "appended") {
-          showToast(`已追加 ${added} 个续聊片段`);
+          showToast(__t("k0122", { v0: added }));
         } else if (mergedPolicies.trashed_policy === "restore") {
-          showToast(`已从回收站恢复：${res.meta.title}`);
+          showToast(__t("k0123", { v0: res.meta.title }));
         } else {
-          showToast(`已导入新会话：${res.meta.title}`);
+          showToast(__t("k0124", { v0: res.meta.title }));
         }
       } catch (err) {
         if (isImportConflictError(err)) {
@@ -2453,7 +2455,7 @@ export const App: React.FC = () => {
             details: err.details ?? {},
           });
         } else {
-          showToast(err instanceof Error ? err.message : "处理导入冲突失败", true);
+          showToast(err instanceof Error ? err.message : __t("k0125"), true);
         }
       } finally {
         setResolvingConflict(false);
@@ -2765,7 +2767,7 @@ export const App: React.FC = () => {
                   onClick={() => switchCenterMode("reader")}
                   data-testid="mode-reader-btn"
                 >
-                  阅读器
+                  {__t("k0126")}
                 </button>
                 <button
                   type="button"
@@ -2775,25 +2777,25 @@ export const App: React.FC = () => {
                     switchCenterMode("dual");
                   }}
                   data-testid="mode-dual-btn"
-                  title="打开双轨模式（支持对比另一份文件，或切换为「并排写 Memo」）"
+                  title={__t("k0127")}
                 >
-                  双轨
+                  {__t("k0128")}
                 </button>
                 {!returnToSheet && <button
                   type="button"
                   className={`w-pill${centerMode === "sheet" ? " on" : ""}`}
                   onClick={() => switchCenterMode("sheet")}
                   data-testid="mode-sheet-btn"
-                  title="打开多视图分析总表（片段表 / 文件 / 单 Code 聚焦）"
+                  title={__t("k0129")}
                 >
-                  总表
+                  {__t("k0130")}
                 </button>}
                 <button
                   type="button"
                   className={`w-pill${centerMode === "memo" ? " on" : ""}`}
                   onClick={() => switchCenterMode("memo")}
                   data-testid="mode-memo-btn"
-                  title="打开独立分析 Memo 工作区（TipTap 所见即所得 + Markdown 源码 + 证据芯片）"
+                  title={__t("k0131")}
                 >
                   Memo
                 </button>
@@ -2802,9 +2804,9 @@ export const App: React.FC = () => {
                   className={`w-pill${centerMode === "organize" ? " on" : ""}`}
                   onClick={() => switchCenterMode("organize")}
                   data-testid="mode-organize-btn"
-                  title="打开编码整理台（Creative Coding：自由画布 + 多选对照归组/合并）"
+                  title={__t("k0132")}
                 >
-                  整理台
+                  {__t("k0133")}
                 </button>
                 <span className="w-sep" />
               </>
@@ -2813,7 +2815,7 @@ export const App: React.FC = () => {
               type="button"
               className="w-pill"
               onClick={() => setSearchOpen(true)}
-              title="跨项目全文搜索 (Ctrl+K)"
+              title={__t("k0134")}
               data-testid="open-search-btn"
             >
               <SearchIcon size={14} />
@@ -2825,9 +2827,9 @@ export const App: React.FC = () => {
                 className="w-pill"
                 data-testid="snapshot-btn"
                 onClick={(e) => void openSnapshotsPopover(e.currentTarget.getBoundingClientRect())}
-                title="保存、对比或挑回轻量 QDA 快照"
+                title={__t("k0135")}
               >
-                快照
+                {__t("k0136")}
               </button>
             )}
             {undoStack.length > 0 && (
@@ -2835,17 +2837,17 @@ export const App: React.FC = () => {
                 type="button"
                 className="w-pill"
                 onClick={() => void handleUndo()}
-                title={`撤销：${undoStack[undoStack.length - 1]?.label ?? ""} (u)`}
+                title={__t("k0137", { v0: undoStack[undoStack.length - 1]?.label ?? "" })}
                 data-testid="undo-btn"
               >
-                撤销
+                {__t("k0138")}
               </button>
             )}
             <button
               type="button"
               className="w-pill"
               onClick={() => setHelpOpen(true)}
-              title="快捷键一览 (?)"
+              title={__t("k0139")}
             >
               ?
             </button>
@@ -2979,15 +2981,15 @@ export const App: React.FC = () => {
             {returnToSheet && <button className="w-pill" data-testid="mode-sheet-btn" onClick={()=>{
               closeEditor();
               switchCenterMode("sheet");
-            }}>← 总表</button>}
+            }}>{__t("k0140")}</button>}
             {sourceMeta.harness === "pdf" && (
               <div className="reader-modes">
                 {(["original", "reflow"] as const).map(mode => (
                   <button key={mode} className="w-pill" aria-pressed={pdfViewMode === mode}
                     data-testid={mode === "original" ? "pdf-view-mode-btn" : "pdf-switch-reflow"}
-                    onClick={() => switchPdf(mode)}>{mode === "original" ? "原页" : "重排"}</button>
+                    onClick={() => switchPdf(mode)}>{mode === "original" ? __t("k0141") : __t("k0142")}</button>
                 ))}
-                {pdfViewMode === "text" && <span>提取文本</span>}
+                {pdfViewMode === "text" && <span>{__t("k0143")}</span>}
               </div>
             )}
             <div className="format-tools" ref={setFormatSlot} />
@@ -2995,33 +2997,33 @@ export const App: React.FC = () => {
             <div className="reader-common">
               {!compactNav ? <div className="workspace-links">{workspaceActions}</div> :
               <details className="reader-menu workspace-menu">
-                <summary className="w-pill">阅读器 ▾</summary>
+                <summary className="w-pill">{__t("k0144")}</summary>
                 <div className="reader-options" onClick={e => {
                   if ((e.target as Element).closest("button")) e.currentTarget.closest("details")!.open=false;
                 }}>{workspaceActions}</div>
               </details>}
               <RoundMenu model={reading} file={activeSourceId} />
               <details className="reader-menu">
-                <summary className="w-pill" title="阅读设置" aria-label="阅读设置">•••</summary>
+                <summary className="w-pill" title={__t("k0145")} aria-label={__t("k0145")}>•••</summary>
                 <div className="reader-options">
                   {currentSourceSummaryItem && changedSourcePaths.has(sourceMeta.source_id)
-                    ? <button className="w-pill" onClick={() => void handleSyncChangedSource(currentSourceSummaryItem)}>有更新</button>
+                    ? <button className="w-pill" onClick={() => void handleSyncChangedSource(currentSourceSummaryItem)}>{__t("k0146")}</button>
                     : <button className="w-pill" data-testid="check-source-update-btn" disabled={checkingUpdate}
-                        onClick={() => void handleCheckSourceUpdate()}>{checkingUpdate ? "检查中…" : "检查更新"}</button>}
+                        onClick={() => void handleCheckSourceUpdate()}>{checkingUpdate ? __t("k0147") : __t("k0148")}</button>}
                   {sourceMeta.harness === "pdf" && pdfViewMode !== "text" &&
                     <button className="w-pill" data-testid="pdf-switch-text-btn"
                       onClick={e => {
                         e.currentTarget.closest("details")!.open = false;
                         switchPdf("text");
-                      }}>查看提取文本</button>}
+                      }}>{__t("k0149")}</button>}
                   {!structuredPdf && <button
                     type="button"
                     className={`w-pill${scanAllMargin ? " on" : ""}`}
                     onClick={() => setScanAllMargin((v) => !v)}
-                    title="在正文右侧按高亮位置对齐展开完整 Memo 卡片（快捷键 m）"
+                    title={__t("k0150")}
                     data-testid="toggle-scan-margin"
                   >
-                    展开边注
+                    {__t("k0151")}
                   </button>}
                   {!(structuredPdf && pdfViewMode === "reflow") && <button
                     type="button"
@@ -3032,34 +3034,34 @@ export const App: React.FC = () => {
                         m === "none" ? "short" : m === "short" ? "full" : "none",
                       )
                     }
-                    title="切换高亮文本旁的编码名称显示：仅高亮 → 简标 → 全名"
+                    title={__t("k0152")}
                   >
                     {codeLabelMode === "none"
-                      ? "高亮:纯色"
+                      ? __t("k0153")
                       : codeLabelMode === "short"
-                        ? "高亮:简标"
-                        : "高亮:全名"}
+                        ? __t("k0154")
+                        : __t("k0155")}
                   </button>}
 
               <button
                 type="button"
                 className={`w-pill${evalMode ? " on" : ""}`}
                 onClick={() => setEvalMode((v) => !v)}
-                title="开启/关闭评测判卷层（整条 Pass/Fail 与右栏逐标准打分，默认关闭）"
+                title={__t("k0156")}
                 data-testid="toggle-eval-mode-btn"
               >
-                评测打分
+                {__t("k0157")}
               </button>
               <button
                 type="button"
                 className={`w-pill${aiEnabled ? " ai-active" : ""}`}
                 onClick={() => setAiEnabled((v) => !v)}
-                title="显示或隐藏待审的编码建议（A）"
+                title={__t("k0158")}
                 data-testid="toggle-ai-btn"
               >
                 {aiEnabled && <SparkleIcon size={11} />}
                 <span>
-                  AI 建议{aiEnabled && pendingStagingCountOnSource > 0 ? ` ${pendingStagingCountOnSource}` : ""}
+                  {__t("k0159")}{aiEnabled && pendingStagingCountOnSource > 0 ? ` ${pendingStagingCountOnSource}` : ""}
                 </span>
               </button>
                 </div>
@@ -3079,22 +3081,22 @@ export const App: React.FC = () => {
               setWhisperAway(false);
               setWhisperActivityTick((n) => n + 1);
             }}
-            title="展开顶部工具托盘（30 秒无操作自动收起）"
+            title={__t("k0160")}
           >
             <span className="whisper-tray-arrow">‹</span>
             <span>
               {centerMode === "reader"
-                ? "阅读器"
+                ? __t("k0126")
                 : centerMode === "dual"
-                  ? "双轨"
+                  ? __t("k0128")
                   : centerMode === "memo"
                       ? "Memo"
                       : centerMode === "organize"
-                        ? "整理台"
-                        : "编码详情"}
+                        ? __t("k0133")
+                        : __t("k0161")}
             </span>
             {aiEnabled && pendingStagingCountOnSource > 0 && (
-              <span className="whisper-tray-dot" title={`${pendingStagingCountOnSource} 条待审 AI 建议`} />
+              <span className="whisper-tray-dot" title={__t("k0162", { v0: pendingStagingCountOnSource })} />
             )}
           </button>
         ) : (
@@ -3122,8 +3124,8 @@ export const App: React.FC = () => {
               role="button"
               tabIndex={0}
               data-testid="whisper-fold-handle"
-              title="点击或向右拖动收起工具托盘（30 秒无操作自动收起）"
-              aria-label="收起工具托盘"
+              title={__t("k0163")}
+              aria-label={__t("k0164")}
               onPointerDown={(e) => {
                 whisperDragRef.current = { x: e.clientX, moved: false };
                 e.currentTarget.setPointerCapture(e.pointerId);
@@ -3155,7 +3157,7 @@ export const App: React.FC = () => {
             <span
               className="whisper-tail-blank"
               data-testid="whisper-tail-blank"
-              title="双击此处可收起顶部工具托盘"
+              title={__t("k0165")}
             />
           </div>
         </div>
@@ -3288,7 +3290,7 @@ export const App: React.FC = () => {
         {/* Quiet In-Place Boundary Trim Banner */}
         {trimmingQuotationId && (
           <div className="quiet-banner trim-banner" data-testid="trim-mode-banner" onClick={(e) => e.stopPropagation()}>
-            <span>正在重框片段边界 — 请在原文中重新划选目标文字（原编码、备忘与引用 ID 保持不变）</span>
+            <span>{__t("k0166")}</span>
             <button
               type="button"
               className="flat-btn"
@@ -3297,7 +3299,7 @@ export const App: React.FC = () => {
                 setPendingSelection(null);
               }}
             >
-              取消重框
+              {__t("k0167")}
             </button>
           </div>
         )}
@@ -3306,9 +3308,9 @@ export const App: React.FC = () => {
         {multiSelectedTurns.size > 0 && (
           <div className="quiet-banner" onClick={(e) => e.stopPropagation()}>
             <span>
-              已选中 {multiSelectedTurns.size} 个轮次（#
+              {__t("k0168")} {multiSelectedTurns.size} {__t("k0169")}
               {Math.min(...Array.from(multiSelectedTurns))}–#
-              {Math.max(...Array.from(multiSelectedTurns))}）
+              {Math.max(...Array.from(multiSelectedTurns))}{__t("k1307")}
             </span>
             <div style={{ display: "flex", gap: 6 }}>
               <button
@@ -3317,14 +3319,14 @@ export const App: React.FC = () => {
                 data-testid="multi-turn-code-btn"
                 onClick={(e) => handleCodeSelectedTurns(e.currentTarget.getBoundingClientRect())}
               >
-                给区间编码
+                {__t("k0170")}
               </button>
               <button
                 type="button"
                 className="flat-btn"
                 onClick={() => setMultiSelectedTurns(new Set())}
               >
-                取消选择
+                {__t("k0171")}
               </button>
             </div>
           </div>
@@ -3390,10 +3392,9 @@ export const App: React.FC = () => {
           >
             {!sourceMeta ? (
               <div className="empty-state">
-                <h2>Alt Review 标注工作台</h2>
+                <h2>{__t("k0172")}</h2>
                 <p>
-                  可直接浏览本机 Alt Theory / Codex / Antigravity / ZCode 的最近对话，或把 DOCX、PDF、Markdown、TXT、JSONL
-                  文件与会话文件夹直接拖进窗口开始标注。
+                  {__t("k0173")}
                 </p>
                 {activeSlug ? (
                   <div style={{ display: "flex", gap: 8, marginTop: 14 }}>
@@ -3407,12 +3408,12 @@ export const App: React.FC = () => {
                       }}
                       data-testid="empty-open-import-btn"
                     >
-                      导入本机对话或文件…
+                      {__t("k0174")}
                     </button>
                   </div>
                 ) : (
                   <p style={{ fontSize: 12, color: "var(--text-3)" }}>
-                    请先点击左侧「+项目」创建一个标注项目。
+                    {__t("k0175")}
                   </p>
                 )}
               </div>
@@ -3526,12 +3527,12 @@ export const App: React.FC = () => {
                 className="back-btn"
                 onClick={handleReturnToReadingPosition}
               >
-                回到阅读处 #{lastJumpFromTurn}
+                {__t("k0176")}{lastJumpFromTurn}
               </button>
               <button
                 type="button"
                 className="dismiss-btn"
-                aria-label="关闭返回提示"
+                aria-label={__t("k0177")}
                 onClick={dismissJumpPill}
               >
                 ×
@@ -3649,10 +3650,10 @@ export const App: React.FC = () => {
               const bid = pendingSelection.truncatedBlockId!;
               setPendingSelection(null);
               await handleLoadFullBlock(bid);
-              showToast("已加载完整内容，请重新划词标注");
-            }}>先加载完整内容再标注</button>
+              showToast(__t("k0178"));
+            }}>{__t("k0179")}</button>
           ) : <button className="flat-btn primary" data-testid="confirm-trim-btn"
-            onClick={() => void handleConfirmTrim()}>确认更新边界</button>}
+            onClick={() => void handleConfirmTrim()}>{__t("k0180")}</button>}
         </div>
       )}
 
@@ -3734,7 +3735,7 @@ export const App: React.FC = () => {
             await api.saveSnapshot(activeSlug, { name, note: note || undefined });
             const list = await api.listSnapshots(activeSlug);
             setSnapshots(list);
-            showToast(`已保存快照「${name}」`);
+            showToast(__t("k0181", { v0: name }));
           }}
           onRestoreSnapshot={async (snapshotId) => {
             const res = await api.restoreSnapshot(activeSlug, snapshotId);
@@ -3746,7 +3747,7 @@ export const App: React.FC = () => {
             ) {
               setSnapshotRestoreReport(res);
             } else {
-              showToast(`已恢复快照「${res.restored.name}」（已自动备份当前状态）`);
+              showToast(__t("k0182", { v0: res.restored.name }));
             }
           }}
           onDiffSnapshot={(snapshotId) => api.diffSnapshot(activeSlug, snapshotId)}
@@ -3765,14 +3766,14 @@ export const App: React.FC = () => {
           onImported={async (res) => {
             await refreshLight(activeSlug, activeSourceId);
             const parts = [
-              res.imported_codes > 0 ? `编码 +${res.imported_codes}` : "",
-              res.imported_codings > 0 ? `批注 +${res.imported_codings}` : "",
-              res.overwritten_codings > 0 ? `覆盖 ${res.overwritten_codings}` : "",
-              res.staged_conflicts > 0 ? `送入 Staging ${res.staged_conflicts}` : "",
-              res.skipped_conflicts > 0 ? `跳过冲突 ${res.skipped_conflicts}` : "",
+              res.imported_codes > 0 ? __t("k0183", { v0: res.imported_codes }) : "",
+              res.imported_codings > 0 ? __t("k0184", { v0: res.imported_codings }) : "",
+              res.overwritten_codings > 0 ? __t("k0185", { v0: res.overwritten_codings }) : "",
+              res.staged_conflicts > 0 ? __t("k0186", { v0: res.staged_conflicts }) : "",
+              res.skipped_conflicts > 0 ? __t("k0187", { v0: res.skipped_conflicts }) : "",
             ].filter(Boolean);
             if (res.staged_conflicts > 0) setAiEnabled(true);
-            showToast(`已从快照「${res.snapshot.name}」挑回：${parts.join(" · ") || "无变更"}`);
+            showToast(__t("k0188", { v0: res.snapshot.name, v1: parts.join(" · ") || __t("k0189") }));
           }}
         />
       )}
@@ -3898,7 +3899,7 @@ export const App: React.FC = () => {
       {globalDragOver && activeSlug && !importDialogOpen && (
         <div className="global-drop-overlay" aria-hidden="true">
           <div className="global-drop-card">
-            松开鼠标即可导入到「{activeProjectConfig?.name ?? activeSlug}」
+            {__t("k0190")}{activeProjectConfig?.name ?? activeSlug}{__t("k1304")}
           </div>
         </div>
       )}
@@ -3925,7 +3926,7 @@ export const App: React.FC = () => {
           onRestoredSources={async (count) => {
             await loadProjectMeta(activeSlug);
             setDataVersion((v) => v + 1);
-            showToast(`已顺带从回收站恢复 ${count} 条会话`);
+            showToast(__t("k0191", { v0: count }));
           }}
         />
       )}

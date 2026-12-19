@@ -1,6 +1,7 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App.js";
+import { I18nProvider } from "./i18n/index.js";
 import "./styles.css";
 import "./styles/analysis-sheet.css";
 import "./styles/memo-and-code.css";
@@ -9,7 +10,9 @@ const container = document.getElementById("root");
 if (container) {
   createRoot(container).render(
     <React.StrictMode>
-      <App />
+      <I18nProvider>
+        <App />
+      </I18nProvider>
     </React.StrictMode>,
   );
 }

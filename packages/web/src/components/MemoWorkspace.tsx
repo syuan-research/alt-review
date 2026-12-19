@@ -1,3 +1,4 @@
+import { translate, useI18n } from "../i18n/index.js";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   AnalyticalMemo,
@@ -30,11 +31,11 @@ interface MemoWorkspaceProps {
 }
 
 function formatQuotationPreview(q: Quotation): string {
-  if (q.target.kind === "pdf_region") return `PDF p.${q.target.page_number} · ${q.target.excerpt || "区域"}`;
-  if (q.target.kind === "text_span") return `「${q.target.exact.slice(0, 48)}」`;
-  if (q.target.kind === "multi_span") return `「${q.target.segments.map((s) => s.exact).join(" … ").slice(0, 48)}」`;
-  if (q.target.kind === "whole_source") return "【整篇/整条】";
-  return "【轮次片段】";
+  if (q.target.kind === "pdf_region") return `PDF p.${q.target.page_number} · ${q.target.excerpt || translate("k0307")}`;
+  if (q.target.kind === "text_span") return translate("k1305", { v0: q.target.exact.slice(0, 48) });
+  if (q.target.kind === "multi_span") return translate("k1305", { v0: q.target.segments.map((s) => s.exact).join(" … ").slice(0, 48) });
+  if (q.target.kind === "whole_source") return translate("k0388");
+  return translate("k0389");
 }
 
 const AUTOSAVE_MS = 1000;
@@ -65,6 +66,7 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
   onDataMutated,
   onToast,
 }) => {
+  const { t: __t } = useI18n();
   const activeCodes = useMemo(() => codes.filter((c) => !c.merged_into), [codes]);
   const codeMap = useMemo(() => new Map(codes.map((c) => [c.code_id, c])), [codes]);
   const sourceMap = useMemo(() => new Map(sources.map((s) => [s.source_id, s])), [sources]);
@@ -194,7 +196,7 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
       }
       const id = latestMemoIdRef.current;
       if (!id || (!dirtyRef.current && !opts?.forceOverwrite)) return true;
-      const titleToSave = latestTitleRef.current.trim() || "未命名 Memo";
+      const titleToSave = latestTitleRef.current.trim() || __t("k0927");
       const mdToSave = latestMarkdownRef.current;
       const capturedSeq = editSeqRef.current;
       setSaveState("saving");
@@ -233,10 +235,10 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
             conflictRef.current = true;
             setConflictDiskMemo(current ?? null);
             setSaveState("conflict");
-            onToastRef.current("Memo 在磁盘上已被外部修改，请选择合并处理", true);
+            onToastRef.current(__t("k0928"), true);
           } else {
             setSaveState("idle");
-            onToastRef.current(err instanceof Error ? err.message : "保存 Memo 失败", true);
+            onToastRef.current(err instanceof Error ? err.message : __t("k0929"), true);
           }
           return false;
         }
@@ -280,7 +282,7 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
     extensions: [
       StarterKit,
       Placeholder.configure({
-        placeholder: "写下跨会话分析思考… 输入 [[ 或点击上方「插入证据」可嵌入 [[quote:<qid>]] 可点击引用",
+        placeholder: __t("k0930"),
       }),
       TaskList,
       TaskItem.configure({ nested: true }),
@@ -505,9 +507,9 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
       await refreshMemoList();
       setActiveMemoId(created.memo_id);
       await onDataMutated();
-      onToast(`已新建 Memo「${created.title}」`);
+      onToast(__t("k0931", { v0: created.title }));
     } catch (err) {
-      onToast(err instanceof Error ? err.message : "新建 Memo 失败", true);
+      onToast(err instanceof Error ? err.message : __t("k0932"), true);
     }
   };
 
@@ -531,9 +533,9 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
       setActiveMemoId(null);
       await refreshMemoList();
       await onDataMutated();
-      onToast(`已删除 Memo「${title}」`);
+      onToast(__t("k0933", { v0: title }));
     } catch (err) {
-      onToast(err instanceof Error ? err.message : "删除 Memo 失败", true);
+      onToast(err instanceof Error ? err.message : __t("k0934"), true);
     }
   };
 
@@ -541,7 +543,7 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
     if (!loadedMemo) return;
     try {
       const copy = await api.createMemo(projectSlug, {
-        title: `${latestTitleRef.current || loadedMemo.title}（冲突副本）`,
+        title: __t("k0935", { v0: latestTitleRef.current || loadedMemo.title }),
         scope: loadedMemo.scope,
         code_id: loadedMemo.code_id ?? null,
         markdown: latestMarkdownRef.current,
@@ -564,9 +566,9 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
       setConflictDiskMemo(null);
       setSaveState("saved");
       await refreshMemoList();
-      onToast(`已另存冲突副本「${copy.title}」`);
+      onToast(__t("k0936", { v0: copy.title }));
     } catch (err) {
-      onToast(err instanceof Error ? err.message : "另存副本失败", true);
+      onToast(err instanceof Error ? err.message : __t("k0937"), true);
     }
   };
 
@@ -643,14 +645,14 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
       {!compact && (
       <aside className="memo-list-pane">
         <div className="memo-list-head">
-          <strong style={{ fontSize: "var(--fs-sm)", color: "var(--ink)" }}>分析 Memo ({memos.length})</strong>
+          <strong style={{ fontSize: "var(--fs-sm)", color: "var(--ink)" }}>{__t("k0938")}{memos.length})</strong>
           <button
             type="button"
             className="micro-btn"
             data-testid="memo-new-btn"
             onClick={() => setShowNew((v) => !v)}
           >
-            + 新建
+            {__t("k0796")}
           </button>
         </div>
 
@@ -658,7 +660,7 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
           <form className="inline-panel-box" style={{ margin: 8 }} onSubmit={handleCreateMemo} data-testid="memo-new-form">
             <input
               className="flat-input"
-              placeholder="Memo 标题"
+              placeholder={__t("k0939")}
               value={newTitle}
               onChange={(e) => setNewTitle(e.target.value)}
               autoFocus
@@ -669,7 +671,7 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
                 className={`filter-chip${newScope === "free" ? " active" : ""}`}
                 onClick={() => setNewScope("free")}
               >
-                自由主题
+                {__t("k0940")}
               </button>
               <button
                 type="button"
@@ -677,7 +679,7 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
                 disabled={activeCodes.length === 0}
                 onClick={() => setNewScope("code")}
               >
-                绑定编码
+                {__t("k0941")}
               </button>
             </div>
             {newScope === "code" && (
@@ -695,10 +697,10 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
             )}
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 4 }}>
               <button type="button" className="flat-btn" onClick={() => setShowNew(false)}>
-                取消
+                {__t("k0274")}
               </button>
               <button type="submit" className="flat-btn primary" disabled={!newTitle.trim()}>
-                创建
+                {__t("k0458")}
               </button>
             </div>
           </form>
@@ -707,7 +709,7 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
         <div className="flat-bar" style={{ padding: "6px 8px" }}>
           <input
             className="flat-input"
-            placeholder="全文搜 Memo…"
+            placeholder={__t("k0942")}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
           />
@@ -715,9 +717,9 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
         <div className="filter-strip" style={{ padding: "0 8px 6px" }}>
           {(
             [
-              ["all", "全部"],
-              ["free", "主题"],
-              ["code", "编码"],
+              ["all", __t("k0807")],
+              ["free", __t("k0943")],
+              ["code", __t("k0944")],
             ] as const
           ).map(([k, lbl]) => (
             <button
@@ -734,7 +736,7 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
         <div className="memo-list-scroll">
           {visibleMemos.length === 0 ? (
             <div style={{ padding: "10px 12px", fontSize: "var(--fs-xs)", color: "var(--text-3)" }}>
-              暂无分析 Memo，点右上角「+ 新建」开始记录跨会话思考。
+              {__t("k0945")}
             </div>
           ) : (
             visibleMemos.map((m) => {
@@ -756,7 +758,7 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
                         <span>{linkedCode.name}</span>
                       </>
                     ) : (
-                      <span>自由主题</span>
+                      <span>{__t("k0940")}</span>
                     )}
                   </div>
                 </div>
@@ -776,10 +778,10 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
               style={{ flex: 1, minWidth: 0 }}
               value={activeMemoId ?? ""}
               onChange={(e) => setActiveMemoId(e.target.value || null)}
-              aria-label="选择 Memo"
+              aria-label={__t("k0946")}
               data-testid="memo-compact-select"
             >
-              {memos.length === 0 && <option value="">暂无 Memo</option>}
+              {memos.length === 0 && <option value="">{__t("k0947")}</option>}
               {memos.map((m) => (
                 <option key={m.memo_id} value={m.memo_id}>
                   {m.title}
@@ -792,7 +794,7 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
               data-testid="memo-compact-new-btn"
               onClick={() => setShowNew((v) => !v)}
             >
-              + 新建
+              {__t("k0796")}
             </button>
           </div>
         )}
@@ -800,7 +802,7 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
           <form className="inline-panel-box" style={{ margin: "6px 10px" }} onSubmit={handleCreateMemo} data-testid="memo-compact-new-form">
             <input
               className="flat-input"
-              placeholder="Memo 标题"
+              placeholder={__t("k0939")}
               value={newTitle}
               onChange={(e) => setNewTitle(e.target.value)}
               autoFocus
@@ -811,7 +813,7 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
                 className={`filter-chip${newScope === "free" ? " active" : ""}`}
                 onClick={() => setNewScope("free")}
               >
-                自由主题
+                {__t("k0940")}
               </button>
               <button
                 type="button"
@@ -819,7 +821,7 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
                 disabled={activeCodes.length === 0}
                 onClick={() => setNewScope("code")}
               >
-                绑定编码
+                {__t("k0941")}
               </button>
             </div>
             {newScope === "code" && (
@@ -837,10 +839,10 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
             )}
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 4 }}>
               <button type="button" className="flat-btn" onClick={() => setShowNew(false)}>
-                取消
+                {__t("k0274")}
               </button>
               <button type="submit" className="flat-btn primary" disabled={!newTitle.trim()}>
-                创建
+                {__t("k0458")}
               </button>
             </div>
           </form>
@@ -848,8 +850,8 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
         {!loadedMemo ? (
           <div style={{ padding: compact ? 16 : 28, fontSize: "var(--fs-sm)", color: "var(--text-3)" }}>
             {compact
-              ? "点上方「+ 新建」开始边读边写 Memo。"
-              : "选择左侧一篇分析 Memo，或新建一篇自由主题 / 编码级 Memo（底层落盘为标准 Markdown `.md` 文件，Obsidian 与外部 Agent 均可直接读写）。"}
+              ? __t("k0948")
+              : __t("k0949")}
           </div>
         ) : (
           <>
@@ -878,11 +880,11 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
                 }}
               >
                 {saveState === "saving"
-                  ? "保存中…"
+                  ? __t("k0762")
                   : saveState === "saved"
-                    ? "已自动保存"
+                    ? __t("k0950")
                     : saveState === "conflict"
-                      ? "磁盘冲突"
+                      ? __t("k0951")
                       : ""}
               </span>
               <button
@@ -891,7 +893,7 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
                 data-testid="memo-mode-wysiwyg"
                 onClick={() => switchEditMode("wysiwyg")}
               >
-                所见即所得
+                {__t("k0952")}
               </button>
               <button
                 type="button"
@@ -899,14 +901,14 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
                 data-testid="memo-mode-source"
                 onClick={() => switchEditMode("source")}
               >
-                Markdown 源码
+                {__t("k0953")}
               </button>
               <button
                 type="button"
                 className="flat-btn danger"
                 onClick={() => void handleDeleteActiveMemo()}
               >
-                删除
+                {__t("k0954")}
               </button>
             </div>
 
@@ -955,7 +957,7 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
                     className={`tb-btn${editor.isActive("code") ? " active" : ""}`}
                     onClick={() => editor.chain().focus().toggleCode().run()}
                   >
-                    `码`
+                    {__t("k0955")}
                   </button>
                   <span className="tb-sep" />
                   <button
@@ -963,42 +965,42 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
                     className={`tb-btn${editor.isActive("bulletList") ? " active" : ""}`}
                     onClick={() => editor.chain().focus().toggleBulletList().run()}
                   >
-                    列表
+                    {__t("k0255")}
                   </button>
                   <button
                     type="button"
                     className={`tb-btn${editor.isActive("orderedList") ? " active" : ""}`}
                     onClick={() => editor.chain().focus().toggleOrderedList().run()}
                   >
-                    编号
+                    {__t("k0956")}
                   </button>
                   <button
                     type="button"
                     className={`tb-btn${editor.isActive("taskList") ? " active" : ""}`}
                     onClick={() => editor.chain().focus().toggleTaskList().run()}
                   >
-                    清单
+                    {__t("k0957")}
                   </button>
                   <button
                     type="button"
                     className={`tb-btn${editor.isActive("blockquote") ? " active" : ""}`}
                     onClick={() => editor.chain().focus().toggleBlockquote().run()}
                   >
-                    引用
+                    {__t("k0958")}
                   </button>
                   <button
                     type="button"
                     className={`tb-btn${editor.isActive("codeBlock") ? " active" : ""}`}
                     onClick={() => editor.chain().focus().toggleCodeBlock().run()}
                   >
-                    代码块
+                    {__t("k0203")}
                   </button>
                   <button
                     type="button"
                     className="tb-btn"
                     onClick={() => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()}
                   >
-                    表格
+                    {__t("k0959")}
                   </button>
                   <span className="tb-sep" />
                   <button
@@ -1006,14 +1008,14 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
                     className="tb-btn"
                     onClick={() => editor.chain().focus().undo().run()}
                   >
-                    撤销
+                    {__t("k0138")}
                   </button>
                   <button
                     type="button"
                     className="tb-btn"
                     onClick={() => editor.chain().focus().redo().run()}
                   >
-                    重做
+                    {__t("k0960")}
                   </button>
                   <span className="tb-sep" />
                 </>
@@ -1024,34 +1026,34 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
                 data-testid="memo-insert-quote-btn"
                 onClick={() => setQuotePickerOpen((v) => !v)}
               >
-                + 插入证据 [[quote]]
+                {__t("k0961")}
               </button>
               <button
                 type="button"
                 className={`tb-btn${findOpen ? " active" : ""}`}
                 onClick={() => setFindOpen((v) => !v)}
               >
-                计数查找
+                {__t("k0962")}
               </button>
             </div>
 
             {/* 409 External Disk Conflict Bar (preserves Alt Theory's discard / copy / overwrite model!) */}
             {saveState === "conflict" && (
               <div className="memo-conflict-bar" data-testid="memo-conflict-bar">
-                <span>该 Memo 在磁盘上已被外部工具或 Agent 修改，自动保存已暂停：</span>
+                <span>{__t("k0963")}</span>
                 <div style={{ display: "flex", gap: 6 }}>
                   <button type="button" className="flat-btn" onClick={handleDiscardForDisk}>
-                    放弃本地改用磁盘版
+                    {__t("k0964")}
                   </button>
                   <button type="button" className="flat-btn" onClick={() => void handleSaveConflictCopy()}>
-                    另存副本
+                    {__t("k0965")}
                   </button>
                   <button
                     type="button"
                     className="flat-btn danger"
                     onClick={() => void flushSave({ forceOverwrite: true })}
                   >
-                    强制覆盖
+                    {__t("k0966")}
                   </button>
                 </div>
               </div>
@@ -1063,16 +1065,16 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
                 <input
                   className="flat-input"
                   style={{ width: 200 }}
-                  placeholder="在当前 Memo 内查找…"
+                  placeholder={__t("k0967")}
                   value={findQuery}
                   onChange={(e) => setFindQuery(e.target.value)}
                   autoFocus
                 />
                 <span style={{ color: "var(--text-2)" }}>
-                  {findQuery.trim() ? `命中 ${findMatchCount} 处` : ""}
+                  {findQuery.trim() ? __t("k0968", { v0: findMatchCount }) : ""}
                 </span>
                 <button type="button" className="micro-btn" onClick={() => setFindOpen(false)}>
-                  关闭
+                  {__t("k0312")}
                 </button>
               </div>
             )}
@@ -1084,18 +1086,18 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
                   <input
                     className="flat-input"
                     style={{ flex: 1 }}
-                    placeholder="搜索要引用的标注片段（按摘录或会话标题）…"
+                    placeholder={__t("k0969")}
                     value={quoteSearch}
                     onChange={(e) => setQuoteSearch(e.target.value)}
                     autoFocus
                   />
                   <button type="button" className="micro-btn" onClick={() => setQuotePickerOpen(false)}>
-                    关闭
+                    {__t("k0312")}
                   </button>
                 </div>
                 <div style={{ maxHeight: 150, overflowY: "auto", display: "flex", flexDirection: "column", gap: 4 }}>
                   {filteredQuotes.length === 0 ? (
-                    <div style={{ color: "var(--text-3)" }}>无匹配标注片段</div>
+                    <div style={{ color: "var(--text-3)" }}>{__t("k0970")}</div>
                   ) : (
                     filteredQuotes.map((q) => (
                       <button
@@ -1144,7 +1146,7 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
             {resolvedLinks.length > 0 && (
               <div className="memo-evidence-bar" data-testid="memo-evidence-bar">
                 <div style={{ fontSize: "var(--fs-xs)", color: "var(--text-3)", fontWeight: 600 }}>
-                  本文引用的证据片段（{resolvedLinks.length}）— 点击直跳原文
+                  {__t("k0971")}{resolvedLinks.length}{__t("k0972")}
                 </div>
                 <div className="memo-evidence-chips">
                   {resolvedLinks.map((link) => (
@@ -1161,12 +1163,12 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
                           style={{ color: "inherit", textAlign: "left" }}
                           onClick={() => onJumpToQuotation(link.source_id!, link.quotation_id, link.block_id)}
                         >
-                          「{(link.excerpt ?? link.quotation_id).slice(0, 32)}」· {link.source_title}
+                          {__t("k1306", { v0: (link.excerpt ?? link.quotation_id).slice(0, 32), v1: link.source_title })}
                         </button>
                       ) : link.status === "trashed" && link.source_id ? (
                         <>
                           <span className="ev-txt">
-                            在回收站：「{(link.excerpt ?? link.quotation_id).slice(0, 24)}」
+                            {__t("k0973")}{(link.excerpt ?? link.quotation_id).slice(0, 24)}{__t("k1304")}
                           </span>
                           <button
                             type="button"
@@ -1174,14 +1176,14 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
                             onClick={async () => {
                               await api.restoreSource(projectSlug, link.source_id!);
                               await onDataMutated();
-                              onToast("已从回收站恢复该引用来源");
+                              onToast(__t("k0974"));
                             }}
                           >
-                            恢复
+                            {__t("k0733")}
                           </button>
                         </>
                       ) : (
-                        <span className="ev-txt">来源已删（{link.quotation_id}）</span>
+                        <span className="ev-txt">{__t("k0975")}{link.quotation_id}{__t("k1307")}</span>
                       )}
                     </div>
                   ))}

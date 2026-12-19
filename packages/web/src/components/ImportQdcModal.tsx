@@ -1,15 +1,15 @@
+import { useI18n } from "../i18n/index.js";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { CodeNode, QdcImportReport } from "@alt-review/core";
 import { api } from "../api.js";
 
 type QdcField = "name" | "parent_id" | "is_codable" | "definition" | "color";
 
-const FIELD_LABELS: Record<QdcField, string> = {
-  name: "名称",
-  parent_id: "父级",
-  is_codable: "可编码性",
-  definition: "Definition",
-  color: "颜色",
+const FIELD_LABEL_KEYS: Record<Exclude<QdcField, "definition">, "k0683" | "k0684" | "k0685" | "k0686"> = {
+  name: "k0683",
+  parent_id: "k0684",
+  is_codable: "k0685",
+  color: "k0686",
 };
 
 interface ImportQdcModalProps {
@@ -27,6 +27,9 @@ export const ImportQdcModal: React.FC<ImportQdcModalProps> = ({
   onImported,
   onToast,
 }) => {
+  const { t: __t } = useI18n();
+  const fieldLabel = (field: QdcField): string =>
+    field === "definition" ? "Definition" : __t(FIELD_LABEL_KEYS[field]);
   const [xml, setXml] = useState("");
   const [fileName, setFileName] = useState<string | null>(null);
   const [overwriteFields, setOverwriteFields] = useState<QdcField[]>([]);
@@ -83,8 +86,8 @@ export const ImportQdcModal: React.FC<ImportQdcModalProps> = ({
   }, [preview]);
 
   const formatFieldVal = (field: QdcField, val: string | boolean | null) => {
-    if (val === null || val === "") return "（空）";
-    if (field === "is_codable") return val ? "可贴码" : "仅分类";
+    if (val === null || val === "") return __t("k0687");
+    if (field === "is_codable") return val ? __t("k0688") : __t("k0414");
     if (field === "parent_id" && typeof val === "string") {
       return codeMap.get(val)?.name ?? val;
     }
@@ -100,7 +103,7 @@ export const ImportQdcModal: React.FC<ImportQdcModalProps> = ({
       setOverwriteFields([]);
       setXml(text);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "读取文件失败");
+      setError(err instanceof Error ? err.message : __t("k0689"));
     }
   };
 
@@ -122,14 +125,14 @@ export const ImportQdcModal: React.FC<ImportQdcModalProps> = ({
       });
       await onImported();
       onToast(
-        `编码本导入完成：新增 ${res.added} · 更新 ${res.updated} · 跳过 ${res.skipped}` +
-          (res.omitted_sets_count > 0 ? `（省略 QDC Sets ${res.omitted_sets_count}）` : ""),
+        __t("k0690", { v0: res.added, v1: res.updated, v2: res.skipped }) +
+          (res.omitted_sets_count > 0 ? __t("k0691", { v0: res.omitted_sets_count }) : ""),
       );
       onClose();
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setError(msg);
-      onToast(`导入编码本失败：${msg}`, true);
+      onToast(__t("k0692", { v0: msg }), true);
     } finally {
       setApplying(false);
     }
@@ -143,9 +146,9 @@ export const ImportQdcModal: React.FC<ImportQdcModalProps> = ({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="m-head">
-          <strong style={{ flex: 1, fontSize: "var(--fs-base)" }}>导入 REFI-QDA 编码本（.qdc）</strong>
+          <strong style={{ flex: 1, fontSize: "var(--fs-base)" }}>{__t("k0693")}</strong>
           <button type="button" className="micro-btn" onClick={onClose}>
-            关闭
+            {__t("k0312")}
           </button>
         </div>
 
@@ -170,8 +173,7 @@ export const ImportQdcModal: React.FC<ImportQdcModalProps> = ({
               lineHeight: 1.55,
             }}
           >
-            按 REFI GUID 合并编码树。<strong>默认不会覆盖本地已有非空字段</strong>，只新增编码并补填本地空字段；
-            如存在差异，可先在下方查看再按需勾选允许覆写的字段。
+            {__t("k0694")}<strong>{__t("k0695")}</strong>{__t("k0696")}
           </div>
 
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -179,7 +181,7 @@ export const ImportQdcModal: React.FC<ImportQdcModalProps> = ({
               className="flat-btn"
               style={{ cursor: "pointer", display: "inline-flex", alignItems: "center" }}
             >
-              选择 .qdc / .xml 文件…
+              {__t("k0697")}
               <input
                 type="file"
                 accept=".qdc,.xml,application/xml,text/xml"
@@ -189,7 +191,7 @@ export const ImportQdcModal: React.FC<ImportQdcModalProps> = ({
               />
             </label>
             <span style={{ fontSize: "var(--fs-xs)", color: "var(--text-3)" }}>
-              {fileName ? `已选：${fileName}` : "也可直接在下方粘贴 .qdc XML 内容"}
+              {fileName ? __t("k0698", { v0: fileName }) : __t("k0699")}
             </span>
           </div>
 
@@ -197,7 +199,7 @@ export const ImportQdcModal: React.FC<ImportQdcModalProps> = ({
             className="flat-input"
             data-testid="import-qdc-xml-input"
             style={{ height: 84, padding: "6px 8px", fontFamily: "var(--font-mono)", fontSize: 11, resize: "vertical" }}
-            placeholder='粘贴 <?xml version="1.0"?> <CodeBook xmlns="urn:QDA-XML:codebook:1.0">…'
+            placeholder={__t("k0700")}
             value={xml}
             onChange={(e) => {
               setFileName(null);
@@ -206,7 +208,7 @@ export const ImportQdcModal: React.FC<ImportQdcModalProps> = ({
           />
 
           {loadingPreview && (
-            <div style={{ fontSize: "var(--fs-xs)", color: "var(--text-3)" }}>正在预检编码本差异…</div>
+            <div style={{ fontSize: "var(--fs-xs)", color: "var(--text-3)" }}>{__t("k0701")}</div>
           )}
 
           {error && (
@@ -239,17 +241,17 @@ export const ImportQdcModal: React.FC<ImportQdcModalProps> = ({
             >
               <div style={{ display: "flex", gap: 12, flexWrap: "wrap", color: "var(--text-1)" }}>
                 <span>
-                  新增 <strong>{preview.added}</strong>
+                  {__t("k0702")} <strong>{preview.added}</strong>
                 </span>
                 <span>
-                  更新 <strong>{preview.updated}</strong>
+                  {__t("k0703")} <strong>{preview.updated}</strong>
                 </span>
                 <span>
-                  跳过 <strong>{preview.skipped}</strong>
+                  {__t("k0704")} <strong>{preview.skipped}</strong>
                 </span>
                 {preview.omitted_sets_count > 0 && (
                   <span style={{ color: "var(--c-ochre)" }}>
-                    省略 QDC Sets：{preview.omitted_sets_count}
+                    {__t("k0705")}{preview.omitted_sets_count}
                   </span>
                 )}
               </div>
@@ -258,7 +260,7 @@ export const ImportQdcModal: React.FC<ImportQdcModalProps> = ({
                 <>
                   <div style={{ borderTop: "1px solid var(--hairline-soft)", paddingTop: 6 }}>
                     <div style={{ color: "var(--text-2)", marginBottom: 4 }}>
-                      检测到 {preview.conflicts.length} 处本地已有字段与导入值不同（勾选即允许按字段覆写）：
+                      {__t("k0706")} {preview.conflicts.length} {__t("k0707")}
                     </div>
                     <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
                       {conflictFields.map((field) => (
@@ -272,7 +274,7 @@ export const ImportQdcModal: React.FC<ImportQdcModalProps> = ({
                             checked={overwriteFields.includes(field)}
                             onChange={() => toggleOverwrite(field)}
                           />
-                          <span>{FIELD_LABELS[field]}</span>
+                          <span>{fieldLabel(field)}</span>
                         </label>
                       ))}
                     </div>
@@ -304,7 +306,7 @@ export const ImportQdcModal: React.FC<ImportQdcModalProps> = ({
                           }}
                         >
                           <div style={{ minWidth: 0 }}>
-                            <strong>{codeLabel}</strong> · {FIELD_LABELS[c.field]}：
+                            <strong>{codeLabel}</strong> · {fieldLabel(c.field)}{__t("k1308")}
                             <span style={{ color: "var(--text-3)" }}>
                               {formatFieldVal(c.field, c.local)}
                             </span>
@@ -319,7 +321,7 @@ export const ImportQdcModal: React.FC<ImportQdcModalProps> = ({
                               color: accepted ? "var(--c-green)" : "var(--text-3)",
                             }}
                           >
-                            {accepted ? "将覆写" : "保留本地"}
+                            {accepted ? __t("k0708") : __t("k0709")}
                           </span>
                         </div>
                       );
@@ -342,7 +344,7 @@ export const ImportQdcModal: React.FC<ImportQdcModalProps> = ({
           }}
         >
           <button type="button" className="flat-btn" onClick={onClose}>
-            取消
+            {__t("k0274")}
           </button>
           <button
             type="button"
@@ -351,7 +353,7 @@ export const ImportQdcModal: React.FC<ImportQdcModalProps> = ({
             disabled={!preview || Boolean(error) || loadingPreview || applying}
             onClick={() => void handleConfirm()}
           >
-            {applying ? "导入中…" : "确认导入编码本"}
+            {applying ? __t("k0680") : __t("k0710")}
           </button>
         </div>
       </div>

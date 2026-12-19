@@ -1,3 +1,4 @@
+import { useI18n } from "../i18n/index.js";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { CodeNode, QdpxExportReport, SourceListItemDto } from "@alt-review/core";
 import { api } from "../api.js";
@@ -19,6 +20,7 @@ export const ExportQdpxModal: React.FC<ExportQdpxModalProps> = ({
   onClose,
   onToast,
 }) => {
+  const { t: __t } = useI18n();
   const [selectedSourceId, setSelectedSourceId] = useState("");
   const [selectedCodeId, setSelectedCodeId] = useState("");
   const [lineEndings, setLineEndings] = useState<"lf" | "crlf">("lf");
@@ -85,10 +87,10 @@ export const ExportQdpxModal: React.FC<ExportQdpxModalProps> = ({
       a.click();
       a.remove();
       URL.revokeObjectURL(url);
-      onToast(`已导出 REFI-QDA 项目包：${filename}`);
+      onToast(__t("k0593", { v0: filename }));
       onClose();
     } catch (err) {
-      onToast(`导出失败：${err instanceof Error ? err.message : String(err)}`, true);
+      onToast(__t("k0578", { v0: err instanceof Error ? err.message : String(err) }), true);
     } finally {
       setDownloading(false);
     }
@@ -103,10 +105,10 @@ export const ExportQdpxModal: React.FC<ExportQdpxModalProps> = ({
       >
         <div className="m-head">
           <strong style={{ flex: 1, fontSize: "var(--fs-base)" }}>
-            导出 REFI-QDA 项目包（.qdpx）— {projectName}
+            {__t("k0594")} {projectName}
           </strong>
           <button type="button" className="micro-btn" onClick={onClose}>
-            关闭
+            {__t("k0312")}
           </button>
         </div>
 
@@ -131,20 +133,19 @@ export const ExportQdpxModal: React.FC<ExportQdpxModalProps> = ({
               lineHeight: 1.55,
             }}
           >
-            导出符合 REFI-QDA 1.0 标准的 <code>.qdpx</code> 压缩包（含编码树、文本与已验证 PDF/DOCX 原件、编码、Memo 与分组），
-            供 QualCoder / MAXQDA / ATLAS.ti / NVivo 等软件读取。
+            {__t("k0595")} <code>.qdpx</code> {__t("k0596")}
           </div>
 
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
             <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: "var(--fs-xs)", color: "var(--text-2)" }}>
-              <span>来源范围</span>
+              <span>{__t("k0597")}</span>
               <select
                 className="flat-select"
                 data-testid="export-qdpx-source-select"
                 value={selectedSourceId}
                 onChange={(e) => setSelectedSourceId(e.target.value)}
               >
-                <option value="">全部活跃来源（{sources.length}）</option>
+                <option value="">{__t("k0598")}{sources.length}{__t("k1307")}</option>
                 {sources.map((s) => (
                   <option key={s.source_id} value={s.source_id}>
                     {s.title}
@@ -154,17 +155,17 @@ export const ExportQdpxModal: React.FC<ExportQdpxModalProps> = ({
             </label>
 
             <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: "var(--fs-xs)", color: "var(--text-2)" }}>
-              <span>编码范围（自动含子编码与祖先层级）</span>
+              <span>{__t("k0599")}</span>
               <select
                 className="flat-select"
                 data-testid="export-qdpx-code-select"
                 value={selectedCodeId}
                 onChange={(e) => setSelectedCodeId(e.target.value)}
               >
-                <option value="">全部活跃编码（{activeCodes.length}）</option>
+                <option value="">{__t("k0600")}{activeCodes.length}{__t("k1307")}</option>
                 {activeCodes.map((c) => (
                   <option key={c.code_id} value={c.code_id}>
-                    仅含编码：{c.name}
+                    {__t("k0588")}{c.name}
                   </option>
                 ))}
               </select>
@@ -172,20 +173,20 @@ export const ExportQdpxModal: React.FC<ExportQdpxModalProps> = ({
           </div>
 
           <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: "var(--fs-xs)", color: "var(--text-2)" }}>
-            <span>文本换行格式</span>
+            <span>{__t("k0601")}</span>
             <select
               className="flat-select"
               data-testid="export-qdpx-line-endings"
               value={lineEndings}
               onChange={(e) => setLineEndings(e.target.value === "crlf" ? "crlf" : "lf")}
             >
-              <option value="lf">LF（默认，推荐）</option>
-              <option value="crlf">CRLF（特定旧 Windows 软件兼容）</option>
+              <option value="lf">{__t("k0602")}</option>
+              <option value="crlf">{__t("k0603")}</option>
             </select>
           </label>
 
           {loadingReport && (
-            <div style={{ fontSize: "var(--fs-xs)", color: "var(--text-3)" }}>正在生成导出报告…</div>
+            <div style={{ fontSize: "var(--fs-xs)", color: "var(--text-3)" }}>{__t("k0604")}</div>
           )}
 
           {reportError && (
@@ -217,27 +218,27 @@ export const ExportQdpxModal: React.FC<ExportQdpxModalProps> = ({
                 lineHeight: 1.5,
               }}
             >
-              <div style={{ fontWeight: 600, color: "var(--text-1)" }}>导出报告</div>
+              <div style={{ fontWeight: 600, color: "var(--text-1)" }}>{__t("k0605")}</div>
 
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
                 <div style={{ padding: "6px 8px", background: "var(--surface)", border: "1px solid var(--hairline-soft)" }}>
-                  <div style={{ color: "var(--text-3)", marginBottom: 2 }}>原项目范围</div>
+                  <div style={{ color: "var(--text-3)", marginBottom: 2 }}>{__t("k0606")}</div>
                   <div>
-                    来源 <strong>{report.source_count}</strong> · 编码 <strong>{report.code_count}</strong>
+                    {__t("k0354")} <strong>{report.source_count}</strong> {__t("k0607")} <strong>{report.code_count}</strong>
                   </div>
                   <div>
-                    引文 <strong>{report.quotation_count}</strong> · 编码记录 <strong>{report.coding_count}</strong> · Memo{" "}
+                    {__t("k0608")} <strong>{report.quotation_count}</strong> {__t("k0609")} <strong>{report.coding_count}</strong> · Memo{" "}
                     <strong>{report.memo_count}</strong>
                   </div>
                 </div>
                 <div style={{ padding: "6px 8px", background: "var(--surface)", border: "1px solid var(--hairline-soft)" }}>
-                  <div style={{ color: "var(--text-3)", marginBottom: 2 }}>导出 XML 计数</div>
+                  <div style={{ color: "var(--text-3)", marginBottom: 2 }}>{__t("k0610")}</div>
                   <div>
                     Selection <strong>{report.selection_count}</strong> · Coding{" "}
                     <strong>{report.exported_coding_count}</strong>
                   </div>
                   <div>
-                    Note <strong>{report.note_count}</strong>（完整引文 {report.complete.length}）
+                    Note <strong>{report.note_count}</strong>{__t("k0611")} {report.complete.length}{__t("k1307")}
                   </div>
                 </div>
               </div>
@@ -256,22 +257,22 @@ export const ExportQdpxModal: React.FC<ExportQdpxModalProps> = ({
                 >
                   {report.split_multi_span.length > 0 && (
                     <div>
-                      非连续多段引文拆分为多条 Selection：<strong>{report.split_multi_span.length}</strong> 条
+                      {__t("k0612")}<strong>{report.split_multi_span.length}</strong> {__t("k0613")}
                     </div>
                   )}
                   {report.partial.length > 0 && (
                     <div>
-                      部分定位引文（未作为完整 Coding 导出）：<strong>{report.partial.length}</strong> 条
+                      {__t("k0614")}<strong>{report.partial.length}</strong> {__t("k0613")}
                     </div>
                   )}
                   {report.unexported.length > 0 && (
                     <div>
-                      未导出引文（失锚或无可用文本选区）：<strong>{report.unexported.length}</strong> 条
+                      {__t("k0615")}<strong>{report.unexported.length}</strong> {__t("k0613")}
                     </div>
                   )}
                   {report.memo_relinked.length > 0 && (
                     <div>
-                      关联 Memo 已保留至项目层：<strong>{report.memo_relinked.length}</strong> 条
+                      {__t("k0616")}<strong>{report.memo_relinked.length}</strong> {__t("k0613")}
                     </div>
                   )}
                 </div>
@@ -286,20 +287,20 @@ export const ExportQdpxModal: React.FC<ExportQdpxModalProps> = ({
                     color: "var(--text-2)",
                   }}
                 >
-                  <div style={{ fontWeight: 600, color: "var(--c-red)", marginBottom: 2 }}>原件核对提示</div>
+                  <div style={{ fontWeight: 600, color: "var(--c-red)", marginBottom: 2 }}>{__t("k0617")}</div>
                   {report.source_warnings.map((w, idx) => (
                     <div key={`${w.source_id}-${idx}`}>
-                      {sourceTitleById.get(w.source_id) ?? w.source_id}：
+                      {sourceTitleById.get(w.source_id) ?? w.source_id}{__t("k1308")}
                       {w.reason === "original_version_mismatch"
-                        ? "归档原件 SHA-256 不符，未打包原件（仅导出文本表示）"
-                        : "归档原件不可达（仅导出文本表示）"}
+                        ? __t("k0618")
+                        : __t("k0619")}
                     </div>
                   ))}
                 </div>
               )}
 
               <div style={{ color: "var(--text-3)" }}>
-                未包含的 Alt Review 本地记录：Staging {report.staging_count} · Key Cases {report.exemplar_count} · 已合并编码{" "}
+                {__t("k0620")} {report.staging_count} · Key Cases {report.exemplar_count} {__t("k0621")}{" "}
                 {report.merged_code_count} · Calibration {report.calibration_count}
               </div>
             </div>
@@ -317,7 +318,7 @@ export const ExportQdpxModal: React.FC<ExportQdpxModalProps> = ({
           }}
         >
           <button type="button" className="flat-btn" onClick={onClose}>
-            取消
+            {__t("k0274")}
           </button>
           <button
             type="button"
@@ -326,7 +327,7 @@ export const ExportQdpxModal: React.FC<ExportQdpxModalProps> = ({
             disabled={downloading || loadingReport || Boolean(reportError)}
             onClick={() => void handleDownload()}
           >
-            {downloading ? "打包下载中…" : "下载 .qdpx 文件"}
+            {downloading ? __t("k0622") : __t("k0623")}
           </button>
         </div>
       </div>

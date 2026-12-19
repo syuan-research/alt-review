@@ -53,6 +53,20 @@ function isTrustedOrigin(event) {
   );
 }
 
+function prefersChineseLocale() {
+  try {
+    const locale = typeof app.getLocale === "function" ? app.getLocale() : "";
+    if (locale) return /^zh/i.test(locale);
+  } catch {
+    // ignore locale lookup errors before ready
+  }
+  return /^zh/i.test(process.env.LC_ALL || process.env.LANG || "");
+}
+
+function uiText(zh, en) {
+  return prefersChineseLocale() ? zh : en;
+}
+
 function loadWindowBounds() {
   try {
     const file = path.join(app.getPath("userData"), "window-state.json");
@@ -210,7 +224,10 @@ async function startInProcessBackend() {
     }
     if (preferredPort > 0 && (await isLegacyAltReviewServer(preferredPort))) {
       throw new Error(
-        `检测到旧版 Alt Review 后台正在端口 ${preferredPort} 运行。请先关闭旧窗口或终端里的 alt-review serve 再启动，以避免双后端同时写入同一工作区。`,
+        uiText(
+          `检测到旧版 Alt Review 后台正在端口 ${preferredPort} 运行。请先关闭旧窗口或终端里的 alt-review serve 再启动，以避免双后端同时写入同一工作区。`,
+          `An older Alt Review backend is already running on port ${preferredPort}. Close the old window or stop "alt-review serve" in the terminal before launching, so two backends do not write to the same workspace.`,
+        ),
       );
     }
   }
@@ -263,7 +280,7 @@ function registerIpcHandlers() {
   ipcMain.handle("tc:pickDirectory", async (event) => {
     if (!isTrustedOrigin(event)) return { cancelled: true, path: null };
     const res = await dialog.showOpenDialog(mainWindow, {
-      title: "选择要导入的文件夹",
+      title: uiText("选择要导入的文件夹", "Choose a folder to import"),
       properties: ["openDirectory"],
     });
     if (res.canceled || res.filePaths.length === 0) {
@@ -275,12 +292,12 @@ function registerIpcHandlers() {
   ipcMain.handle("tc:pickFiles", async (event) => {
     if (!isTrustedOrigin(event)) return { cancelled: true, paths: [] };
     const res = await dialog.showOpenDialog(mainWindow, {
-      title: "选择要导入的对话或文档文件",
+      title: uiText("选择要导入的对话或文档文件", "Choose conversation or document files to import"),
       properties: ["openFile", "multiSelections"],
       filters: [
-        { name: "对话与文档", extensions: ["md", "markdown", "txt", "docx", "pdf", "jsonl", "zst", "json"] },
-        { name: "文档（DOCX / PDF / MD / TXT）", extensions: ["docx", "pdf", "md", "markdown", "txt"] },
-        { name: "所有文件", extensions: ["*"] },
+        { name: uiText("对话与文档", "Conversations & Documents"), extensions: ["md", "markdown", "txt", "docx", "pdf", "jsonl", "zst", "json"] },
+        { name: uiText("文档（DOCX / PDF / MD / TXT）", "Documents (DOCX / PDF / MD / TXT)"), extensions: ["docx", "pdf", "md", "markdown", "txt"] },
+        { name: uiText("所有文件", "All Files"), extensions: ["*"] },
       ],
     });
     if (res.canceled || res.filePaths.length === 0) {
@@ -317,19 +334,19 @@ function registerIpcHandlers() {
 
   ipcMain.handle("tc:openPath", async (event, targetPath) => {
     if (!isTrustedOrigin(event) || typeof targetPath !== "string" || !targetPath.trim()) {
-      return { ok: false, error: "无效路径" };
+      return { ok: false, error: uiText("无效路径", "Invalid path") };
     }
     const cleaned = targetPath.trim();
     if (/^[\\/]{2}/.test(cleaned)) {
-      return { ok: false, error: "出于安全原因禁止直接打开网络共享路径" };
+      return { ok: false, error: uiText("出于安全原因禁止直接打开网络共享路径", "Network share paths cannot be opened directly for security reasons") };
     }
     const normalized = path.normalize(cleaned);
     if (!fs.existsSync(normalized)) {
-      return { ok: false, error: `本地文件不存在：${normalized}` };
+      return { ok: false, error: uiText(`本地文件不存在：${normalized}`, `Local file does not exist: ${normalized}`) };
     }
     if (runsOnOpen(normalized)) {
       shell.showItemInFolder(normalized);
-      return { ok: true, revealedOnly: true, error: "该文件为可执行类型，已在文件浏览器中定位而非直接运行" };
+      return { ok: true, revealedOnly: true, error: uiText("该文件为可执行类型，已在文件浏览器中定位而非直接运行", "This file is executable and was revealed in the file browser instead of being run directly") };
     }
     const err = await shell.openPath(normalized);
     if (err) return { ok: false, error: err };
@@ -338,15 +355,15 @@ function registerIpcHandlers() {
 
   ipcMain.handle("tc:openInEditor", async (event, targetPath) => {
     if (!isTrustedOrigin(event) || typeof targetPath !== "string" || !targetPath.trim()) {
-      return { ok: false, error: "无效路径" };
+      return { ok: false, error: uiText("无效路径", "Invalid path") };
     }
     const cleaned = targetPath.trim();
     if (/^[\\/]{2}/.test(cleaned)) {
-      return { ok: false, error: "出于安全原因禁止打开网络共享路径" };
+      return { ok: false, error: uiText("出于安全原因禁止打开网络共享路径", "Network share paths cannot be opened for security reasons") };
     }
     const normalized = path.normalize(cleaned);
     if (!fs.existsSync(normalized)) {
-      return { ok: false, error: `本地文件不存在：${normalized}` };
+      return { ok: false, error: uiText(`本地文件不存在：${normalized}`, `Local file does not exist: ${normalized}`) };
     }
     try {
       if (process.platform === "win32") {
@@ -365,7 +382,7 @@ function registerIpcHandlers() {
       } else {
         if (runsOnOpen(normalized)) {
           shell.showItemInFolder(normalized);
-          return { ok: true, revealedOnly: true, error: "该文件为可执行类型，已在文件浏览器中定位而非直接打开" };
+          return { ok: true, revealedOnly: true, error: uiText("该文件为可执行类型，已在文件浏览器中定位而非直接打开", "This file is executable and was revealed in the file browser instead of being opened directly") };
         }
         const err = await shell.openPath(normalized);
         if (err) return { ok: false, error: err };
@@ -541,7 +558,7 @@ app.whenReady().then(async () => {
     console.error("[alt-review-desktop] Failed to start:", err);
     if (!isSmokeTest) {
       dialog.showErrorBox(
-        "Alt Review 启动失败",
+        uiText("Alt Review 启动失败", "Alt Review failed to start"),
         err instanceof Error ? `${err.message}\n\n${err.stack ?? ""}` : String(err),
       );
     }

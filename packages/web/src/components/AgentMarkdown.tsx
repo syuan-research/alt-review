@@ -1,3 +1,4 @@
+import { translate, useI18n } from "../i18n/index.js";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { marked } from "marked";
 import { getDesktopBridge } from "../desktop.js";
@@ -41,7 +42,7 @@ function sanitizeAndEnhanceHtml(html: string): string {
         }
         node.setAttribute("rel", "noreferrer noopener");
         if (link.kind === "file") {
-          node.setAttribute("title", `${link.address}（左键打开 · 右键更多操作）`);
+          node.setAttribute("title", translate("k0192", { v0: link.address }));
         }
       }
     }
@@ -78,7 +79,7 @@ function sanitizeAndEnhanceHtml(html: string): string {
     copyBtn.type = "button";
     copyBtn.className = "agent-md-code-copy";
     copyBtn.setAttribute("data-copy-code", "1");
-    copyBtn.textContent = "复制";
+    copyBtn.textContent = translate("k0193");
     head.append(langSpan, copyBtn);
     pre.parentNode?.insertBefore(wrap, pre);
     wrap.append(head, pre);
@@ -91,7 +92,7 @@ function sanitizeAndEnhanceHtml(html: string): string {
     if (detected) {
       codeEl.setAttribute("data-file-path", detected);
       codeEl.classList.add("agent-file-code");
-      codeEl.setAttribute("title", `${detected}（右键可打开 / 定位 / 复制路径）`);
+      codeEl.setAttribute("title", translate("k0194", { v0: detected }));
     }
   });
 
@@ -135,6 +136,7 @@ export interface AgentMarkdownProps {
 
 export const AgentMarkdown: React.FC<AgentMarkdownProps> = React.memo(
   ({ text, streaming = false, onToast }) => {
+  const { t: __t } = useI18n();
     const finishedRef = useRef<HTMLDivElement | null>(null);
     const tailRef = useRef<HTMLDivElement | null>(null);
     const frozenFinishedRef = useRef("");
@@ -186,9 +188,9 @@ export const AgentMarkdown: React.FC<AgentMarkdownProps> = React.memo(
       async (val: string, label: string) => {
         try {
           await navigator.clipboard.writeText(val);
-          onToast(`已复制${label}`);
+          onToast(__t("k0195", { v0: label }));
         } catch {
-          onToast("复制失败，请手动选中复制");
+          onToast(__t("k0196"));
         }
       },
       [onToast],
@@ -207,14 +209,14 @@ export const AgentMarkdown: React.FC<AgentMarkdownProps> = React.memo(
           return;
         }
         if (!bridge?.openPath) {
-          await copyText(link.address, "路径（打开本地文件需在桌面端使用）");
+          await copyText(link.address, __t("k0197"));
           return;
         }
         const res = await bridge.openPath(link.address);
         if (res.revealedOnly && res.error) {
           onToast(res.error);
         } else if (!res.ok) {
-          onToast(`打开失败：${res.error ?? link.address}`);
+          onToast(__t("k0198", { v0: res.error ?? link.address }));
         }
       },
       [copyText, onToast],
@@ -224,12 +226,12 @@ export const AgentMarkdown: React.FC<AgentMarkdownProps> = React.memo(
       async (filePath: string) => {
         const bridge = getDesktopBridge();
         if (!bridge?.openInEditor) {
-          await copyText(filePath, "路径（用编辑器打开需在桌面端使用）");
+          await copyText(filePath, __t("k0199"));
           return;
         }
         const res = await bridge.openInEditor(filePath);
         if (!res.ok) {
-          onToast(`编辑器打开失败：${res.error ?? filePath}`);
+          onToast(__t("k0200", { v0: res.error ?? filePath }));
         }
       },
       [copyText, onToast],
@@ -239,11 +241,11 @@ export const AgentMarkdown: React.FC<AgentMarkdownProps> = React.memo(
       async (filePath: string) => {
         const bridge = getDesktopBridge();
         if (!bridge?.revealPath) {
-          await copyText(filePath, "路径（定位文件需在桌面端使用）");
+          await copyText(filePath, __t("k0201"));
           return;
         }
         const ok = await bridge.revealPath(filePath);
-        if (!ok) onToast("无法在文件浏览器中定位该路径");
+        if (!ok) onToast(__t("k0202"));
       },
       [copyText, onToast],
     );
@@ -257,11 +259,11 @@ export const AgentMarkdown: React.FC<AgentMarkdownProps> = React.memo(
           e.preventDefault();
           const codeEl = copyBtn.closest(".agent-md-code-block")?.querySelector("pre code");
           const codeText = codeEl?.textContent ?? "";
-          void copyText(codeText, "代码块");
+          void copyText(codeText, __t("k0203"));
           const prev = copyBtn.textContent;
-          copyBtn.textContent = "已复制";
+          copyBtn.textContent = __t("k0204");
           window.setTimeout(() => {
-            if (copyBtn.isConnected) copyBtn.textContent = prev || "复制";
+            if (copyBtn.isConnected) copyBtn.textContent = prev || __t("k0193");
           }, 1200);
           return;
         }
@@ -305,34 +307,34 @@ export const AgentMarkdown: React.FC<AgentMarkdownProps> = React.memo(
           if (!link || link.kind === "anchor") return;
           if (link.kind === "file") {
             items = [
-              { label: "用系统默认应用打开", onSelect: () => void openLink(link) },
-              { label: "用文本编辑器打开", onSelect: () => void openInEditor(link.address) },
-              { label: "在文件浏览器中显示", onSelect: () => void revealInExplorer(link.address) },
-              { label: "复制路径", separatorBefore: true, onSelect: () => void copyText(link.address, "路径") },
+              { label: __t("k0205"), onSelect: () => void openLink(link) },
+              { label: __t("k0206"), onSelect: () => void openInEditor(link.address) },
+              { label: __t("k0207"), onSelect: () => void revealInExplorer(link.address) },
+              { label: __t("k0208"), separatorBefore: true, onSelect: () => void copyText(link.address, __t("k0209")) },
               ...(href !== link.address
-                ? [{ label: "复制原始链接", onSelect: () => void copyText(href, "链接") }]
+                ? [{ label: __t("k0210"), onSelect: () => void copyText(href, __t("k0211")) }]
                 : []),
             ];
           } else {
             items = [
-              { label: "在浏览器中打开", onSelect: () => void openLink(link) },
-              { label: "复制链接", onSelect: () => void copyText(link.address, "链接") },
+              { label: __t("k0212"), onSelect: () => void openLink(link) },
+              { label: __t("k0213"), onSelect: () => void copyText(link.address, __t("k0211")) },
             ];
           }
         } else if (fileCode) {
           const filePath = fileCode.getAttribute("data-file-path");
           if (!filePath) return;
           items = [
-            { label: "用系统默认应用打开", onSelect: () => void openLink({ kind: "file", address: filePath }) },
-            { label: "用文本编辑器打开", onSelect: () => void openInEditor(filePath) },
-            { label: "在文件浏览器中显示", onSelect: () => void revealInExplorer(filePath) },
-            { label: "复制路径", separatorBefore: true, onSelect: () => void copyText(filePath, "路径") },
+            { label: __t("k0205"), onSelect: () => void openLink({ kind: "file", address: filePath }) },
+            { label: __t("k0206"), onSelect: () => void openInEditor(filePath) },
+            { label: __t("k0207"), onSelect: () => void revealInExplorer(filePath) },
+            { label: __t("k0208"), separatorBefore: true, onSelect: () => void copyText(filePath, __t("k0209")) },
           ];
         } else {
           const selText = window.getSelection()?.toString() ?? "";
           items = [
-            ...(selText ? [{ label: "复制选中内容", onSelect: () => void copyText(selText, "选中内容") }] : []),
-            { label: "复制整条消息 (Markdown)", onSelect: () => void copyText(text, "消息全文") },
+            ...(selText ? [{ label: __t("k0214"), onSelect: () => void copyText(selText, __t("k0215")) }] : []),
+            { label: __t("k0216"), onSelect: () => void copyText(text, __t("k0217")) },
           ];
         }
 

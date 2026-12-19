@@ -1,3 +1,4 @@
+import { useI18n } from "../i18n/index.js";
 import React, { useEffect, useRef, useState } from "react";
 import type { ProjectConfig, SourceListItemDto, TurnOutlineEntry } from "@alt-review/core";
 import { ChevronIcon } from "./Icons.js";
@@ -75,6 +76,7 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
     onJumpTurn,
     aiEnabled,
   }) => {
+  const { t: __t, locale, setLocale } = useI18n();
     const [pdfOutlineTab, setPdfOutlineTab] = useState<"toc" | "pages">("toc");
     const [sourcesOpen, setSourcesOpen] = useState(true);
     const [outlineOpen, setOutlineOpen] = useState(true);
@@ -181,7 +183,7 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
         }
       }
       if (ungrouped.length > 0 || existingGroups.length > 0) {
-        sections.push({ key: "__ungrouped__", label: "未分组", groupValue: null, items: ungrouped });
+        sections.push({ key: "__ungrouped__", label: __t("k0792"), groupValue: null, items: ungrouped });
       }
       return sections;
     }, [existingGroups, filteredSources, searchText]);
@@ -229,7 +231,7 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
             setSrcCtxMenu({ source: src, x, y });
           }}
           onClick={() => onSelectSource(src.source_id)}
-          title={`${src.title} (${src.harness}${src.primary_model ? " · " + src.primary_model : ""})${src.group ? ` · 分组：${src.group}` : ""} · 右键可分组`}
+          title={__t("k0868", { v0: src.title, v1: src.harness, v2: src.primary_model ? " · " + src.primary_model : "", v3: src.group ? __t("k0869", { v0: src.group }) : "" })}
         >
           <span className="lbl">{src.title}</span>
           {changedSourceIds?.has(src.source_id) && (
@@ -244,18 +246,18 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
                 borderColor: "var(--steel)",
                 flexShrink: 0,
               }}
-              title="原始文件有更新，点击同步"
+              title={__t("k0870")}
               onClick={(e) => {
                 e.stopPropagation();
                 onSyncChangedSource?.(src);
               }}
             >
-              有更新
+              {__t("k0146")}
             </button>
           )}
           {aiEnabled && src.pending_ai_count > 0 && (
             <span
-              title={`${src.pending_ai_count} 条待审 AI 建议`}
+              title={__t("k0162", { v0: src.pending_ai_count })}
               style={{
                 fontSize: 10,
                 padding: "0 4px",
@@ -269,7 +271,7 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
               {src.pending_ai_count}
             </span>
           )}
-          <span className="meta hide-hover" title="已编码的选段数">
+          <span className="meta hide-hover" title={__t("k0871")}>
             {src.verdict === "pass" ? "✓ " : src.verdict === "fail" ? "✗ " : ""}
             {src.coded_segment_count ?? src.coding_count}
           </span>
@@ -279,10 +281,10 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
                 type="button"
                 className="micro-btn"
                 data-testid={`nav-trash-${src.source_id}`}
-                title="移入回收站（可随时恢复）"
+                title={__t("k0872")}
                 onClick={() => void onTrashSource(src)}
               >
-                删
+                {__t("k0873")}
               </button>
             </div>
           )}
@@ -311,20 +313,20 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
         onFoldChange={onFoldChange}
         width={width}
         onWidthChange={onWidthChange}
-        foldLabel="文件与大纲"
+        foldLabel={__t("k0874")}
         testId="left-col-1"
         idleDim={!searchText && !filterOpen && !showNewProj && !menuOpen && !srcCtxMenu && !newGroupTarget}
       >
         {/* Dedicated Project Bar: project switcher + project settings gear menu + subtle fold button */}
         <div className="proj-header-bar" ref={menuRef}>
           <select
-            aria-label="选择项目"
+            aria-label={__t("k0875")}
             className="flat-select"
             style={{ flex: 1, minWidth: 0 }}
             value={activeSlug ?? ""}
             onChange={(e) => e.target.value && onSelectProject(e.target.value)}
           >
-            {projects.length === 0 && <option value="">尚无项目</option>}
+            {projects.length === 0 && <option value="">{__t("k0876")}</option>}
             {projects.map((p) => (
               <option key={p.slug} value={p.slug}>
                 {p.name}
@@ -336,8 +338,8 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
             className={`icon-menu-btn${menuOpen ? " active" : ""}`}
             data-testid="project-menu-btn"
             onClick={() => setMenuOpen((v) => !v)}
-            title="项目操作与设置（新建项目、检查更新、工作文档、导出网页、回收站）"
-            aria-label="项目操作与设置"
+            title={__t("k0877")}
+            aria-label={__t("k0878")}
             aria-expanded={menuOpen}
           >
             <span aria-hidden="true">•••</span>
@@ -348,8 +350,8 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
             className="rail-fold-btn"
             data-testid="fold-left-col-1-btn"
             onClick={() => onFoldChange(true)}
-            title="收起左栏（也可双击边线或按 Alt+[）"
-            aria-label="收起文件与大纲栏"
+            title={__t("k0879")}
+            aria-label={__t("k0880")}
           >
             ‹
           </button>
@@ -365,7 +367,7 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
                   setShowNewProj(true);
                 }}
               >
-                + 新建项目
+                {__t("k0881")}
               </button>
               <div className="dropdown-sep" />
               {onCheckUpdates && (
@@ -379,7 +381,7 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
                     void onCheckUpdates();
                   }}
                 >
-                  <span>{checkingUpdates ? "检查更新中…" : "检查源文件更新"}</span>
+                  <span>{checkingUpdates ? __t("k0882") : __t("k0883")}</span>
                   {(changedSourceIds?.size ?? 0) > 0 && (
                     <span className="dropdown-badge">{changedSourceIds?.size}</span>
                   )}
@@ -396,7 +398,7 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
                     onOpenWorkingDoc();
                   }}
                 >
-                  工作文档与原件库…
+                  {__t("k0884")}
                 </button>
               )}
               {onOpenExportHtml && (
@@ -410,7 +412,7 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
                     onOpenExportHtml();
                   }}
                 >
-                  导出只读离线网页…
+                  {__t("k0885")}
                 </button>
               )}
               {onOpenExportQdpx && (
@@ -424,7 +426,7 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
                     onOpenExportQdpx();
                   }}
                 >
-                  导出 REFI-QDA (.qdpx)…
+                  {__t("k0886")}
                 </button>
               )}
               {onOpenTrash && (
@@ -440,10 +442,41 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
                       onOpenTrash();
                     }}
                   >
-                    回收站
+                    {__t("k0887")}
                   </button>
                 </>
               )}
+              <div className="dropdown-sep" />
+              <div
+                className="dropdown-item"
+                role="group"
+                aria-label={__t("k1316")}
+                data-testid="language-switcher"
+                style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, cursor: "default" }}
+              >
+                <span>{__t("k1314")}</span>
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 3 }}>
+                  <button
+                    type="button"
+                    className={`micro-btn${locale === "en" ? " active" : ""}`}
+                    data-testid="lang-en-btn"
+                    aria-pressed={locale === "en"}
+                    onClick={() => setLocale("en")}
+                  >
+                    EN
+                  </button>
+                  <span aria-hidden="true">|</span>
+                  <button
+                    type="button"
+                    className={`micro-btn${locale === "zh" ? " active" : ""}`}
+                    data-testid="lang-zh-btn"
+                    aria-pressed={locale === "zh"}
+                    onClick={() => setLocale("zh")}
+                  >
+                    {__t("k1315")}
+                  </button>
+                </span>
+              </div>
             </div>
           )}
         </div>
@@ -452,17 +485,17 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
           <form className="inline-panel-box" style={{ margin: "6px 8px" }} onSubmit={handleCreateProject}>
             <input
               className="flat-input"
-              placeholder="新项目名称，如 My Research"
+              placeholder={__t("k0888")}
               value={newProjName}
               onChange={(e) => setNewProjName(e.target.value)}
               autoFocus
             />
             <div style={{ display: "flex", gap: 4, justifyContent: "flex-end" }}>
               <button type="button" className="flat-btn" onClick={() => setShowNewProj(false)}>
-                取消
+                {__t("k0274")}
               </button>
               <button type="submit" className="flat-btn primary" disabled={busy || !newProjName.trim()}>
-                创建
+                {__t("k0458")}
               </button>
             </div>
           </form>
@@ -473,7 +506,7 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
           <div className="mod-head" onClick={() => setSourcesOpen((v) => !v)}>
             <div className="mod-head-l">
               <ChevronIcon open={sourcesOpen} />
-              <span>文件</span>
+              <span>{__t("k0337")}</span>
               <span className="mod-cnt">{sources.length}</span>
               {!filterOpen && (searchText.trim() !== "") && (
                 <span
@@ -483,15 +516,15 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
                     e.stopPropagation();
                     setFilterOpen(true);
                   }}
-                  title="当前已开启筛选（点击展开）"
+                  title={__t("k0889")}
                 >
                   <span>
-                    筛选中
+                    {__t("k0890")}
                   </span>
                   <button
                     type="button"
                     className="src-filter-clear"
-                    aria-label="清空筛选"
+                    aria-label={__t("k0891")}
                     onClick={(e) => {
                       e.stopPropagation();
                       setSearchText("");
@@ -511,10 +544,10 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
                   if (!sourcesOpen) setSourcesOpen(true);
                   setFilterOpen((v) => !v);
                 }}
-                title={filterOpen ? "收起筛选区" : "搜索文件"}
-                aria-label="切换筛选区"
+                title={filterOpen ? __t("k0892") : __t("k0893")}
+                aria-label={__t("k0894")}
               >
-                筛选
+                {__t("k0895")}
               </button>
               <button
                 type="button"
@@ -525,9 +558,9 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
                   setShowNewProj(false);
                   onOpenImport();
                 }}
-                title="导入本机对话、文件或文件夹"
+                title={__t("k0896")}
               >
-                + 导入
+                {__t("k0897")}
               </button>
             </div>
           </div>
@@ -538,7 +571,7 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
                 <div className="flat-bar">
                   <input
                     className="flat-input"
-                    placeholder="筛选文件名 / 格式…"
+                    placeholder={__t("k0898")}
                     value={searchText}
                     onChange={(e) => setSearchText(e.target.value)}
                     autoFocus
@@ -575,8 +608,8 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
                   filterGrabStartRef.current = null;
                   setFilterOpen(false);
                 }}
-                title="点击或上拉收起筛选区"
-                aria-label="收起筛选区"
+                title={__t("k0899")}
+                aria-label={__t("k0892")}
               >
                 <span className="agent-cfg-fold-pill" />
               </button>
@@ -593,11 +626,11 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
                 data-testid="new-source-group-form"
               >
                 <div style={{ fontSize: 11, color: "var(--text-3)" }}>
-                  为「{newGroupTarget.title.slice(0, 22)}」新建分组：
+                  {__t("k0900")}{newGroupTarget.title.slice(0, 22)}{__t("k0901")}
                 </div>
                 <input
                   className="flat-input"
-                  placeholder="分组名称，如 访谈 / 笔记 / 论文二"
+                  placeholder={__t("k0902")}
                   value={newGroupName}
                   onChange={(e) => setNewGroupName(e.target.value)}
                   autoFocus
@@ -611,14 +644,14 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
                       setNewGroupName("");
                     }}
                   >
-                    取消
+                    {__t("k0274")}
                   </button>
                   <button
                     type="submit"
                     className="flat-btn primary"
                     disabled={busy || !newGroupName.trim()}
                   >
-                    确定
+                    {__t("k0859")}
                   </button>
                 </div>
               </form>
@@ -626,7 +659,7 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
 
             {filteredSources.length === 0 ? (
               <div style={{ padding: "8px 12px", fontSize: 12, color: "var(--text-3)" }}>
-                无匹配文件
+                {__t("k0903")}
               </div>
             ) : groupedFilteredSources ? (
               groupedFilteredSources.map((sec) => {
@@ -687,7 +720,7 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
               setSrcCtxMenu(null);
               void onOpenSourceFile(target.source_id);
             }}>
-              打开源文件
+              {__t("k0904")}
             </button>
             {onAssignSourceGroup && (
               <>
@@ -719,7 +752,7 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
                     setNewGroupName("");
                   }}
                 >
-                  + 新建分组并移入…
+                  {__t("k0905")}
                 </button>
                 {srcCtxMenu.source.group?.trim() && (
                   <button
@@ -731,7 +764,7 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
                       void onAssignSourceGroup(sid, null);
                     }}
                   >
-                    移出分组
+                    {__t("k0906")}
                   </button>
                 )}
               </>
@@ -748,7 +781,7 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
                     void onTrashSource(target);
                   }}
                 >
-                  移入回收站
+                  {__t("k0347")}
                 </button>
               </>
             )}
@@ -763,11 +796,11 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
               <span>
                 {isPdf
                   ? pdfOutline.length > 0 && pdfOutlineTab === "toc"
-                    ? "章节目录"
-                    : "页面目录"
+                    ? __t("k0907")
+                    : __t("k0908")
                   : isDocument
-                    ? "段落大纲"
-                    : "轮次大纲"}
+                    ? __t("k0909")
+                    : __t("k0910")}
               </span>
               <span className="mod-cnt">
                 {isPdf && pdfOutline.length > 0 && pdfOutlineTab === "toc"
@@ -783,7 +816,7 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
                   data-testid="pdf-outline-tab-toc"
                   onClick={() => setPdfOutlineTab("toc")}
                 >
-                  目录
+                  {__t("k0911")}
                 </button>
                 <button
                   type="button"
@@ -791,7 +824,7 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
                   data-testid="pdf-outline-tab-pages"
                   onClick={() => setPdfOutlineTab("pages")}
                 >
-                  页码
+                  {__t("k0912")}
                 </button>
               </div>
             )}
@@ -834,7 +867,7 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
               </div>
             ) : turnOutline.length === 0 ? (
               <div style={{ padding: "8px 12px", fontSize: 12, color: "var(--text-3)" }}>
-                未打开材料
+                {__t("k0913")}
               </div>
             ) : (
               turnOutline.map((t) => (
@@ -844,7 +877,7 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
                   onClick={() => onJumpTurn(t.turn_idx)}
                   title={
                     isPdf
-                      ? `第 ${t.turn_idx} 页`
+                      ? __t("k0914", { v0: t.turn_idx })
                       : isDocument
                         ? `§${t.turn_idx}: ${t.preview_60}`
                         : `#${t.turn_idx} ${roleLabel(t.role)}: ${t.preview_60}`
@@ -861,14 +894,14 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
                         flexShrink: 0,
                       }}
                     >
-                      {t.role === "user" ? "用" : t.role === "assistant" ? "助" : "系"}
+                      {t.role === "user" ? __t("k0915") : t.role === "assistant" ? __t("k0916") : __t("k0917")}
                     </span>
                   )}
                   <span className="lbl">
-                    {isPdf ? `第 ${t.turn_idx} 页` : t.preview_60 || "（无正文）"}
+                    {isPdf ? __t("k0914", { v0: t.turn_idx }) : t.preview_60 || __t("k0501")}
                   </span>
                   {t.tool_error_count > 0 && (
-                    <span style={{ color: "var(--c-red)", fontSize: 10 }} title="工具报错">
+                    <span style={{ color: "var(--c-red)", fontSize: 10 }} title={__t("k0918")}>
                       !
                     </span>
                   )}
@@ -882,7 +915,7 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
                         background:
                           "linear-gradient(135deg, #b85d56, #c48a3a, #4d8a5e, #4a78a8, #8a639c)",
                       }}
-                      title={`含 ${t.code_colors.length} 种编码色`}
+                      title={__t("k0919", { v0: t.code_colors.length })}
                     />
                   )}
                 </div>

@@ -1,3 +1,4 @@
+import { useI18n } from "../i18n/index.js";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { isBlankDoubleClick } from "../lib/blankDoubleClick.js";
 
@@ -35,6 +36,7 @@ export const ResizableRail: React.FC<ResizableRailProps> = ({
   idleDim = false,
   children,
 }) => {
+  const { t: __t } = useI18n();
   const [dragging, setDragging] = useState(false);
   const [dimmed, setDimmed] = useState(false);
   const hoveredRef = useRef(false);
@@ -130,9 +132,9 @@ export const ResizableRail: React.FC<ResizableRailProps> = ({
           scheduleIdleDim();
         }
       }}
-      title={folded ? `展开${foldLabel}` : undefined}
+      title={folded ? __t("k1019", { v0: foldLabel }) : undefined}
     >
-      <div className="fold-strip" aria-label={`展开${foldLabel}`}>
+      <div className="fold-strip" aria-label={__t("k1019", { v0: foldLabel })}>
         <span className="fold-vert-label">{foldLabel}</span>
         <div className="fold-pill-bar" />
       </div>
@@ -149,7 +151,7 @@ export const ResizableRail: React.FC<ResizableRailProps> = ({
             window.getSelection()?.removeAllRanges();
             onFoldChange(true);
           }}
-          title="拖动调整宽度 · 双击一键折叠"
+          title={__t("k1020")}
         />
       )}
     </aside>

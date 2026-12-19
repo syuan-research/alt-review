@@ -1,3 +1,4 @@
+import { useI18n } from "../i18n/index.js";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   AnchoredQuotationDto,
@@ -75,6 +76,7 @@ const DualTracePane: React.FC<DualTracePaneProps> = ({
   onToast,
   onOpenInSingleReader,
 }) => {
+  const { t: __t } = useI18n();
   const paneRef = useRef<HTMLDivElement | null>(null);
   const [meta, setMeta] = useState<SourceMeta | null>(null);
   const [blocks, setBlocks] = useState<SourceBlockPreviewDto[]>([]);
@@ -111,7 +113,7 @@ const DualTracePane: React.FC<DualTracePaneProps> = ({
       setCodings(detail.codings);
     } catch (err) {
       if (loadSeqRef.current === seq) {
-        onToast(`加载轨迹失败：${err instanceof Error ? err.message : String(err)}`);
+        onToast(__t("k0514", { v0: err instanceof Error ? err.message : String(err) }));
       }
     } finally {
       if (loadSeqRef.current === seq) setLoading(false);
@@ -311,7 +313,7 @@ const DualTracePane: React.FC<DualTracePaneProps> = ({
         setUndoStack((prev) => [
           ...prev.slice(-19),
           {
-            label: prevCoding ? "修改批注" : "新增批注",
+            label: prevCoding ? __t("k0057") : __t("k0055"),
             undo: async () => {
               if (prevCoding) {
                 await api.upsertCoding(projectSlug, {
@@ -333,7 +335,7 @@ const DualTracePane: React.FC<DualTracePaneProps> = ({
         await refreshAnnotations(projectSlug, sourceId);
         await onDataMutated();
       } catch (err) {
-        onToast(`保存批注失败：${err instanceof Error ? err.message : String(err)}`);
+        onToast(__t("k0515", { v0: err instanceof Error ? err.message : String(err) }));
         return false;
       }
     },
@@ -355,7 +357,7 @@ const DualTracePane: React.FC<DualTracePaneProps> = ({
         setUndoStack((s) => [
           ...s.slice(-19),
           {
-            label: "修改批注",
+            label: __t("k0057"),
             undo: async () => {
               await api.upsertCoding(projectSlug, {
                 source_id: sourceId,
@@ -370,7 +372,7 @@ const DualTracePane: React.FC<DualTracePaneProps> = ({
         await refreshAnnotations(projectSlug, sourceId);
         await onDataMutated();
       } catch (err) {
-        onToast(`更新批注失败：${err instanceof Error ? err.message : String(err)}`);
+        onToast(__t("k0516", { v0: err instanceof Error ? err.message : String(err) }));
       }
     },
     [projectSlug, sourceId, refreshAnnotations, onDataMutated, onToast],
@@ -387,7 +389,7 @@ const DualTracePane: React.FC<DualTracePaneProps> = ({
           setUndoStack((s) => [
             ...s.slice(-19),
             {
-              label: "删除批注",
+              label: __t("k0059"),
               undo: async () => {
                 await api.restoreCoding(projectSlug, {
                   coding: prevCoding,
@@ -400,7 +402,7 @@ const DualTracePane: React.FC<DualTracePaneProps> = ({
         await refreshAnnotations(projectSlug, sourceId);
         await onDataMutated();
       } catch (err) {
-        onToast(`删除批注失败：${err instanceof Error ? err.message : String(err)}`);
+        onToast(__t("k0517", { v0: err instanceof Error ? err.message : String(err) }));
       }
     },
     [projectSlug, sourceId, codings, quotationMap, refreshAnnotations, onDataMutated, onToast],
@@ -417,7 +419,7 @@ const DualTracePane: React.FC<DualTracePaneProps> = ({
           setUndoStack((s) => [
             ...s.slice(-19),
             {
-              label: "拖拽调整高亮边界",
+              label: __t("k0103"),
               undo: async () => {
                 await api.updateQuotationTarget(projectSlug, quotationId, prevTarget, applied, prevQuote);
               },
@@ -428,7 +430,7 @@ const DualTracePane: React.FC<DualTracePaneProps> = ({
         await refreshAnnotations(projectSlug, sourceId);
         await onDataMutated();
       } catch (err) {
-        onToast(`调整高亮边界失败：${err instanceof Error ? err.message : String(err)}`);
+        onToast(__t("k0518", { v0: err instanceof Error ? err.message : String(err) }));
       }
     },
     [projectSlug, sourceId, quotationMap, refreshAnnotations, onDataMutated, onToast],
@@ -442,9 +444,9 @@ const DualTracePane: React.FC<DualTracePaneProps> = ({
       await last.undo();
       await refreshAnnotations(projectSlug, sourceId);
       await onDataMutated();
-      onToast(`已撤销${paneId === "left" ? "左窗格" : "右窗格"}：${last.label}`);
+      onToast(__t("k0519", { v0: paneId === "left" ? __t("k0520") : __t("k0521"), v1: last.label }));
     } catch (err) {
-      onToast(`撤销失败：${err instanceof Error ? err.message : String(err)}`);
+      onToast(__t("k0522", { v0: err instanceof Error ? err.message : String(err) }));
     }
   }, [undoStack, sourceId, projectSlug, paneId, refreshAnnotations, onDataMutated, onToast]);
 
@@ -467,9 +469,9 @@ const DualTracePane: React.FC<DualTracePaneProps> = ({
           value={sourceId ?? ""}
           onChange={(e) => onChangeSourceId(e.target.value)}
           data-testid={`dual-select-${paneId}`}
-          aria-label={paneId === "left" ? "左窗格轨迹" : "右窗格轨迹"}
+          aria-label={paneId === "left" ? __t("k0523") : __t("k0524")}
         >
-          {sources.length === 0 && <option value="">无可用轨迹</option>}
+          {sources.length === 0 && <option value="">{__t("k0525")}</option>}
           {sources.map((s) => (
             <option key={s.source_id} value={s.source_id}>
               {s.title} ({s.harness})
@@ -482,17 +484,17 @@ const DualTracePane: React.FC<DualTracePaneProps> = ({
             type="button"
             className={`micro-btn${scanAllMargin ? " on" : ""}`}
             onClick={() => setScanAllMargin((v) => !v)}
-            title="本窗格随文边注开关"
+            title={__t("k0526")}
           >
-            边注
+            {__t("k0527")}
           </button>
           <button
             type="button"
             className={`micro-btn${onlyAnnotated ? " on" : ""}`}
             onClick={() => setOnlyAnnotated((v) => !v)}
-            title="仅显示有批注的轮次"
+            title={__t("k0528")}
           >
-            仅批注
+            {__t("k0529")}
           </button>
           {undoStack.length > 0 && (
             <button
@@ -500,9 +502,9 @@ const DualTracePane: React.FC<DualTracePaneProps> = ({
               className="micro-btn"
               onClick={() => void handleUndo()}
               data-testid={`dual-undo-${paneId}`}
-              title={`撤销本窗格：${undoStack[undoStack.length - 1]?.label ?? ""}`}
+              title={__t("k0530", { v0: undoStack[undoStack.length - 1]?.label ?? "" })}
             >
-              撤销 ({undoStack.length})
+              {__t("k0531")}{undoStack.length})
             </button>
           )}
           {sourceId && (
@@ -510,9 +512,9 @@ const DualTracePane: React.FC<DualTracePaneProps> = ({
               type="button"
               className="micro-btn"
               onClick={() => onOpenInSingleReader(sourceId, focusedTurn)}
-              title="在单轨阅读器中打开此轨迹"
+              title={__t("k0532")}
             >
-              单栏打开
+              {__t("k0533")}
             </button>
           )}
         </div>
@@ -525,12 +527,12 @@ const DualTracePane: React.FC<DualTracePaneProps> = ({
         onMouseUp={handleMouseUp}
       >
         {loading ? (
-          <div style={{ padding: 24, fontSize: "var(--fs-sm)", color: "var(--text-3)" }}>加载轨迹中…</div>
+          <div style={{ padding: 24, fontSize: "var(--fs-sm)", color: "var(--text-3)" }}>{__t("k0534")}</div>
         ) : !sourceId || !meta ? (
-          <div style={{ padding: 24, fontSize: "var(--fs-sm)", color: "var(--text-3)" }}>请在上方选择一条轨迹。</div>
+          <div style={{ padding: 24, fontSize: "var(--fs-sm)", color: "var(--text-3)" }}>{__t("k0535")}</div>
         ) : visibleTurns.length === 0 ? (
           <div style={{ padding: 24, fontSize: "var(--fs-sm)", color: "var(--text-3)" }}>
-            {onlyAnnotated ? "当前轨迹暂无批注轮次。" : "该轨迹暂无可展示的轮次。"}
+            {onlyAnnotated ? __t("k0536") : __t("k0537")}
           </div>
         ) : (
           <div className="dual-stream-inner">
@@ -643,6 +645,7 @@ export const DualTraceReader: React.FC<DualTraceReaderProps> = ({
   onOpenInSingleReader,
   onJumpToQuotation,
 }) => {
+  const { t: __t } = useI18n();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [splitPct, setSplitPct] = useState(50);
   const [rightMode, setRightMode] = useState<DualRightMode>(initialRightMode);
@@ -708,7 +711,7 @@ export const DualTraceReader: React.FC<DualTraceReaderProps> = ({
       <div className="dual-reader-toolbar">
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <span style={{ fontSize: "var(--fs-xs)", color: "var(--text-2)", fontWeight: 550 }}>
-            {rightMode === "memo" ? "并排模式 · 左读原文 / 右写 Memo" : "双轨模式 · 左右独立对照"}
+            {rightMode === "memo" ? __t("k0538") : __t("k0539")}
           </span>
           <div style={{ display: "inline-flex", gap: 4 }}>
             <button
@@ -717,7 +720,7 @@ export const DualTraceReader: React.FC<DualTraceReaderProps> = ({
               data-testid="dual-mode-trace"
               onClick={() => setRightMode("trace")}
             >
-              对比轨迹
+              {__t("k0540")}
             </button>
             <button
               type="button"
@@ -725,7 +728,7 @@ export const DualTraceReader: React.FC<DualTraceReaderProps> = ({
               data-testid="dual-mode-memo"
               onClick={() => setRightMode("memo")}
             >
-              并排写 Memo
+              {__t("k0541")}
             </button>
           </div>
         </div>
@@ -740,7 +743,7 @@ export const DualTraceReader: React.FC<DualTraceReaderProps> = ({
                 setRightSourceId(leftSourceId);
               }}
             >
-              左右互换
+              {__t("k0542")}
             </button>
           )}
           <button
@@ -748,7 +751,7 @@ export const DualTraceReader: React.FC<DualTraceReaderProps> = ({
             className="micro-btn"
             onClick={() => setSplitPct(50)}
           >
-            重置 50/50
+            {__t("k0543")}
           </button>
         </div>
       </div>
@@ -777,7 +780,7 @@ export const DualTraceReader: React.FC<DualTraceReaderProps> = ({
         <div
           className="dual-divider"
           onPointerDown={startResize}
-          title="拖动调整左右双轨宽度"
+          title={__t("k0544")}
         />
 
         <div style={{ width: `${100 - splitPct}%`, minWidth: 0, height: "100%", display: "flex" }}>
