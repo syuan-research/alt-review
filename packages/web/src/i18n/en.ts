@@ -177,7 +177,7 @@ export const en: Record<MessageKey, string> = {
   "k0172": "Alt Review Workbench",
   "k0173": "Browse recent local Alt Theory / Codex / Antigravity / ZCode conversations, or drag DOCX, PDF, Markdown, TXT, JSONL files and session folders into the window to start annotating.",
   "k0174": "Import local conversations or files…",
-  "k0175": "Click “+ Project” on the left to create a coding project first.",
+  "k0175": "Open the top-left project menu to create a coding project first.",
   "k0176": "Back to reading #",
   "k0177": "Dismiss return hint",
   "k0178": "Full content loaded — reselect text to annotate",

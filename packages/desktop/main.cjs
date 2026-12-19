@@ -95,6 +95,7 @@ function canRunLocalIntegration() {
 function getIntegrationOptions() {
   const layout = resolveRuntimeLayout();
   return {
+    packaged: layout.packaged,
     platform: process.platform,
     appExecutable: process.execPath,
     cliMain: layout.cliMain,

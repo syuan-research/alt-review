@@ -28,7 +28,7 @@ Follow the four-stage CLI flow: **Orient -> Read -> Write -> Maintain**. Every c
   - `alt-review show <source-id> --reflow [--pages 2-4] [--json]` (clean paragraphs, headings, page/source slices, and figure/table locations; quote from canonical offsets, never display offsets; fall back to ordinary `show` if `status !== "ready"`).
 - **Read a conversation / Markdown / DOCX / TXT**:
   - `alt-review outline <source-id>` -> `{ meta, turn_outline, outlier_flags }`
-  - `alt-review show <source-id> [--turns 3..6] [--before N] [--after N] [--include-tools] [--include-thinking]`
+  - `alt-review show <source-id> [--turns 3..6] [--before N] [--after N] [--include-tools] [--include-thinking] [--include-meta]`
   - `alt-review search <query> [--project <slug>] [--role all|user|assistant|tool|system] [--limit N]`
   - `alt-review source original <source-id>` -> `{ path }` (archived original PDF/DOCX/MD path when available)
 - **Read a single Quotation**:
@@ -56,12 +56,12 @@ Target selector syntax: `source`, `turns:3..6`, `blocks:4..6`, or `span:<block-i
 
 ## 4. Import & Maintain
 
-- **Import**: `alt-review init "<Name>"` then `alt-review import "<path>" --project "<slug>" --archive-raw` (add `--import-marks` for Alt Theory sessions). Common local session paths if user asks to locate one:
-  - Codex: `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`
+- **Import**: `alt-review init "<Name>"` then `alt-review import "<path>" --project "<slug>" --archive-raw [--on-duplicate reuse|skip|as_new]` (add `--import-marks` for Alt Theory sessions). Common local session paths if user asks to locate one:
+  - Codex: `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` (and `~/.codex/archived_sessions/`)
   - Antigravity: `~/.gemini/antigravity-cli/brain/<uuid>/.system_generated/logs/transcript_full.jsonl`
   - ZCode: `~/.zcode/cli/db/db.sqlite` (run without `::<id>` to list IDs, then `"<db>::<id>" --adapter zcode`)
-  - Alt Theory / MD / DOCX / PDF / TXT: pass folder or file directly.
+  - Alt Theory: `~/.alt-theory/data/sessions/` (or pass session folder directly); MD / DOCX / PDF / TXT: pass file or folder directly.
   - Refreshing an existing Source: pass `--target-source <id>` and follow conflict `code` (`TRASHED_DUPLICATE`, `REVIEWED_APPEND_CONFIRM`, `HISTORY_DIVERGED`, `AMBIGUOUS_IMPORT_TARGET`) with user confirmation.
 - **Memos**: `memo list`, `memo add <title> --scope code|free [--code <id>] --markdown-file <path>`, `memo edit <id> --expected-updated-at <ts> --markdown-file <path>`, `memo links <id>`, `memo search <q>`. Link quotations with `[[quote:<qid>]]`.
 - **Codebook & Quotations**: `code list|add|rename|move|merge|split|stats|merge-preview|undo|judge-slice`; `quotation trim <qid> --target <target>`; `quotation split <project> <qid> (--offset <n> | --before-block <id> | --before-segment <n>) [--coding-policy duplicate|keep_left|keep_right]`; `drift-context <code-id>`.
-- **Snapshots, Trash & Export**: `snapshot list|save|diff|restore|import --on-conflict stage`; `trash list|add|restore|preview|purge --confirm`; `export-html`, `export-qdc`, `import-qdc --dry-run`, `export-qdpx`.
+- **Snapshots, Sources, Trash & Export**: `source check-updates | pdf-layout | fork-upgrade-pdf`; `snapshot list|save|diff|restore|import --on-conflict stage`; `trash list|add|restore|preview|purge --confirm`; `export-html`, `export-qdc`, `import-qdc --dry-run`, `export-qdpx`.
