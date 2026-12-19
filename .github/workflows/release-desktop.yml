@@ -34,6 +34,9 @@ jobs:
       - name: Typecheck
         run: pnpm typecheck
 
+      - name: Build packages
+        run: pnpm build
+
       - name: Unit tests
         run: pnpm test
 
@@ -92,6 +95,9 @@ jobs:
 
       - name: Typecheck
         run: pnpm typecheck
+
+      - name: Build packages
+        run: pnpm build
 
       - name: Unit tests
         run: pnpm test
