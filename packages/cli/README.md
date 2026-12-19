@@ -1,6 +1,6 @@
 # Alt Review CLI and local API
 
-Build the workspace with `pnpm build`. Run `node packages/cli/dist/main.js --help` from the repository, or use the `alt-review` bin from `@alt-review/cli`.
+Build the workspace with `pnpm build`. Run `node packages/cli/dist/main.js --help` from the repository, use the `alt-review` bin from `@alt-review/cli`, or use the zero-Node `alt-review` CLI wrapper installed by the packaged desktop app (via `ELECTRON_RUN_AS_NODE=1`).
 
 Alt Review stores projects under `~/.alt-review/data` by default. You can persist another data directory in `~/.alt-review/config.json` via `alt-review config set data-dir <path>` (override with `ALT_REVIEW_DATA_DIR` or `--data-dir`). Use `alt-review status` or `alt-review projects` to inspect the active data directory and projects. Each workspace has its own SQLite index in local app data/cache; set `ALT_REVIEW_INDEX_PATH` or pass `--index-path` to choose a specific local index file.
 
@@ -90,8 +90,8 @@ Project routes below are relative to `/api/projects/<project-slug>`. The global 
 | `GET /working-doc` | Read-only text/Markdown preview for the file configured in `project.fields.working_doc` |
 | `GET /sources?include_trashed=true` | `SourceListItemDto[]`; omit the parameter for active Sources |
 | `POST /import` | `{path, adapter?, as_new?, target_source_id?, import_marks?, archive_raw?, raw_library_dir?, trashed_policy?, update_policy?}` → import result (automatically strips wrapping quotes on `path`) |
-| `GET /import/discover?limit=…` | Auto-discovers local Alt Theory, Codex, Antigravity (`agy`), and ZCode conversations (`{harnesses, sessions}` with `already_imported`) |
-| `GET /import/search?q=…&harness=…&cwd=…&limit=…` | Case-insensitive substring search across decoded local sessions, returning `{sessions}` with one `match` (block ID, turn, snippet) per hit. The URL's project determines which already-imported Sources to exclude, including trashed Sources. Optional `cwd` restricts results to a workspace directory and its subdirectories. The default limit is 25, capped at 200. Aborting the HTTP request stops the search worker. |
+| `GET /import/discover?limit=…` | Auto-discovers local Alt Theory (`~/.alt-theory/data/sessions`, `~/.alt-theory/sessions`, app-data roots), Codex (active `sessions/` + `archived_sessions/`, lazily grouped by thread lineage with `segment_count` / `segment_paths`), Antigravity (`agy`), and ZCode conversations (`{harnesses, sessions}` with `already_imported`) |
+| `GET /import/search?q=…&harness=…&cwd=…&limit=…` | Case-insensitive substring search across decoded local sessions, returning `{sessions}` with one `match` (block ID, turn, snippet, plus `block_kind`/`block_role` in adapter search) per hit. The URL's project determines which already-imported Sources to exclude, including trashed Sources. Optional `cwd` restricts results to a workspace directory and its subdirectories. The default limit is 25, capped at 200 (adapter API supports `blockKinds`/`roles` filters up to 1000). Aborting the HTTP request stops the search worker. |
 | `GET /import/preview?target=…` | Decodes up to 16 turns of a discovered/local target for right-pane preview (`ImportPreviewDto`) |
 | `POST /import/scan-folder` | `{path}` → scans a local folder (single Alt Theory session or folder of notes/sessions) and returns `{folder, sessions}` |
 | `POST /import/upload` | `{files: [{relative_path, content_base64}], target_source_id?, import_marks?, archive_raw?, trashed_policy?, update_policy?}` → browser upload. Structured conflicts appear in each affected `errors` entry. |
@@ -103,6 +103,7 @@ Project routes below are relative to `/api/projects/<project-slug>`. The global 
 | `PATCH /sources/<id>` | `UpdateSourceStateRequest` → `SourceMeta` |
 | `POST /sources/<id>/trash`, `POST /sources/<id>/restore` | `SourceMeta` |
 | `POST /sources/<id>/fork-resegment` | Snapshot-safe `Fork & Migrate` re-segmentation for Markdown documents using current structural chunk rules (`SaveImportedSourceResult` with `migration` report) |
+| `POST /sources/<id>/fork-upgrade-pdf` | Snapshot-safe `Fork & Migrate` upgrading a legacy PDF Source from its archived original to `band-v2` reading order |
 | `GET /sources/<id>/purge-preview`, `POST /sources/<id>/purge` | `PurgeSourcePreview`. The POST accepts `{confirm: true}` and requires a trashed Source. |
 | `GET /poll?source_id=…` | `PollCursorDto` (`etag`, `blocks_etag`, `watched_files`) and `ETag` |
 | `GET /codes` | `CodebookFile` |
@@ -116,12 +117,15 @@ Project routes below are relative to `/api/projects/<project-slug>`. The global 
 | `GET /codes/<id>/judge-slice` | `CodeJudgeSliceDto` |
 | `POST /codes/split` | `SplitCodeRequest` → `CodeNode[]` |
 | `POST /codings` | `UpsertCodingRequest` → `{coding, quotation}` |
-| `GET /annotations?include_trashed=true` | Project-wide `{quotations, codings, exemplars}` (active sources by default) |
+| `GET /annotations?include_trashed=true&locations=true` | Project-wide `{quotations, codings, exemplars}` (active sources by default; `locations=true` includes resolved quotation location metadata) |
 | `DELETE /codings/<id>` | Returns removed `Coding` for Undo |
 | `POST /codings/restore` | `RestoreCodingRequest` → `Coding` |
 | `PATCH /quotations/<qid>/target` | `{target, expected?}` → `Quotation`. Undo sends `{restore, expected}`. Both states use `targetState(quotation)` from `@alt-review/core/evidence`. Stale edits return 409. |
 | `POST /quotations/<qid>/split` | `{split_offset, coding_policy?}` or `{split_before_block_id, coding_policy?}` or `{split_before_segment_index, coding_policy?}` → `{left, right, codings, undo_record}`. Both halves include their anchors. The undo record contains the original Quotation and Coding plus the new Quotation ID. |
 | `GET /export-html?sources=…&codes=…&include_memos=false&include_exemplars=false&title=…` | `text/html; charset=utf-8`. All parameters are optional. |
+| `POST /export-qdc`, `POST /import-qdc` | Export REFI-QDA `.qdc` XML or preview/apply GUID-matched `.qdc` Codebook import (`{xml, dry_run?, overwrite_fields?}`) |
+| `POST /export-qdpx` | Export REFI-QDA `.qdpx` ZIP (`response: "file" \| "report" \| "json"`, optional `source_ids`/`code_ids`/`line_endings`) |
+| `GET /reading-rounds`, `POST /reading-rounds` | List or append named reading rounds (`reading-rounds.jsonl`) |
 | `GET /memos?scope=…&code_id=…`, `GET /memos/<id>` | `AnalyticalMemo[]` or `AnalyticalMemo` |
 | `GET /memos?q=…&limit=…` | `MemoSearchHitDto[]` |
 | `POST /memos`, `PATCH /memos/<id>`, `DELETE /memos/<id>` | `CreateMemoRequest`, `UpdateMemoRequest`, or deletion. A stale `expected_updated_at` returns HTTP 409 with `current`. |
