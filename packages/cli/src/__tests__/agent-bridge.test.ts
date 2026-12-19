@@ -226,6 +226,13 @@ it("bridges Alt Theory discovery, approval, stopped-run reply, visibility and re
     expect(mock.received).toContainEqual(expect.objectContaining({ route: expect.stringMatching(/config$/),
       body: { kind: "model", modelOverride: { provider: "fixture", modelId: "synthetic", thinkingLevel: "high" } } }));
 
+    const beforeEffort = mock.received.length;
+    const effort = await app.call(route + "/config", { reasoning_effort: "high" }, "PATCH");
+    expect(effort.status).toBe(200);
+    expect(mock.received.slice(beforeEffort)).toEqual([expect.objectContaining({
+      route: expect.stringMatching(/config$/), body: { kind: "thinking", thinkingLevel: "high" },
+    })]);
+
     mock.token("rotated");
     writeDiscovery(mock.port, "rotated");
     const patched = await (await app.call(route + "/config", { visibility: "background" }, "PATCH")).json();

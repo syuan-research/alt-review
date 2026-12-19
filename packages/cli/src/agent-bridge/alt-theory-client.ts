@@ -203,9 +203,10 @@ export class AltTheoryClient implements Connector {
     const route = sessionPath(thread.native_id) + "/config";
     let state;
     if (input.approval_mode) this.permission(input.approval_mode);
-    if (input.model || input.reasoning_effort) {
-      const current = input.model ? undefined : fields(fields((await this.read(thread)).snapshot).currentModel);
-      state = await this.json(route, "PATCH", { kind: "model", modelOverride: this.model(input, current) });
+    if (input.model) {
+      state = await this.json(route, "PATCH", { kind: "model", modelOverride: this.model(input) });
+    } else if (input.reasoning_effort) {
+      state = await this.json(route, "PATCH", { kind: "thinking", thinkingLevel: input.reasoning_effort });
     }
     if (input.approval_mode) state = await this.json(route, "PATCH", { kind: "permission", permission: input.approval_mode });
     if (input.visibility) state = await this.json(route, "PATCH", { kind: "visibility", listVisibility: input.visibility });
