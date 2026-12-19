@@ -965,7 +965,7 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
                     className={`tb-btn${editor.isActive("bulletList") ? " active" : ""}`}
                     onClick={() => editor.chain().focus().toggleBulletList().run()}
                   >
-                    {__t("k0255")}
+                    {__t("k1323")}
                   </button>
                   <button
                     type="button"

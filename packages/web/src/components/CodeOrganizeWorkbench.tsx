@@ -21,12 +21,9 @@ interface CodeOrganizeWorkbenchProps {
   codes: CodeNode[];
   sources: SourceListItemDto[];
   dataVersion: number;
-  undoLabel: string | null;
-  onUndo: () => Promise<void>;
   onPushUndo: (entry: OrganizeUndoEntry) => void;
   onDataMutated: () => Promise<void>;
   onJumpToQuotation: (sourceId: string, quotationId: string, blockId?: string) => void;
-  onBackToReader: () => void;
   onToast: (msg: string, isError?: boolean) => void;
 }
 
@@ -482,12 +479,9 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
   codes,
   sources,
   dataVersion,
-  undoLabel,
-  onUndo,
   onPushUndo,
   onDataMutated,
   onJumpToQuotation,
-  onBackToReader,
   onToast,
 }) => {
   const { t: __t } = useI18n();
@@ -1313,20 +1307,6 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
             onClick={() => setShowNewCode((v) => !v)}
           >
             {__t("k0455")}
-          </button>
-          {undoLabel && (
-            <button
-              type="button"
-              className="flat-btn"
-              data-testid="org-undo-btn"
-              onClick={() => void onUndo()}
-              title={undoLabel}
-            >
-              {__t("k0138")}
-            </button>
-          )}
-          <button type="button" className="flat-btn" onClick={onBackToReader}>
-            {__t("k0375")}
           </button>
         </div>
       </header>

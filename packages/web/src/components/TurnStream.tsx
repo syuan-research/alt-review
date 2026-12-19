@@ -25,6 +25,8 @@ import {
   type ProjectedBlockSpan,
   type QuotationHighlightMeta,
 } from "./MarkdownText.js";
+import { SourceActionsMenu } from "./SourceActionsMenu.js";
+import { ROUND_STATUS_KEYS, type ReadingRoundsModel } from "./ReadingRounds.js";
 import {
   describeQuotationTarget,
   formatBytes,
@@ -1756,7 +1758,7 @@ interface DocHeaderProps {
   outlierFlags: OutlierFlag[];
   wholeSourceAnnotations: TurnAnnotationItem[];
   codeMap: Map<string, CodeNode>;
-  onUpdateVerdict: (verdict: BinaryVerdict | null) => Promise<void>;
+  onUpdateVerdict: (verdict: BinaryVerdict | null) => void | Promise<void>;
   onOpenWholeCodePicker: (existingQuotationId: string | null, anchorRect: DOMRect) => void;
   onClickQuotation: (qid: string) => void;
   onUpdateCoding: (
@@ -1768,6 +1770,17 @@ interface DocHeaderProps {
   canResegment?: boolean;
   onForkResegment?: () => void;
   resegmenting?: boolean;
+  reading: ReadingRoundsModel;
+  changedSource?: boolean;
+  checkingUpdate?: boolean;
+  onCheckUpdate?: () => void;
+  onSyncUpdate?: () => void;
+  scanAllMargin?: boolean;
+  onToggleScanMargin?: () => void;
+  codeLabelMode?: CodeLabelDisplayMode;
+  onCycleCodeLabelMode?: () => void;
+  onOpenDual?: () => void;
+  hideSourceActions?: boolean;
 }
 
 export const DocHeader: React.FC<DocHeaderProps> = React.memo(
@@ -1786,31 +1799,27 @@ export const DocHeader: React.FC<DocHeaderProps> = React.memo(
     canResegment,
     onForkResegment,
     resegmenting,
+    reading,
+    changedSource = false,
+    checkingUpdate = false,
+    onCheckUpdate,
+    onSyncUpdate,
+    scanAllMargin = false,
+    onToggleScanMargin,
+    codeLabelMode = "none",
+    onCycleCodeLabelMode,
+    onOpenDual,
+    hideSourceActions = false,
   }) => {
   const { t: __t } = useI18n();
     const primaryWhole = wholeSourceAnnotations[0] ?? null;
     const isDoc = isDocumentSource(meta);
-    const [opsHidden, setOpsHidden] = useState(false);
-    const [opsHover, setOpsHover] = useState(false);
-    const [opsTick, setOpsTick] = useState(0);
-    const revealTimerRef = useRef<number | null>(null);
-
-    React.useEffect(() => {
-      setOpsHidden(false);
-      setOpsTick((n) => n + 1);
-    }, [meta.source_id]);
-
-    React.useEffect(() => {
-      if (opsHidden || opsHover) return;
-      const timer = window.setTimeout(() => setOpsHidden(true), 30_000);
-      return () => window.clearTimeout(timer);
-    }, [opsHidden, opsHover, opsTick]);
-
-    React.useEffect(() => {
-      return () => {
-        if (revealTimerRef.current) window.clearTimeout(revealTimerRef.current);
-      };
-    }, []);
+    const activeRound = reading.rounds.find((r) => r.id === reading.id) ?? reading.rounds[0];
+    const rawRoundStatus = activeRound?.files[meta.source_id];
+    const roundStatusKey =
+      rawRoundStatus && rawRoundStatus in ROUND_STATUS_KEYS
+        ? ROUND_STATUS_KEYS[rawRoundStatus as keyof typeof ROUND_STATUS_KEYS]
+        : null;
 
     return (
       <header className="doc-head">
@@ -1818,6 +1827,12 @@ export const DocHeader: React.FC<DocHeaderProps> = React.memo(
           <span>{meta.harness}</span>
           {!isDoc && meta.primary_model && <span>· {meta.primary_model}</span>}
           <span>· {meta.turn_count} {meta.harness === "pdf" ? __t("k0342") : isDoc ? __t("k0343") : __t("k0344")}</span>
+          {activeRound && (
+            <span className="doc-round-chip" data-testid="doc-round-status" title={activeRound.name}>
+              <span className="doc-round-name">{activeRound.name}</span>
+              <span className="doc-round-state">{roundStatusKey ? __t(roundStatusKey) : "—"}</span>
+            </span>
+          )}
           {meta.source_truncated && (
             <span className="warn-pill" title={__t("k1280")}>
               {__t("k1281")}
@@ -1832,41 +1847,48 @@ export const DocHeader: React.FC<DocHeaderProps> = React.memo(
 
         <div className="doc-title-row">
           <h1 className="doc-title">{meta.title}</h1>
-          {evalMode && (
-            <div className="verdict-group" aria-label={__t("k1283")}>
+          <div className="doc-title-actions">
+            {onOpenDual && (
               <button
                 type="button"
-                className={`thumb-btn${meta.verdict === "pass" ? " up-on" : ""}`}
-                onClick={() => void onUpdateVerdict(meta.verdict === "pass" ? null : "pass")}
-                title={__t("k1284")}
+                className="doc-split-btn"
+                data-testid="doc-open-dual-btn"
+                onClick={onOpenDual}
+                title={__t("k0127")}
+                aria-label={__t("k0128")}
               >
-                <ThumbUpIcon size={12} />
-                <span>Pass</span>
+                <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+                  <rect x="1.8" y="2.8" width="12.4" height="10.4" rx="1" />
+                  <path d="M8 2.8V13.2" />
+                </svg>
               </button>
-              <button
-                type="button"
-                className={`thumb-btn${meta.verdict === "fail" ? " dn-on" : ""}`}
-                onClick={() => void onUpdateVerdict(meta.verdict === "fail" ? null : "fail")}
-                title={__t("k1285")}
-              >
-                <ThumbDownIcon size={12} />
-                <span>Fail</span>
-              </button>
-            </div>
-          )}
+            )}
+            {evalMode && (
+              <div className="verdict-group" aria-label={__t("k1283")}>
+                <button
+                  type="button"
+                  className={`thumb-btn${meta.verdict === "pass" ? " up-on" : ""}`}
+                  onClick={() => void onUpdateVerdict(meta.verdict === "pass" ? null : "pass")}
+                  title={__t("k1284")}
+                >
+                  <ThumbUpIcon size={12} />
+                  <span>Pass</span>
+                </button>
+                <button
+                  type="button"
+                  className={`thumb-btn${meta.verdict === "fail" ? " dn-on" : ""}`}
+                  onClick={() => void onUpdateVerdict(meta.verdict === "fail" ? null : "fail")}
+                  title={__t("k1285")}
+                >
+                  <ThumbDownIcon size={12} />
+                  <span>Fail</span>
+                </button>
+              </div>
+            )}
+          </div>
         </div>
 
-        <div
-          className="doc-tags-line"
-          onMouseEnter={() => setOpsHover(true)}
-          onMouseLeave={() => {
-            setOpsHover(false);
-            if (revealTimerRef.current) {
-              window.clearTimeout(revealTimerRef.current);
-              revealTimerRef.current = null;
-            }
-          }}
-        >
+        <div className="doc-tags-line">
           {wholeSourceAnnotations.map(({ quotation, coding }) =>
             coding.code_ids.map((cid) => {
               const node = codeMap.get(cid);
@@ -1899,91 +1921,30 @@ export const DocHeader: React.FC<DocHeaderProps> = React.memo(
               );
             }),
           )}
-          {opsHidden ? (
-            <button
-              type="button"
-              className="chip-add doc-ops-reveal"
-              data-testid="doc-ops-reveal-btn"
-              title={__t("k1288")}
-              onMouseEnter={() => {
-                if (revealTimerRef.current) window.clearTimeout(revealTimerRef.current);
-                revealTimerRef.current = window.setTimeout(() => {
-                  setOpsHidden(false);
-                  setOpsTick((n) => n + 1);
-                }, 300);
-              }}
-              onClick={(e) => {
-                e.stopPropagation();
-                setOpsHidden(false);
-                setOpsTick((n) => n + 1);
-              }}
-            >
-              ⋯
-            </button>
-          ) : (
-            <>
-              <button
-                type="button"
-                className="chip-add"
-                data-testid="whole-source-code-btn"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setOpsTick((n) => n + 1);
-                  onOpenWholeCodePicker(
-                    primaryWhole?.quotation.quotation_id ?? null,
-                    e.currentTarget.getBoundingClientRect(),
-                  );
-                }}
-              >
-                {isDoc ? __t("k1289") : __t("k1290")}
-              </button>
-              {onOpenOriginal && (
-                <button
-                  type="button"
-                  className="chip-add"
-                  data-testid="open-original-file-btn"
-                  title={__t("k1291")}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setOpsTick((n) => n + 1);
-                    onOpenOriginal();
-                  }}
-                >
-                  {__t("k0904")}
-                </button>
-              )}
-              {onCopySourceRef && (
-                <button
-                  type="button"
-                  className="chip-add"
-                  data-testid="copy-source-ref-btn"
-                  title={__t("k1292")}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setOpsTick((n) => n + 1);
-                    onCopySourceRef();
-                  }}
-                >
-                  {__t("k1293")}
-                </button>
-              )}
-              {isDoc && canResegment && onForkResegment && (
-                <button
-                  type="button"
-                  className="chip-add"
-                  data-testid="resegment-doc-btn"
-                  disabled={resegmenting}
-                  title={__t("k1294")}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setOpsTick((n) => n + 1);
-                    onForkResegment();
-                  }}
-                >
-                  {resegmenting ? __t("k1295") : __t("k1296")}
-                </button>
-              )}
-            </>
+          {!hideSourceActions && (
+            <SourceActionsMenu
+              sourceId={meta.source_id}
+              reading={reading}
+              isDocument={isDoc}
+              isPdf={meta.harness === "pdf"}
+              primaryWholeQuotationId={primaryWhole?.quotation.quotation_id ?? null}
+              onWholeSourceCode={onOpenWholeCodePicker}
+              changed={changedSource}
+              checkingUpdate={checkingUpdate}
+              onCheckUpdate={onCheckUpdate}
+              onSyncUpdate={onSyncUpdate}
+              onOpenOriginal={onOpenOriginal}
+              onCopySourceRef={onCopySourceRef}
+              canResegment={canResegment}
+              resegmenting={resegmenting}
+              onForkResegment={onForkResegment}
+              scanAllMargin={scanAllMargin}
+              showScanMargin
+              onToggleScanMargin={onToggleScanMargin}
+              codeLabelMode={codeLabelMode}
+              showCodeLabelMode
+              onCycleCodeLabelMode={onCycleCodeLabelMode}
+            />
           )}
         </div>
       </header>

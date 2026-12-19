@@ -15,7 +15,6 @@ interface CodeDetailPanelProps {
   code: CodeNode;
   sources: SourceListItemDto[];
   dataVersion: number;
-  onBack: () => void;
   onOpenMemo: (memoId: string) => void;
   onJumpToQuotation: (sourceId: string, quotationId: string) => void;
   onDataMutated: () => Promise<void>;
@@ -33,7 +32,6 @@ export const CodeDetailPanel: React.FC<CodeDetailPanelProps> = ({
   code,
   sources,
   dataVersion,
-  onBack,
   onOpenMemo,
   onJumpToQuotation,
   onDataMutated,
@@ -130,9 +128,6 @@ export const CodeDetailPanel: React.FC<CodeDetailPanelProps> = ({
               onClick={() => void handleExportJudgeSlice()}
             >
               {__t("k0374")}
-            </button>
-            <button type="button" className="flat-btn" onClick={onBack}>
-              {__t("k0375")}
             </button>
           </div>
         </div>

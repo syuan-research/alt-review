@@ -152,16 +152,32 @@ const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 
 await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: baseUrl });
 async function readerSetting(id) {
-  const summary = page.locator('summary[aria-label="阅读设置"]');
-  if (!(await page.getByTestId(id).isVisible())) await summary.click();
-  await page.getByTestId(id).click();
-  if (await page.locator('details[open] > summary[aria-label="阅读设置"]').isVisible()) await summary.click();
-}
-async function workspaceAction(id) {
-  if (await page.locator(".workspace-menu:not([open])").isVisible()) {
-    await page.locator(".workspace-menu summary").click();
+  if (id === "toggle-ai-btn" || id === "toggle-eval-mode-btn") {
+    if (!(await page.getByTestId(id).isVisible())) {
+      await page.getByTestId("global-misc-btn").click();
+    }
+    await page.getByTestId(id).click();
+    if (await page.getByTestId("global-misc-popover").isVisible()) {
+      await page.getByTestId("global-misc-btn").click();
+    }
+    return;
+  }
+  if (!(await page.getByTestId(id).isVisible())) {
+    await page.getByTestId("source-actions-btn").click();
   }
   await page.getByTestId(id).click();
+  if ((await page.locator(".source-actions-menu[open]").count()) > 0) {
+    await page.getByTestId("source-actions-btn").click();
+  }
+}
+async function workspaceAction(id) {
+  if (!(await page.getByTestId(id).isVisible())) {
+    await page.getByTestId("global-misc-btn").click();
+  }
+  await page.getByTestId(id).click();
+  if (await page.getByTestId("global-misc-popover").isVisible()) {
+    await page.getByTestId("global-misc-btn").click();
+  }
 }
 const clipboardText = () => page.evaluate(() => navigator.clipboard.readText());
 const consoleErrors = [];
@@ -227,6 +243,7 @@ try {
   }
 
   // 3. Level 1 whole-source coding
+  await page.getByTestId("source-actions-btn").click();
   await page.getByTestId("whole-source-code-btn").click();
   await page.getByTestId("code-picker-popover").getByText("强行折中回避立场").click();
   await page.getByTestId("code-picker-save").click();
@@ -496,7 +513,7 @@ try {
   await page.waitForSelector("#turn-1 .turn-main.focused");
 
   // 17. A reading round survives a separate, explicitly confirmed source update.
-  await page.locator("summary").filter({hasText:"轮次"}).first().click();
+  await page.getByTestId("source-actions-btn").click();
   await page.getByPlaceholder("这轮看什么？").fill("课堂案例");
   await page.getByPlaceholder("这轮看什么？").press("Enter");
   await page.getByLabel("课堂案例", {exact:true}).selectOption("read");
@@ -735,8 +752,14 @@ try {
   await page.getByTestId("check-updates-btn").click();
   await page.waitForTimeout(250);
 
-  // 27. Reader controls share one bar, including after a mode change.
-  await page.locator(".reader-tools").waitFor();
+  // 27. Activity spine stays mounted and reader source actions stay reachable after mode changes.
+  await page.getByTestId("activity-spine").waitFor();
+  assert.equal(
+    Math.round(await page.getByTestId("activity-spine").evaluate((el) => el.getBoundingClientRect().width)),
+    44,
+    "Activity spine must stay 44px wide",
+  );
+  await page.getByTestId("source-actions-btn").waitFor();
 
   // 28. v0.2.1: Direct Save-creates-code in CodePicker + Click-on-Highlight floating bar + Inline Code Badges
   await page.locator("#turn-4 .turn-main").click();
@@ -937,6 +960,9 @@ try {
   await hits.nth(1).waitFor();
   assert.equal(await hits.count(), 2, "Both disjoint spans in one block must render");
   await store.deleteCoding(project.slug, cells.coding.coding_id);
+  if (!(await page.getByTestId("resegment-doc-btn").isVisible())) {
+    await page.getByTestId("source-actions-btn").click();
+  }
   await page.getByTestId("resegment-doc-btn").waitFor();
   await page.getByTestId("resegment-doc-btn").click();
   await page.waitForFunction(() => document.querySelectorAll(".turn-row").length >= 2);
@@ -1231,10 +1257,6 @@ try {
   );
 
   // (c) Open Dual-Mode Creative Coding Workbench (Free Canvas + Side-by-Side Multi-Select Tree)
-  const whisperTray = page.getByTestId("whisper-tray");
-  if (await whisperTray.isVisible()) {
-    await whisperTray.click();
-  }
   await workspaceAction("mode-organize-btn");
   await page.getByTestId("code-organize-workbench").waitFor();
   await page.getByTestId("org-canvas-view").waitFor();
@@ -1287,10 +1309,8 @@ try {
     newParent.code_id,
     "leafNode should be reparented under new parent",
   );
-  // Keep the optional floating utility tray out of the workbench's Undo button.
-  const foldWhisper = page.getByTestId("whisper-fold-handle");
-  if (await foldWhisper.isVisible()) await foldWhisper.click();
-  await page.getByTestId("org-undo-btn").click();
+  // Global undo is reachable from the persistent spine misc menu while in Organize.
+  await workspaceAction("undo-btn");
   await page.waitForFunction(
     () => !document.querySelector('[data-testid="org-toast"]')?.textContent?.includes("失败"),
   );
@@ -1309,8 +1329,8 @@ try {
   );
 
   // 37. Phase 3 Round 4A: Original-Page PDF.js Reader, Offline Assets, Bookmark Outline, Text Highlight, Region Box & Literal Text Fallback
-  // Return to Reader mode so LeftSourceNav & Import button are visible
-  await page.getByRole("button", { name: "返回阅读器" }).click();
+  // Return to Reader mode via persistent spine so LeftSourceNav & Import button are visible
+  await workspaceAction("mode-reader-btn");
   // Create a 2-page synthetic PDF (page 1 with text + '# Literal Heading' + Outline bookmark; page 2 scanned/blank)
   const pdfPath = path.join(tmpRoot, "phase3-sample.pdf");
   {
@@ -1494,8 +1514,6 @@ try {
     literalInfo.textContent.includes("# Literal Heading"),
     `PDF text view must preserve '#' verbatim without Markdown stripping (got: ${JSON.stringify(literalInfo)})`,
   );
-  const whisperTray2 = page.getByTestId("whisper-tray");
-  if (await whisperTray2.isVisible()) await whisperTray2.click();
   await page.getByTestId("pdf-view-mode-btn").click();
   await page.getByTestId("pdf-original-reader").waitFor();
 
@@ -1518,7 +1536,6 @@ try {
   await page.getByTestId("code-picker-popover").waitFor({state:"detached"});
   const fromFlow = pdfDetail().quotations.find(q=>q.target.exact==="on page one");
   assert.ok(fromFlow);
-  if(await whisperTray2.isVisible()) await whisperTray2.click();
   await page.getByTestId("pdf-view-mode-btn").click();
   await page.getByTestId("pdf-hl-"+fromFlow.quotation_id).first().waitFor();
   // 38. LeftCodeTree source-group filter: group bar scopes visible codes & counts cleanly
@@ -1600,12 +1617,12 @@ try {
 
   async function enWorkspaceAction(id) {
     if (!(await enPage.getByTestId(id).isVisible())) {
-      const menu = enPage.locator(".workspace-menu");
-      if ((await menu.count()) > 0 && (await enPage.locator(".workspace-menu[open]").count()) === 0) {
-        await enPage.locator(".workspace-menu summary").click();
-      }
+      await enPage.getByTestId("global-misc-btn").click();
     }
     await enPage.getByTestId(id).click();
+    if (await enPage.getByTestId("global-misc-popover").isVisible()) {
+      await enPage.getByTestId("global-misc-btn").click();
+    }
   }
 
   async function enVisibleUiText() {
@@ -1759,11 +1776,232 @@ try {
   assert.equal(enDialogEvents.length, 0, "English page browser dialogs: " + enDialogEvents.join("; "));
   console.log("WP-2 bilingual i18n E2E: EN zero-Han residue + switcher/persistence PASSED.");
 
+  // 40. WP-4: 44px persistent ActivitySpine + Markdown 0px top bar + PDF 32px slim bar + unified SourceActionsMenu
+  const wp4MdPath = path.join(fixtureDir, "wp4-markdown.md");
+  fs.writeFileSync(
+    wp4MdPath,
+    "# WP4 Markdown Note\n\nPlain markdown paragraph for zero top bar verification.\n",
+    "utf8",
+  );
+  const wp4Project = await store.initProject("WP4 Layout Check", { slug: "wp4-check" });
+  await importPathIntoStore(store, wp4MdPath, { project_slug: wp4Project.slug });
+  await importPathIntoStore(store, pdfPath, { project_slug: wp4Project.slug });
+  const wp4Sources = store.listSources(wp4Project.slug);
+  const wp4MdTitle = wp4Sources.find((s) => s.harness !== "pdf")?.title;
+  const wp4PdfTitle = wp4Sources.find((s) => s.harness === "pdf")?.title;
+  assert.ok(wp4MdTitle && wp4PdfTitle, "WP-4 fixture project must have one markdown and one PDF source");
+
+  const wp4Page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const wp4ConsoleErrors = [];
+  const wp4PageErrors = [];
+  wp4Page.on("console", (msg) => {
+    if (msg.type() === "error") wp4ConsoleErrors.push(msg.text());
+  });
+  wp4Page.on("pageerror", (err) => wp4PageErrors.push(String(err)));
+  await wp4Page.goto(baseUrl + "/?lang=zh&project=wp4-check", { waitUntil: "networkidle" });
+  await wp4Page.getByTestId("activity-spine").waitFor();
+
+  // (a) Plan 01 iron rule: Markdown reader has strictly zero persistent top bar
+  await wp4Page.getByTestId("left-col-1").locator(".f-row").filter({ hasText: wp4MdTitle }).first().click();
+  await wp4Page.locator(".stage-inner .doc-head").waitFor();
+  assert.equal(await wp4Page.locator(".pdf-slim-bar").count(), 0, "Markdown must render zero .pdf-slim-bar");
+  assert.equal(await wp4Page.locator(".reader-tools").count(), 0, "Legacy .reader-tools must be fully removed");
+  assert.equal(await wp4Page.locator(".whisper-corner").count(), 0, "Legacy .whisper-corner must be fully removed");
+  assert.equal(await wp4Page.locator(".whisper-tray").count(), 0, "Legacy .whisper-tray must be fully removed");
+  await wp4Page.getByTestId("source-actions-btn").waitFor();
+
+  // (b) Persistent 44px ActivitySpine across all 5 workspace views; Sheet keeps project menu + 1-step language switch
+  const wp4SpineWidth = async () =>
+    Math.round(
+      await wp4Page.getByTestId("activity-spine").evaluate((el) => el.getBoundingClientRect().width),
+    );
+  for (const [label, testid] of [
+    ["Reader", "mode-reader-btn"],
+    ["Dual", "mode-dual-btn"],
+    ["Sheet", "mode-sheet-btn"],
+    ["Organize", "mode-organize-btn"],
+    ["Memo", "mode-memo-btn"],
+  ]) {
+    await wp4Page.getByTestId(testid).click();
+    await wp4Page.getByTestId("activity-spine").waitFor();
+    assert.equal(await wp4SpineWidth(), 44, `ActivitySpine must stay 44px wide in ${label}`);
+    assert.equal(await wp4Page.getByTestId("activity-spine").isVisible(), true, `ActivitySpine must stay visible in ${label}`);
+  }
+  await wp4Page.getByTestId("mode-sheet-btn").click();
+  await wp4Page.getByTestId("analysis-sheet").waitFor();
+  await wp4Page.getByTestId("project-menu-btn").click();
+  await wp4Page.getByTestId("project-menu-popover").waitFor();
+  assert.equal(await wp4Page.locator(".sheet-nav").count(), 0, "Sheet must no longer render .sheet-nav");
+  await wp4Page.getByTestId("spine-lang-btn").click();
+  assert.equal(await wp4Page.evaluate(() => document.documentElement.lang), "en", "Sheet must switch to English in 1 step");
+  await wp4Page.getByTestId("spine-lang-btn").click();
+  assert.equal(await wp4Page.evaluate(() => document.documentElement.lang), "zh-CN", "Sheet must switch back to Chinese in 1 step");
+  await wp4Page.keyboard.press("Escape");
+  await wp4Page.getByTestId("project-menu-popover").waitFor({ state: "detached" });
+
+  // (c) Organize header zero collision with navigation / zero header overflow
+  await wp4Page.getByTestId("mode-organize-btn").click();
+  await wp4Page.getByTestId("code-organize-workbench").waitFor();
+  const orgCollisions = await wp4Page.evaluate(() => {
+    const header = document.querySelector(".org-header");
+    if (!header) return ["missing .org-header"];
+    const rect = (el) => el.getBoundingClientRect();
+    const overlaps = (a, b) =>
+      a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5;
+    const navEls = [
+      ...document.querySelectorAll(".activity-spine"),
+      ...document.querySelectorAll(".activity-spine button"),
+      ...document.querySelectorAll(".rail-col"),
+    ];
+    const hr = rect(header);
+    const issues = [];
+    for (const ctl of header.querySelectorAll("button, input, select")) {
+      const cr = rect(ctl);
+      if (cr.width === 0 || cr.height === 0) continue;
+      if (cr.left < hr.left - 1 || cr.right > hr.right + 1) issues.push("header control overflows header");
+      for (const nav of navEls) {
+        const nr = rect(nav);
+        if (nr.width === 0 || nr.height === 0) continue;
+        if (overlaps(cr, nr)) issues.push("header control overlaps navigation: " + (ctl.getAttribute("data-testid") || ctl.className));
+      }
+    }
+    return issues;
+  });
+  assert.deepEqual(orgCollisions, [], "Organize header must not collide with navigation: " + JSON.stringify(orgCollisions));
+
+  // (d) PDF slim bar: present only on PDF, collapsible, unified SourceActionsMenu reaches whole-source/original/raw text
+  await wp4Page.getByTestId("mode-reader-btn").click();
+  await wp4Page.getByTestId("left-col-1").locator(".f-row").filter({ hasText: wp4PdfTitle }).first().click();
+  await wp4Page.getByTestId("pdf-original-reader").waitFor();
+  const wp4Slim = wp4Page.locator(".pdf-slim-bar");
+  await wp4Slim.waitFor();
+  const slimHeight = Math.round(await wp4Slim.evaluate((el) => el.getBoundingClientRect().height));
+  assert.ok(slimHeight <= 34, `PDF slim bar must be a single thin 32px row at desktop width (got ${slimHeight}px)`);
+  await wp4Page.getByTestId("pdf-bar-toggle-btn").click();
+  assert.equal(await wp4Page.locator(".pdf-slim-bar").count(), 0, "Collapsed PDF bar must unmount");
+  await wp4Page.getByTestId("pdf-collapsed-chip").waitFor();
+  const chipText = await wp4Page.getByTestId("pdf-collapsed-chip").innerText();
+  assert.ok(/p\.\d+\/\d+/.test(chipText), `Collapsed chip must show p.N/M page counter (got ${chipText})`);
+  await wp4Page.getByTestId("pdf-collapsed-chip").click();
+  await wp4Page.locator(".pdf-slim-bar").waitFor();
+  await wp4Page.getByTestId("source-actions-btn").click();
+  await wp4Page.getByTestId("whole-source-code-btn").waitFor();
+  await wp4Page.getByTestId("open-original-file-btn").waitFor();
+  await wp4Page.getByTestId("pdf-switch-text-btn").click();
+  await wp4Page.locator(".pdf-text-chip").waitFor();
+  assert.equal(await wp4Page.locator(".pdf-slim-bar").count(), 1, "PDF slim bar must stay mounted in raw-text fallback");
+  await wp4Page.getByTestId("pdf-view-mode-btn").click();
+  await wp4Page.getByTestId("pdf-original-reader").waitFor();
+  await wp4Page.getByTestId("left-col-1").locator(".f-row").filter({ hasText: wp4MdTitle }).first().click();
+  await wp4Page.getByTestId("pdf-original-reader").waitFor({ state: "detached" });
+  await wp4Page.locator(".stage-inner .doc-head").waitFor();
+  assert.equal(await wp4Page.locator(".pdf-slim-bar").count(), 0, "Switching back to Markdown must immediately unmount .pdf-slim-bar");
+
+  // (e) Narrow 1120x800 English with all three columns open: zero horizontal clipping in PDF slim bar / ActivitySpine
+  const wp4EnPage = await browser.newPage({ viewport: { width: 1120, height: 800 } });
+  const wp4EnConsoleErrors = [];
+  const wp4EnPageErrors = [];
+  wp4EnPage.on("console", (msg) => {
+    if (msg.type() === "error") wp4EnConsoleErrors.push(msg.text());
+  });
+  wp4EnPage.on("pageerror", (err) => wp4EnPageErrors.push(String(err)));
+  await wp4EnPage.goto(baseUrl + "/?lang=en&project=wp4-check", { waitUntil: "networkidle" });
+  await wp4EnPage.getByTestId("activity-spine").waitFor();
+  for (const rail of ["left-col-1", "left-col-2", "right-col"]) {
+    const folded = await wp4EnPage.getByTestId(rail).evaluate((el) => el.classList.contains("folded"));
+    assert.equal(folded, false, `${rail} must be open for the narrow EN three-column check`);
+  }
+  await wp4EnPage.getByTestId("left-col-1").locator(".f-row").filter({ hasText: wp4PdfTitle }).first().click();
+  await wp4EnPage.getByTestId("pdf-slim-bar").waitFor();
+  await wp4EnPage.getByTestId("pdf-original-reader").waitFor();
+  await wp4EnPage.waitForFunction(() => {
+    const mid = document.querySelector(".pdf-slim-mid");
+    return Boolean(mid && mid.querySelector(".pdf-toolbar"));
+  });
+  const narrow = await wp4EnPage.evaluate(() => {
+    const vw = window.innerWidth;
+    const issues = [];
+    const checkRoot = (name, root) => {
+      if (!root) {
+        issues.push(name + " missing");
+        return;
+      }
+      const rr = root.getBoundingClientRect();
+      if (rr.left < -0.5 || rr.right > vw + 0.5) {
+        issues.push(name + " container outside viewport");
+      }
+      if (root.scrollWidth > root.clientWidth + 1) {
+        issues.push(name + " horizontal overflow " + root.scrollWidth + ">" + root.clientWidth);
+      }
+      for (const el of root.querySelectorAll("*")) {
+        const cs = getComputedStyle(el);
+        if (cs.display === "none" || cs.visibility === "hidden") continue;
+        const r = el.getBoundingClientRect();
+        if (r.width === 0 || r.height === 0) continue;
+        if (r.left < -0.5 || r.right > vw + 0.5) {
+          issues.push(name + " child clipped: " + (el.getAttribute("data-testid") || el.className || el.tagName) + " " + Math.round(r.left) + ".." + Math.round(r.right));
+        }
+      }
+    };
+    const spine = document.querySelector('[data-testid="activity-spine"]');
+    const bar = document.querySelector('[data-testid="pdf-slim-bar"]');
+    checkRoot("spine", spine);
+    checkRoot("pdf-slim-bar", bar);
+    const mid = document.querySelector(".pdf-slim-mid");
+    if (mid && mid.scrollWidth > mid.clientWidth + 1) {
+      issues.push("pdf-slim-mid horizontal clipping " + mid.scrollWidth + ">" + mid.clientWidth);
+    }
+    const toolbar = document.querySelector(".pdf-toolbar");
+    if (toolbar && toolbar.getBoundingClientRect().right > vw + 0.5) {
+      issues.push("pdf-toolbar overflows viewport");
+    }
+    return {
+      issues,
+      spineWidth: spine ? Math.round(spine.getBoundingClientRect().width) : 0,
+      barWidth: bar ? Math.round(bar.getBoundingClientRect().width) : 0,
+      barHeight: bar ? Math.round(bar.getBoundingClientRect().height) : 0,
+      centerWidth: Math.round((document.querySelector("main.center")?.getBoundingClientRect().width) ?? 0),
+    };
+  });
+  assert.equal(narrow.spineWidth, 44, "Narrow EN ActivitySpine must remain 44px");
+  assert.ok(narrow.centerWidth > 0 && narrow.barWidth <= narrow.centerWidth + 1, "PDF slim bar must fit inside the center column");
+  assert.deepEqual(narrow.issues, [], "Narrow EN PDF slim bar / ActivitySpine must not clip horizontally: " + JSON.stringify(narrow));
+
+  // (f) DualTraceReader toolbar wraps without horizontal clipping at 1120px English
+  await wp4EnPage.getByTestId("mode-dual-btn").click();
+  await wp4EnPage.getByTestId("dual-trace-reader").waitFor();
+  const dualIssues = await wp4EnPage.evaluate(() => {
+    const tb = document.querySelector(".dual-reader-toolbar");
+    if (!tb) return ["missing .dual-reader-toolbar"];
+    const issues = [];
+    if (tb.scrollWidth > tb.clientWidth + 1) {
+      issues.push("dual-reader-toolbar horizontal overflow " + tb.scrollWidth + ">" + tb.clientWidth);
+    }
+    const vw = window.innerWidth;
+    for (const el of tb.querySelectorAll("button, span, div")) {
+      const cs = getComputedStyle(el);
+      if (cs.display === "none" || cs.visibility === "hidden") continue;
+      const r = el.getBoundingClientRect();
+      if (r.width === 0 || r.height === 0) continue;
+      if (r.left < -0.5 || r.right > vw + 0.5) {
+        issues.push("dual toolbar child clipped: " + (el.getAttribute("data-testid") || el.className || el.tagName));
+      }
+    }
+    return issues;
+  });
+  assert.deepEqual(dualIssues, [], "Dual reader toolbar must wrap without horizontal clipping at 1120px EN: " + JSON.stringify(dualIssues));
+
+  assert.equal(wp4ConsoleErrors.length, 0, "WP-4 page console errors: " + wp4ConsoleErrors.join("; "));
+  assert.equal(wp4PageErrors.length, 0, "WP-4 page errors: " + wp4PageErrors.join("; "));
+  assert.equal(wp4EnConsoleErrors.length, 0, "WP-4 narrow EN console errors: " + wp4EnConsoleErrors.join("; "));
+  assert.equal(wp4EnPageErrors.length, 0, "WP-4 narrow EN page errors: " + wp4EnPageErrors.join("; "));
+  console.log("WP-4 structural E2E: zero-topbar Markdown + persistent 44px spine + zero-collision Organize + PDF slim bar + narrow EN no overflow PASSED.");
+
   assert.equal(consoleErrors.length, 0, `Console errors: ${consoleErrors.join("; ")}`);
   assert.equal(pageErrors.length, 0, `Page errors: ${pageErrors.join("; ")}`);
   assert.equal(dialogEvents.length, 0, `Browser dialogs triggered: ${dialogEvents.join("; ")}`);
 
-  console.log("WP4 + WP-B..G + Track F5 + v0.2.1..v0.3.2 Playwright E2E: ALL 38 ASSERTION GROUPS PASSED (0 console/page/dialog errors).");
+  console.log("WP4 + WP-B..G + Track F5 + v0.2.1..v0.3.2 + WP-2 + WP-4-IA Playwright E2E: ALL 40 ASSERTION GROUPS PASSED (0 console/page/dialog errors).");
 } finally {
   await browser.close();
   server.close();

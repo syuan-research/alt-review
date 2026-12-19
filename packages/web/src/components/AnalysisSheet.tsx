@@ -24,7 +24,7 @@ interface AnalysisSheetProps {
   projectSlug: string;
   onUndo: (item:UndoEntry)=>void;
   toast:(text:string,error?:boolean)=>void;
-  navigation:React.ReactNode;
+  projectName?: string;
   reading: ReturnType<typeof useReadingRounds>;
   sources: SourceListItemDto[];
   codes: CodeNode[];
@@ -81,7 +81,7 @@ function collectDescendantCodeIds(codes: readonly CodeNode[], rootId: string): S
 }
 
 export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
-  projectSlug, onUndo, toast, navigation,
+  projectSlug, onUndo, toast, projectName,
   reading,
   sources,
   codes,
@@ -546,7 +546,16 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
             </button>
           </div>
 
-          <nav className="sheet-nav">{navigation}</nav>
+          {projectName && (
+            <span
+              className="sheet-project-hint"
+              data-testid="sheet-project-hint"
+              title={__t("k1321")}
+              aria-label={__t("k1321")}
+            >
+              {projectName}
+            </span>
+          )}
         </div>
 
         {view !== "codings" && <div className="sheet-filters">
@@ -625,7 +634,7 @@ export const AnalysisSheet: React.FC<AnalysisSheetProps> = ({
             <table className="sheet-table" data-testid="sheet-triage-table">
               <thead>
                 <tr>
-                  <th>{__t("k0337")}</th>
+                  <th>{__t("k1322")}</th>
                   {columns.map(r=><th key={r.id}>{r.name}</th>)}
                   <th>{__t("k0338")}</th>
                   <th>{__t("k0339")}</th>

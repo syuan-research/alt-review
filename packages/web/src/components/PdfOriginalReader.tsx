@@ -95,8 +95,7 @@ export interface PdfOriginalReaderProps {
   ) => void;
   onUpdateRegionTarget: (quotationId: string, target: PdfRegionTarget) => Promise<void>;
   onSwitchToTextView: () => void;
-  onUpgradeCanonical?: () => Promise<void>;
-  upgradingCanonical?: boolean;
+  onPageInfo?: (page: number, total: number) => void;
   onToast: (msg: string, isError?: boolean) => void;
 }
 
@@ -1051,8 +1050,7 @@ export const PdfOriginalReader: React.FC<PdfOriginalReaderProps> = ({
   onDropCodeOnQuotation,
   onUpdateRegionTarget,
   onSwitchToTextView,
-  onUpgradeCanonical,
-  upgradingCanonical = false,
+  onPageInfo,
   onToast,
 }) => {
   const { t: __t } = useI18n();
@@ -1402,8 +1400,11 @@ export const PdfOriginalReader: React.FC<PdfOriginalReaderProps> = ({
   }, [toolMode, altPressed, layout, blocks, onClearSelection, onSelectTarget, onToast]);
 
   const isBandV2 = layout?.version === 2 && layout.canonical_version === "band-v2";
-  const isLegacyPdf = meta.canonical_version !== "band-v2";
   const pageCount = layout?.page_count ?? blocks.length;
+
+  useEffect(() => {
+    onPageInfo?.(currentPage, pageCount);
+  }, [currentPage, pageCount, onPageInfo]);
 
   return (
     <div className="pdf-reader-shell" data-testid="pdf-original-reader">
@@ -1463,37 +1464,28 @@ export const PdfOriginalReader: React.FC<PdfOriginalReaderProps> = ({
         <div className="pdf-tb-grp">
           <button
             type="button"
-            className={`flat-btn${toolMode === "text" && !altPressed ? " primary" : ""}`}
+            className={`flat-btn pdf-icon-btn${toolMode === "text" && !altPressed ? " primary" : ""}`}
             data-testid="pdf-tool-text"
             onClick={() => setToolMode("text")}
             title={__t("k0989")}
+            aria-label={__t("k0990")}
           >
-            {__t("k0990")}
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+              <path d="M4 2.5H12M4 13.5H12M8 2.5V13.5M6.2 2.5H9.8M6.2 13.5H9.8" strokeLinecap="round" />
+            </svg>
           </button>
           <button
             type="button"
-            className={`flat-btn${toolMode === "region" || altPressed ? " primary" : ""}`}
+            className={`flat-btn pdf-icon-btn${toolMode === "region" || altPressed ? " primary" : ""}`}
             data-testid="pdf-tool-region"
             onClick={() => setToolMode((m) => (m === "region" ? "text" : "region"))}
             title={__t("k0991")}
+            aria-label={__t("k0992")}
           >
-            {__t("k0992")}
+            <svg width="15" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeDasharray="2.2 1.8" aria-hidden="true">
+              <rect x="2.2" y="3.2" width="11.6" height="9.6" rx="0.8" />
+            </svg>
           </button>
-        </div>
-
-        <div className="pdf-tb-grp pdf-tb-right">
-          {isLegacyPdf && onUpgradeCanonical && (
-            <button
-              type="button"
-              className="flat-btn"
-              data-testid="pdf-upgrade-canonical-btn"
-              disabled={upgradingCanonical}
-              onClick={() => void onUpgradeCanonical()}
-              title={__t("k0993")}
-            >
-              {upgradingCanonical ? __t("k0994") : __t("k0995")}
-            </button>
-          )}
         </div>
       </div>, toolbarHost)}
 

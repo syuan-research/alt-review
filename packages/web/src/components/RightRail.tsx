@@ -411,6 +411,16 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
             Agent
             {agentActive && <span className="agent-tab-dot" title={__t("k1030")} />}
           </button>
+          <button
+            type="button"
+            className="r-tab r-tab-fold"
+            data-testid="fold-right-col-btn"
+            onClick={() => onFoldChange(true)}
+            title={__t("k1317")}
+            aria-label={__t("k1317")}
+          >
+            ›
+          </button>
         </div>
 
         {/* ==================== TAB 1: FOCUS MARGIN NOTES ==================== */}

@@ -1,6 +1,6 @@
 import { useI18n } from "../i18n/index.js";
 import React, { useEffect, useRef, useState } from "react";
-import type { ProjectConfig, SourceListItemDto, TurnOutlineEntry } from "@alt-review/core";
+import type { SourceListItemDto, TurnOutlineEntry } from "@alt-review/core";
 import { ChevronIcon } from "./Icons.js";
 import type { PdfOutlineNode } from "./PdfOriginalReader.js";
 import { ResizableRail } from "./ResizableRail.js";
@@ -13,19 +13,10 @@ interface LeftSourceNavProps {
   onFoldChange: (folded: boolean) => void;
   width: number;
   onWidthChange: (w: number) => void;
-  projects: ProjectConfig[];
   activeSlug: string | null;
-  onSelectProject: (slug: string) => void;
-  onCreateProject: (name: string) => Promise<void>;
   onOpenImport: () => void;
-  onCheckUpdates?: () => Promise<void>;
-  checkingUpdates?: boolean;
   changedSourceIds?: ReadonlySet<string>;
   onSyncChangedSource?: (source: SourceListItemDto) => void;
-  onOpenWorkingDoc?: () => void;
-  onOpenExportHtml?: () => void;
-  onOpenExportQdpx?: () => void;
-  onOpenTrash?: () => void;
   onOpenSourceFile: (sourceId: string) => Promise<void>;
   onTrashSource?: (source: SourceListItemDto) => Promise<void>;
   onAssignSourceGroup?: (sourceId: string, group: string | null) => Promise<void>;
@@ -48,19 +39,10 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
     onFoldChange,
     width,
     onWidthChange,
-    projects,
     activeSlug,
-    onSelectProject,
-    onCreateProject,
     onOpenImport,
-    onCheckUpdates,
-    checkingUpdates = false,
     changedSourceIds,
     onSyncChangedSource,
-    onOpenWorkingDoc,
-    onOpenExportHtml,
-    onOpenExportQdpx,
-    onOpenTrash,
     onOpenSourceFile,
     onTrashSource,
     onAssignSourceGroup,
@@ -76,7 +58,7 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
     onJumpTurn,
     aiEnabled,
   }) => {
-  const { t: __t, locale, setLocale } = useI18n();
+  const { t: __t, locale } = useI18n();
     const [pdfOutlineTab, setPdfOutlineTab] = useState<"toc" | "pages">("toc");
     const [sourcesOpen, setSourcesOpen] = useState(true);
     const [outlineOpen, setOutlineOpen] = useState(true);
@@ -86,11 +68,7 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
     const filterGrabStartRef = useRef<{ y: number; dragged: boolean } | null>(null);
 
     // Inline forms (ZERO window.prompt)
-    const [showNewProj, setShowNewProj] = useState(false);
-    const [newProjName, setNewProjName] = useState("");
     const [busy, setBusy] = useState(false);
-    const [menuOpen, setMenuOpen] = useState(false);
-    const menuRef = useRef<HTMLDivElement | null>(null);
 
     // Lightweight source grouping (fields.group)
     const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set());
@@ -122,22 +100,6 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
         window.removeEventListener("scroll", onScroll, true);
       };
     }, [srcCtxMenu]);
-
-    useEffect(() => {
-      if (!menuOpen) return;
-      const onDown = (e: MouseEvent) => {
-        if (!menuRef.current?.contains(e.target as Node)) setMenuOpen(false);
-      };
-      const onKey = (e: KeyboardEvent) => {
-        if (e.key === "Escape") setMenuOpen(false);
-      };
-      document.addEventListener("mousedown", onDown);
-      document.addEventListener("keydown", onKey);
-      return () => {
-        document.removeEventListener("mousedown", onDown);
-        document.removeEventListener("keydown", onKey);
-      };
-    }, [menuOpen]);
 
     const filteredSources = sources.filter((s) => {
 
@@ -292,19 +254,6 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
       );
     };
 
-    const handleCreateProject = async (e: React.FormEvent) => {
-      e.preventDefault();
-      if (!newProjName.trim() || busy) return;
-      setBusy(true);
-      try {
-        await onCreateProject(newProjName.trim());
-        setNewProjName("");
-        setShowNewProj(false);
-      } finally {
-        setBusy(false);
-      }
-    };
-
     return (
       <ResizableRail
         className="left-col-1"
@@ -315,192 +264,8 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
         onWidthChange={onWidthChange}
         foldLabel={__t("k0874")}
         testId="left-col-1"
-        idleDim={!searchText && !filterOpen && !showNewProj && !menuOpen && !srcCtxMenu && !newGroupTarget}
+        idleDim={!searchText && !filterOpen && !srcCtxMenu && !newGroupTarget}
       >
-        {/* Dedicated Project Bar: project switcher + project settings gear menu + subtle fold button */}
-        <div className="proj-header-bar" ref={menuRef}>
-          <select
-            aria-label={__t("k0875")}
-            className="flat-select"
-            style={{ flex: 1, minWidth: 0 }}
-            value={activeSlug ?? ""}
-            onChange={(e) => e.target.value && onSelectProject(e.target.value)}
-          >
-            {projects.length === 0 && <option value="">{__t("k0876")}</option>}
-            {projects.map((p) => (
-              <option key={p.slug} value={p.slug}>
-                {p.name}
-              </option>
-            ))}
-          </select>
-          <button
-            type="button"
-            className={`icon-menu-btn${menuOpen ? " active" : ""}`}
-            data-testid="project-menu-btn"
-            onClick={() => setMenuOpen((v) => !v)}
-            title={__t("k0877")}
-            aria-label={__t("k0878")}
-            aria-expanded={menuOpen}
-          >
-            <span aria-hidden="true">•••</span>
-            {(changedSourceIds?.size ?? 0) > 0 && <span className="menu-dot" />}
-          </button>
-          <button
-            type="button"
-            className="rail-fold-btn"
-            data-testid="fold-left-col-1-btn"
-            onClick={() => onFoldChange(true)}
-            title={__t("k0879")}
-            aria-label={__t("k0880")}
-          >
-            ‹
-          </button>
-
-          {menuOpen && (
-            <div className="dropdown-menu" data-testid="project-menu-popover">
-              <button
-                type="button"
-                className="dropdown-item"
-                data-testid="new-project-menu-item"
-                onClick={() => {
-                  setMenuOpen(false);
-                  setShowNewProj(true);
-                }}
-              >
-                {__t("k0881")}
-              </button>
-              <div className="dropdown-sep" />
-              {onCheckUpdates && (
-                <button
-                  type="button"
-                  className="dropdown-item"
-                  data-testid="check-updates-btn"
-                  disabled={!activeSlug || checkingUpdates}
-                  onClick={() => {
-                    setMenuOpen(false);
-                    void onCheckUpdates();
-                  }}
-                >
-                  <span>{checkingUpdates ? __t("k0882") : __t("k0883")}</span>
-                  {(changedSourceIds?.size ?? 0) > 0 && (
-                    <span className="dropdown-badge">{changedSourceIds?.size}</span>
-                  )}
-                </button>
-              )}
-              {onOpenWorkingDoc && (
-                <button
-                  type="button"
-                  className="dropdown-item"
-                  data-testid="working-doc-btn"
-                  disabled={!activeSlug}
-                  onClick={() => {
-                    setMenuOpen(false);
-                    onOpenWorkingDoc();
-                  }}
-                >
-                  {__t("k0884")}
-                </button>
-              )}
-              {onOpenExportHtml && (
-                <button
-                  type="button"
-                  className="dropdown-item"
-                  data-testid="export-html-btn"
-                  disabled={!activeSlug}
-                  onClick={() => {
-                    setMenuOpen(false);
-                    onOpenExportHtml();
-                  }}
-                >
-                  {__t("k0885")}
-                </button>
-              )}
-              {onOpenExportQdpx && (
-                <button
-                  type="button"
-                  className="dropdown-item"
-                  data-testid="export-qdpx-btn"
-                  disabled={!activeSlug}
-                  onClick={() => {
-                    setMenuOpen(false);
-                    onOpenExportQdpx();
-                  }}
-                >
-                  {__t("k0886")}
-                </button>
-              )}
-              {onOpenTrash && (
-                <>
-                  <div className="dropdown-sep" />
-                  <button
-                    type="button"
-                    className="dropdown-item"
-                    data-testid="open-trash-btn"
-                    disabled={!activeSlug}
-                    onClick={() => {
-                      setMenuOpen(false);
-                      onOpenTrash();
-                    }}
-                  >
-                    {__t("k0887")}
-                  </button>
-                </>
-              )}
-              <div className="dropdown-sep" />
-              <div
-                className="dropdown-item"
-                role="group"
-                aria-label={__t("k1316")}
-                data-testid="language-switcher"
-                style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, cursor: "default" }}
-              >
-                <span>{__t("k1314")}</span>
-                <span style={{ display: "inline-flex", alignItems: "center", gap: 3 }}>
-                  <button
-                    type="button"
-                    className={`micro-btn${locale === "en" ? " active" : ""}`}
-                    data-testid="lang-en-btn"
-                    aria-pressed={locale === "en"}
-                    onClick={() => setLocale("en")}
-                  >
-                    EN
-                  </button>
-                  <span aria-hidden="true">|</span>
-                  <button
-                    type="button"
-                    className={`micro-btn${locale === "zh" ? " active" : ""}`}
-                    data-testid="lang-zh-btn"
-                    aria-pressed={locale === "zh"}
-                    onClick={() => setLocale("zh")}
-                  >
-                    {__t("k1315")}
-                  </button>
-                </span>
-              </div>
-            </div>
-          )}
-        </div>
-
-        {showNewProj && (
-          <form className="inline-panel-box" style={{ margin: "6px 8px" }} onSubmit={handleCreateProject}>
-            <input
-              className="flat-input"
-              placeholder={__t("k0888")}
-              value={newProjName}
-              onChange={(e) => setNewProjName(e.target.value)}
-              autoFocus
-            />
-            <div style={{ display: "flex", gap: 4, justifyContent: "flex-end" }}>
-              <button type="button" className="flat-btn" onClick={() => setShowNewProj(false)}>
-                {__t("k0274")}
-              </button>
-              <button type="submit" className="flat-btn primary" disabled={busy || !newProjName.trim()}>
-                {__t("k0458")}
-              </button>
-            </div>
-          </form>
-        )}
-
         {/* Module 1: Sources (clean single-line header + collapsible pinned filter panel) */}
         <section className={`mod${sourcesOpen ? "" : " collapsed"}`}>
           <div className="mod-head" onClick={() => setSourcesOpen((v) => !v)}>
@@ -538,6 +303,16 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
             <div className="mod-ops" onClick={(e) => e.stopPropagation()}>
               <button
                 type="button"
+                className="micro-btn"
+                data-testid="open-import-btn"
+                disabled={!activeSlug}
+                onClick={() => onOpenImport()}
+                title={__t("k0896")}
+              >
+                {__t("k0897")}
+              </button>
+              <button
+                type="button"
                 className={`micro-btn${filterOpen || searchText.trim() ? " active" : ""}`}
                 data-testid="toggle-source-filter-btn"
                 onClick={() => {
@@ -551,16 +326,13 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
               </button>
               <button
                 type="button"
-                className="micro-btn"
-                data-testid="open-import-btn"
-                disabled={!activeSlug}
-                onClick={() => {
-                  setShowNewProj(false);
-                  onOpenImport();
-                }}
-                title={__t("k0896")}
+                className="mod-fold-btn"
+                data-testid="fold-left-col-1-btn"
+                onClick={() => onFoldChange(true)}
+                title={__t("k0879")}
+                aria-label={__t("k0880")}
               >
-                {__t("k0897")}
+                ‹
               </button>
             </div>
           </div>

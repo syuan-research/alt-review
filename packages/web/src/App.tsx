@@ -1,6 +1,8 @@
 import { useI18n } from "./i18n/index.js";
 import { useSelectionPreview } from "./utils/useSelectionPreview.js";
-import { RoundMenu, useReadingRounds } from "./components/ReadingRounds.js";
+import { useReadingRounds } from "./components/ReadingRounds.js";
+import { ActivitySpine } from "./components/ActivitySpine.js";
+import { PdfSlimBar } from "./components/PdfSlimBar.js";
 import { usePdfSource } from "./utils/usePdfSource.js";
 import { PdfReflowReader } from "./components/PdfReflowReader.js";
 import { SegmentEditor } from "./components/SegmentEditor.js";
@@ -64,7 +66,6 @@ import {
   type DshScaleMode,
   type NavSnapSide,
 } from "./components/CoupledNavPair.js";
-import { SearchIcon, SparkleIcon } from "./components/Icons.js";
 import {
   collectUploadPayloadFromDataTransfer,
   ImportDialog,
@@ -202,10 +203,6 @@ export const App: React.FC = () => {
   const [exportHtmlOpen, setExportHtmlOpen] = useState(false);
   const [exportQdpxOpen, setExportQdpxOpen] = useState(false);
   const [importQdcOpen, setImportQdcOpen] = useState(false);
-  const [whisperAway, setWhisperAway] = useState(false);
-  const [whisperHover, setWhisperHover] = useState(false);
-  const [whisperActivityTick, setWhisperActivityTick] = useState(0);
-  const whisperDragRef = useRef<{ x: number; moved: boolean } | null>(null);
   const [checkingBatchUpdates, setCheckingBatchUpdates] = useState(false);
   const [changedSourcePaths, setChangedSourcePaths] = useState<Map<string, string>>(new Map());
   const changedSourceIds = useMemo(() => new Set(changedSourcePaths.keys()), [changedSourcePaths]);
@@ -2177,15 +2174,6 @@ export const App: React.FC = () => {
     [activeSlug, activeSourceId, pushUndo, refreshLight, showToast],
   );
 
-  // Auto-fold whisper-corner into compact right-edge tray after 30s of inactivity
-  useEffect(() => {
-    if (whisperAway || whisperHover || snapshotPopRect) return;
-    const timer = window.setTimeout(() => {
-      setWhisperAway(true);
-    }, 30_000);
-    return () => window.clearTimeout(timer);
-  }, [whisperAway, whisperHover, snapshotPopRect, whisperActivityTick]);
-
   const handleBatchCheckSourceUpdates = useCallback(async () => {
     if (!activeSlug || checkingBatchUpdates) return;
     const reqSlug = activeSlug;
@@ -2695,34 +2683,22 @@ export const App: React.FC = () => {
 
   useSelectionPreview(centerMode === "reader" || centerMode === "dual");
   const reading = useReadingRounds(activeSlug);
-  const [formatSlot, setFormatSlot] = useState<HTMLDivElement | null>(null);
-  const readerTools = useRef<HTMLDivElement>(null);
-  const [compactNav, setCompactNav] = useState(true);
+  const [pdfToolbarSlot, setPdfToolbarSlot] = useState<HTMLDivElement | null>(null);
+  const [pdfBarCollapsed, setPdfBarCollapsed] = useState(false);
+  const [pdfPageInfo, setPdfPageInfo] = useState<{ page: number; total: number }>({ page: 1, total: 1 });
   const inReader = centerMode === "reader" && Boolean(sourceMeta);
   const returnToSheet = centerMode === "reader" && !!activeSlug && activeSlug === returnProject;
   useEffect(() => {
     if (centerMode !== "reader" || activeSlug !== returnProject) setReturnProject(null);
   }, [centerMode, activeSlug, returnProject]);
   useEffect(() => {
-    const bar = readerTools.current;
-    if (!bar) return;
-    const observer = new ResizeObserver(([entry]) => {
-      setCompactNav(entry.contentRect.width < (structuredPdf ? 1040 : 580));
-    });
-    observer.observe(bar);
-    function closeMenus(e: Event) {
-      for (const menu of readerTools.current?.querySelectorAll<HTMLDetailsElement>("details[open]") ?? []) {
-        if (e.type === "keydown" ? (e as KeyboardEvent).key === "Escape" : !menu.contains(e.target as Node)) menu.open = false;
-      }
-    }
-    document.addEventListener("pointerdown", closeMenus);
-    document.addEventListener("keydown", closeMenus);
-    return () => {
-      observer.disconnect();
-      document.removeEventListener("pointerdown", closeMenus);
-      document.removeEventListener("keydown", closeMenus);
-    };
-  }, [inReader, activeSourceId, structuredPdf, activeSlug]);
+    setPdfBarCollapsed(false);
+    setPdfPageInfo({ page: 1, total: 1 });
+  }, [activeSourceId]);
+  const handlePdfPageInfo = useCallback((page: number, total: number) => {
+    setPdfPageInfo((prev) => (prev.page === page && prev.total === total ? prev : { page, total }));
+  }, []);
+  const activeProjectName = projects.find((p) => p.slug === activeSlug)?.name ?? undefined;
 
   const PdfReader = pdfViewMode === "reflow" ? PdfReflowReader : PdfOriginalReader;
   const switchPdf = (mode: typeof pdfViewMode, page = focusedTurn, id = activeQuotationId) => {
@@ -2757,103 +2733,6 @@ export const App: React.FC = () => {
         : null);
   const editingCoding = editor?.coding ?? (editor?.existingQuotationId && !editor.sourceId
     ? codingByQuotation.get(editor.existingQuotationId) : undefined);
-  const workspaceActions = (
-    <>
-            {activeSlug && (
-              <>
-                <button
-                  type="button"
-                  className={`w-pill${centerMode === "reader" ? " on" : ""}`}
-                  onClick={() => switchCenterMode("reader")}
-                  data-testid="mode-reader-btn"
-                >
-                  {__t("k0126")}
-                </button>
-                <button
-                  type="button"
-                  className={`w-pill${centerMode === "dual" ? " on" : ""}`}
-                  onClick={() => {
-                    setDualInitialRightMode("trace");
-                    switchCenterMode("dual");
-                  }}
-                  data-testid="mode-dual-btn"
-                  title={__t("k0127")}
-                >
-                  {__t("k0128")}
-                </button>
-                {!returnToSheet && <button
-                  type="button"
-                  className={`w-pill${centerMode === "sheet" ? " on" : ""}`}
-                  onClick={() => switchCenterMode("sheet")}
-                  data-testid="mode-sheet-btn"
-                  title={__t("k0129")}
-                >
-                  {__t("k0130")}
-                </button>}
-                <button
-                  type="button"
-                  className={`w-pill${centerMode === "memo" ? " on" : ""}`}
-                  onClick={() => switchCenterMode("memo")}
-                  data-testid="mode-memo-btn"
-                  title={__t("k0131")}
-                >
-                  Memo
-                </button>
-                <button
-                  type="button"
-                  className={`w-pill${centerMode === "organize" ? " on" : ""}`}
-                  onClick={() => switchCenterMode("organize")}
-                  data-testid="mode-organize-btn"
-                  title={__t("k0132")}
-                >
-                  {__t("k0133")}
-                </button>
-                <span className="w-sep" />
-              </>
-            )}
-            <button
-              type="button"
-              className="w-pill"
-              onClick={() => setSearchOpen(true)}
-              title={__t("k0134")}
-              data-testid="open-search-btn"
-            >
-              <SearchIcon size={14} />
-
-            </button>
-            {activeSlug && (summary?.sources.length ?? 0) > 0 && (
-              <button
-                type="button"
-                className="w-pill"
-                data-testid="snapshot-btn"
-                onClick={(e) => void openSnapshotsPopover(e.currentTarget.getBoundingClientRect())}
-                title={__t("k0135")}
-              >
-                {__t("k0136")}
-              </button>
-            )}
-            {undoStack.length > 0 && (
-              <button
-                type="button"
-                className="w-pill"
-                onClick={() => void handleUndo()}
-                title={__t("k0137", { v0: undoStack[undoStack.length - 1]?.label ?? "" })}
-                data-testid="undo-btn"
-              >
-                {__t("k0138")}
-              </button>
-            )}
-            <button
-              type="button"
-              className="w-pill"
-              onClick={() => setHelpOpen(true)}
-              title={__t("k0139")}
-            >
-              ?
-            </button>
-    </>
-  );
-
   return (
     <EvidenceContext.Provider value={evidence}>
     <div
@@ -2884,6 +2763,40 @@ export const App: React.FC = () => {
       }}
       onDrop={(e) => void handleGlobalDrop(e)}
     >
+      <ActivitySpine
+        projects={projects}
+        activeSlug={activeSlug}
+        onSelectProject={(slug) => void handleSelectProject(slug)}
+        onCreateProject={handleCreateProject}
+        onCheckUpdates={handleBatchCheckSourceUpdates}
+        checkingUpdates={checkingBatchUpdates}
+        changedSourceIds={changedSourceIds}
+        onOpenWorkingDoc={handleOpenWorkingDoc}
+        onOpenExportHtml={() => setExportHtmlOpen(true)}
+        onOpenExportQdpx={() => setExportQdpxOpen(true)}
+        onOpenTrash={() => setTrashOpen(true)}
+        centerMode={centerMode}
+        onSelectReader={() => switchCenterMode("reader")}
+        onSelectDual={() => {
+          setDualInitialRightMode("trace");
+          switchCenterMode("dual");
+        }}
+        onSelectSheet={() => switchCenterMode("sheet")}
+        onSelectOrganize={() => switchCenterMode("organize")}
+        onSelectMemo={() => switchCenterMode("memo")}
+        onOpenSearch={() => setSearchOpen(true)}
+        hasSources={(summary?.sources.length ?? 0) > 0}
+        onOpenSnapshots={(rect) => void openSnapshotsPopover(rect)}
+        undoStackLength={undoStack.length}
+        undoLabel={undoStack[undoStack.length - 1]?.label ?? null}
+        onUndo={() => void handleUndo()}
+        aiEnabled={aiEnabled}
+        evalMode={evalMode}
+        pendingStagingCount={pendingStagingCountOnSource}
+        onToggleAi={() => setAiEnabled((v) => !v)}
+        onToggleEval={() => setEvalMode((v) => !v)}
+        onOpenHelp={() => setHelpOpen(true)}
+      />
       {/* Left Column 1: Projects, Sources, Turn Outline */}
       {centerMode !== "sheet" && <>
       <LeftSourceNav
@@ -2891,19 +2804,10 @@ export const App: React.FC = () => {
         onFoldChange={setLeft1Folded}
         width={left1Width}
         onWidthChange={setLeft1Width}
-        projects={projects}
         activeSlug={activeSlug}
-        onSelectProject={(s) => void handleSelectProject(s)}
-        onCreateProject={handleCreateProject}
         onOpenImport={() => setImportDialogOpen(true)}
-        onCheckUpdates={handleBatchCheckSourceUpdates}
-        checkingUpdates={checkingBatchUpdates}
         changedSourceIds={changedSourceIds}
         onSyncChangedSource={(src) => void handleSyncChangedSource(src)}
-        onOpenWorkingDoc={handleOpenWorkingDoc}
-        onOpenExportHtml={() => setExportHtmlOpen(true)}
-        onOpenExportQdpx={() => setExportQdpxOpen(true)}
-        onOpenTrash={() => setTrashOpen(true)}
         onOpenSourceFile={handleOpenSourceFile}
         onTrashSource={handleTrashSource}
         onAssignSourceGroup={handleAssignSourceGroup}
@@ -2976,199 +2880,65 @@ export const App: React.FC = () => {
       </>}
       {/* Shared reader row. Only the active view supplies format-specific controls. */}
       <main className="center">
-        {inReader && sourceMeta ? (
-          <div ref={readerTools} className="reader-tools" key={sourceMeta.source_id} onClick={e=>e.stopPropagation()}>
-            {returnToSheet && <button className="w-pill" data-testid="mode-sheet-btn" onClick={()=>{
+        {inReader && sourceMeta?.harness === "pdf" && activeSlug && activeSourceId && (
+          <PdfSlimBar
+            pdfViewMode={pdfViewMode}
+            onSelectMode={(mode) => switchPdf(mode)}
+            returnToSheet={returnToSheet}
+            onReturnSheet={() => {
               closeEditor();
               switchCenterMode("sheet");
-            }}>{__t("k0140")}</button>}
-            {sourceMeta.harness === "pdf" && (
-              <div className="reader-modes">
-                {(["original", "reflow"] as const).map(mode => (
-                  <button key={mode} className="w-pill" aria-pressed={pdfViewMode === mode}
-                    data-testid={mode === "original" ? "pdf-view-mode-btn" : "pdf-switch-reflow"}
-                    onClick={() => switchPdf(mode)}>{mode === "original" ? __t("k0141") : __t("k0142")}</button>
-                ))}
-                {pdfViewMode === "text" && <span>{__t("k0143")}</span>}
-              </div>
-            )}
-            <div className="format-tools" ref={setFormatSlot} />
-            {sourceMeta.harness !== "pdf" && sourceMeta.harness !== "markdown" && <span className="reader-file" title={sourceMeta.title}>{sourceMeta.title}</span>}
-            <div className="reader-common">
-              {!compactNav ? <div className="workspace-links">{workspaceActions}</div> :
-              <details className="reader-menu workspace-menu">
-                <summary className="w-pill">{__t("k0144")}</summary>
-                <div className="reader-options" onClick={e => {
-                  if ((e.target as Element).closest("button")) e.currentTarget.closest("details")!.open=false;
-                }}>{workspaceActions}</div>
-              </details>}
-              <RoundMenu model={reading} file={activeSourceId} />
-              <details className="reader-menu">
-                <summary className="w-pill" title={__t("k0145")} aria-label={__t("k0145")}>•••</summary>
-                <div className="reader-options">
-                  {currentSourceSummaryItem && changedSourcePaths.has(sourceMeta.source_id)
-                    ? <button className="w-pill" onClick={() => void handleSyncChangedSource(currentSourceSummaryItem)}>{__t("k0146")}</button>
-                    : <button className="w-pill" data-testid="check-source-update-btn" disabled={checkingUpdate}
-                        onClick={() => void handleCheckSourceUpdate()}>{checkingUpdate ? __t("k0147") : __t("k0148")}</button>}
-                  {sourceMeta.harness === "pdf" && pdfViewMode !== "text" &&
-                    <button className="w-pill" data-testid="pdf-switch-text-btn"
-                      onClick={e => {
-                        e.currentTarget.closest("details")!.open = false;
-                        switchPdf("text");
-                      }}>{__t("k0149")}</button>}
-                  {!structuredPdf && <button
-                    type="button"
-                    className={`w-pill${scanAllMargin ? " on" : ""}`}
-                    onClick={() => setScanAllMargin((v) => !v)}
-                    title={__t("k0150")}
-                    data-testid="toggle-scan-margin"
-                  >
-                    {__t("k0151")}
-                  </button>}
-                  {!(structuredPdf && pdfViewMode === "reflow") && <button
-                    type="button"
-                    className={`w-pill${codeLabelMode !== "none" ? " on" : ""}`}
-                    data-testid="code-label-mode-btn"
-                    onClick={() =>
-                      setCodeLabelMode((m) =>
-                        m === "none" ? "short" : m === "short" ? "full" : "none",
-                      )
-                    }
-                    title={__t("k0152")}
-                  >
-                    {codeLabelMode === "none"
-                      ? __t("k0153")
-                      : codeLabelMode === "short"
-                        ? __t("k0154")
-                        : __t("k0155")}
-                  </button>}
-
-              <button
-                type="button"
-                className={`w-pill${evalMode ? " on" : ""}`}
-                onClick={() => setEvalMode((v) => !v)}
-                title={__t("k0156")}
-                data-testid="toggle-eval-mode-btn"
-              >
-                {__t("k0157")}
-              </button>
-              <button
-                type="button"
-                className={`w-pill${aiEnabled ? " ai-active" : ""}`}
-                onClick={() => setAiEnabled((v) => !v)}
-                title={__t("k0158")}
-                data-testid="toggle-ai-btn"
-              >
-                {aiEnabled && <SparkleIcon size={11} />}
-                <span>
-                  {__t("k0159")}{aiEnabled && pendingStagingCountOnSource > 0 ? ` ${pendingStagingCountOnSource}` : ""}
-                </span>
-              </button>
-                </div>
-              </details>
-            </div>
-          </div>
-        ) : centerMode === "sheet" ? null : (
-          <>
-        {/* Whisper-quiet top-right utility pill with Alt Theory ComposerDeck-style fold handle + 30s auto-hide */}
-        {whisperAway ? (
-          <button
-            type="button"
-            className="whisper-tray"
-            data-testid="whisper-tray"
-            onClick={(e) => {
-              e.stopPropagation();
-              setWhisperAway(false);
-              setWhisperActivityTick((n) => n + 1);
             }}
-            title={__t("k0160")}
-          >
-            <span className="whisper-tray-arrow">‹</span>
-            <span>
-              {centerMode === "reader"
-                ? __t("k0126")
-                : centerMode === "dual"
-                  ? __t("k0128")
-                  : centerMode === "memo"
-                      ? "Memo"
-                      : centerMode === "organize"
-                        ? __t("k0133")
-                        : __t("k0161")}
-            </span>
-            {aiEnabled && pendingStagingCountOnSource > 0 && (
-              <span className="whisper-tray-dot" title={__t("k0162", { v0: pendingStagingCountOnSource })} />
-            )}
-          </button>
-        ) : (
-        <div
-          className="whisper-corner"
-          onClick={(e) => {
-            e.stopPropagation();
-            setWhisperActivityTick((n) => n + 1);
-          }}
-          onDoubleClick={(e) => {
-            if ((e.target as HTMLElement).closest("button, input, select, a, .whisper-handle")) return;
-            e.stopPropagation();
-            setWhisperAway(true);
-          }}
-          onMouseEnter={() => setWhisperHover(true)}
-          onMouseLeave={() => {
-            setWhisperHover(false);
-            setWhisperActivityTick((n) => n + 1);
-          }}
-          data-testid="whisper-corner"
-        >
-          <div className="whisper-row">
-            <span
-              className="whisper-handle"
-              role="button"
-              tabIndex={0}
-              data-testid="whisper-fold-handle"
-              title={__t("k0163")}
-              aria-label={__t("k0164")}
-              onPointerDown={(e) => {
-                whisperDragRef.current = { x: e.clientX, moved: false };
-                e.currentTarget.setPointerCapture(e.pointerId);
-              }}
-              onPointerMove={(e) => {
-                const st = whisperDragRef.current;
-                if (!st || !(e.buttons & 1)) return;
-                if (e.clientX - st.x > 6) st.moved = true;
-              }}
-              onPointerUp={(e) => {
-                const st = whisperDragRef.current;
-                whisperDragRef.current = null;
-                if (st && st.moved && e.clientX - st.x > 36) {
-                  setWhisperAway(true);
-                }
-              }}
-              onClick={(e) => {
-                e.stopPropagation();
-                if (!whisperDragRef.current?.moved) setWhisperAway(true);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  setWhisperAway(true);
-                }
-              }}
-            />
-            {workspaceActions}
-            <span
-              className="whisper-tail-blank"
-              data-testid="whisper-tail-blank"
-              title={__t("k0165")}
-            />
-          </div>
-        </div>
-        )}
-          </>
+            collapsed={pdfBarCollapsed}
+            onCollapsedChange={setPdfBarCollapsed}
+            currentPage={pdfViewMode === "original" ? pdfPageInfo.page : focusedTurn}
+            pageCount={pdfViewMode === "original" ? pdfPageInfo.total : Math.max(1, sourceMeta.turn_count)}
+            onOpenDual={() => {
+              setDualInitialRightMode("trace");
+              switchCenterMode("dual");
+            }}
+            onToolbarSlotChange={setPdfToolbarSlot}
+            sourceActions={{
+              sourceId: sourceMeta.source_id,
+              reading,
+              isDocument: isCurrentDocument,
+              isPdf: true,
+              pdfViewMode,
+              primaryWholeQuotationId: wholeSourceAnnotations[0]?.quotation.quotation_id ?? null,
+              onWholeSourceCode: handleOpenWholeCodePicker,
+              changed: Boolean(currentSourceSummaryItem && changedSourcePaths.has(sourceMeta.source_id)),
+              checkingUpdate,
+              onCheckUpdate: () => void handleCheckSourceUpdate(),
+              onSyncUpdate: currentSourceSummaryItem
+                ? () => void handleSyncChangedSource(currentSourceSummaryItem)
+                : undefined,
+              onOpenOriginal: sourceMeta.raw_ref
+                ? () => void handleOpenSourceFile(sourceMeta.source_id)
+                : undefined,
+              onCopySourceRef: handleCopySourceRef,
+              scanAllMargin,
+              showScanMargin: pdfViewMode === "text",
+              onToggleScanMargin: () => setScanAllMargin((v) => !v),
+              codeLabelMode,
+              showCodeLabelMode: pdfViewMode !== "reflow",
+              onCycleCodeLabelMode: () =>
+                setCodeLabelMode((m) => (m === "none" ? "short" : m === "short" ? "full" : "none")),
+              onSwitchToTextView: pdfViewMode !== "text" ? () => switchPdf("text") : undefined,
+              showUpgradeCanonical: sourceMeta.canonical_version !== "band-v2",
+              onUpgradeCanonical: () => void handleUpgradePdfCanonical(),
+              upgradingCanonical: upgradingPdf,
+              evalMode,
+              sourceVerdict: sourceMeta.verdict ?? null,
+              showVerdict: evalMode,
+              onUpdateVerdict: (v) => handleUpdateSourceState({ verdict: v }),
+            }}
+          />
         )}
 
         {(centerMode === "sheet" || returnToSheet) && activeSlug && (
           <div hidden={centerMode !== "sheet"} style={{height:"100%",minHeight:0}}>
           <AnalysisSheet
-            navigation={centerMode==="sheet" ? workspaceActions : null} onUndo={pushUndo} toast={showToast}
+            projectName={activeProjectName} onUndo={pushUndo} toast={showToast}
             reading={reading}
             key={activeSlug}
             projectSlug={activeSlug}
@@ -3246,15 +3016,12 @@ export const App: React.FC = () => {
             codes={codes}
             sources={summary?.sources ?? []}
             dataVersion={dataVersion}
-            undoLabel={undoStack[undoStack.length - 1]?.label ?? null}
-            onUndo={handleUndo}
             onPushUndo={pushUndo}
             onDataMutated={() => refreshLight(activeSlug, activeSourceId)}
             onJumpToQuotation={(srcId, qid, blockId) => {
               switchCenterMode("reader");
               void handleJumpFromSheet(srcId, { quotationId: qid, blockId });
             }}
-            onBackToReader={() => switchCenterMode("reader")}
             onToast={showToast}
           />
         ) : centerMode === "code" && activeSlug && inspectedCodeId && codeMap.get(inspectedCodeId) ? (
@@ -3264,7 +3031,6 @@ export const App: React.FC = () => {
             code={codeMap.get(inspectedCodeId)!}
             sources={summary?.sources ?? []}
             dataVersion={dataVersion}
-            onBack={() => setCenterMode("reader")}
             onOpenMemo={(mid) => {
               setActiveMemoId(mid);
               setCenterMode("memo");
@@ -3351,7 +3117,7 @@ export const App: React.FC = () => {
               filterCodeId={filterCodeId}
               jumpRequest={pdfJumpRequest}
               onFocusPage={handleFocusTurn}
-              toolbarHost={formatSlot}
+              toolbarHost={pdfToolbarSlot}
               onClearSelection={() => {
                 setPendingSelection(null);
                 setActiveQuotationId(null);
@@ -3372,8 +3138,7 @@ export const App: React.FC = () => {
               }
               onUpdateRegionTarget={handleUpdateRegionTarget}
               onSwitchToTextView={() => switchPdf("text")}
-              onUpgradeCanonical={handleUpgradePdfCanonical}
-              upgradingCanonical={upgradingPdf}
+              onPageInfo={handlePdfPageInfo}
               onToast={showToast}
             />
           ) : (
@@ -3390,6 +3155,19 @@ export const App: React.FC = () => {
             onMouseDown={handleStageMouseDown}
             onMouseUp={handleStageMouseUp}
           >
+            {returnToSheet && sourceMeta && sourceMeta.harness !== "pdf" && (
+              <button
+                type="button"
+                className="return-sheet-pill"
+                data-testid="return-sheet-pill"
+                onClick={() => {
+                  closeEditor();
+                  switchCenterMode("sheet");
+                }}
+              >
+                {__t("k0140")}
+              </button>
+            )}
             {!sourceMeta ? (
               <div className="empty-state">
                 <h2>{__t("k0172")}</h2>
@@ -3438,6 +3216,24 @@ export const App: React.FC = () => {
                   canResegment={canResegmentCurrentDoc}
                   onForkResegment={handleForkResegment}
                   resegmenting={resegmentingDoc}
+                  reading={reading}
+                  changedSource={Boolean(currentSourceSummaryItem && changedSourcePaths.has(sourceMeta.source_id))}
+                  checkingUpdate={checkingUpdate}
+                  onCheckUpdate={() => void handleCheckSourceUpdate()}
+                  onSyncUpdate={currentSourceSummaryItem
+                    ? () => void handleSyncChangedSource(currentSourceSummaryItem)
+                    : undefined}
+                  scanAllMargin={scanAllMargin}
+                  onToggleScanMargin={() => setScanAllMargin((v) => !v)}
+                  codeLabelMode={codeLabelMode}
+                  onCycleCodeLabelMode={() =>
+                    setCodeLabelMode((m) => (m === "none" ? "short" : m === "short" ? "full" : "none"))
+                  }
+                  onOpenDual={() => {
+                    setDualInitialRightMode("trace");
+                    switchCenterMode("dual");
+                  }}
+                  hideSourceActions={sourceMeta.harness === "pdf"}
                 />
 
                 {turns.map((turn, idx) => {
