@@ -127,7 +127,7 @@ async function runAutoIntegrationOnce() {
     } catch {
       previous = null;
     }
-    if (previous && previous.version === version && previous.ok === true) return;
+    if (previous && previous.version === version && previous.execPath === process.execPath && previous.ok === true) return;
     const report = localIntegration.installLocalIntegration(getIntegrationOptions());
     fs.mkdirSync(stateDir, { recursive: true });
     fs.writeFileSync(
@@ -135,6 +135,7 @@ async function runAutoIntegrationOnce() {
       JSON.stringify(
         {
           version,
+          execPath: process.execPath,
           ok: report.ok,
           changed: report.changed,
           skipped: report.skipped,
