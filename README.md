@@ -7,66 +7,71 @@
 
 **English** · [简体中文](README.zh-Hans.md) · [繁體中文（香港）](README.zh-Hant-HK.md)
 
-**Alt Review is a free, open-source (Apache-2.0) local workbench for fine-grained review and qualitative data analysis (QDA), built for researchers and educators.**
+**Alt Review is a free, open-source (Apache-2.0) local desktop workbench that turns everyday margin comments, reading highlights, and personal notes into structured, source-anchored synthesis and qualitative data analysis (QDA).**
 
-You read a draft, a paper, a set of sources, or a conversation from a local coding agent (an AI assistant that can read local files and run commands, such as Alt Theory or Codex) and mark what stands out at the paragraph, figure, or message level. Each marked passage becomes a quotation that keeps its source location, and can be given codes, Key Cases (typical and boundary examples for a code), and analysis notes (memos) tied to that place. When you want help interpreting or writing from that material, you can bring in a local coding agent: it reads the same codes, quotations, and memos you have recorded, so its suggestions stay connected to your judgment and to the evidence behind it.
+In research and teaching, we constantly write comments on concrete material: marking up literature, giving feedback on a colleague's manuscript or student drafts, sorting through personal notes, or reviewing local AI agent sessions. Recurring patterns often sit behind those scattered reactions and carry into later work, yet ordinary note apps stay confined to one file at a time while traditional QDA suites feel too heavy for everyday use. Alt Review opens PDFs (including figure and table regions), Word documents, Markdown, plain text, and local AI conversations in one workspace, letting you organize cross-file marks into codes, Key Cases, and analytical memos that stay linked to their exact source locations.
 
-Alt Review keeps projects as ordinary local files: YAML, JSON, JSONL, and Markdown. Annotations are stored apart from original documents. Codebooks and projects can also be exchanged through the REFI-QDA standard used by qualitative analysis software (`.qdc` codebooks and `.qdpx` project packages), and a project or code selection can be exported as a single offline HTML file.
+When you want help making sense of those notes or applying them to new material, Alt Review works alongside your own local AI agents (such as Alt Theory, Codex, or Claude Code). Because the agent reads the same source-anchored excerpts, codes, and memos, it can help synthesize scattered annotations into a framework, and later review new material along your own criteria rather than producing generic feedback.
 
 ![Alt Review PDF and coding workbench](docs/assets/readme/workbench-pdf-review.png)
 
+## Where it fits
+
+Alt Review is designed around recurring research and teaching workflows from the author and collaborators:
+
+- **Qualitative data analysis (QDA)**: code interview transcripts, field notes, papers, and visual PDF material, write analytical memos, reorganize codebooks, and exchange data with existing QDA tools.
+- **Close reading and literature synthesis**: mark arguments, methodological details, and figure regions across multiple PDFs, then gather related passages by theme before writing.
+- **Manuscript revision, peer review, and grading**: write concrete comments on drafts or student submissions and pull recurring issues across files into a shared feedback framework.
+- **Coding personal notes**: treat accumulated Markdown notes as primary material, coding and grouping them to surface recurring threads in your own thinking.
+- **Reviewing local AI agent sessions**: import conversations from Alt Theory, Codex, Antigravity, or ZCode to mark recurring failure modes or strong examples and build evaluation criteria or personal skills.
+
 ## Why Alt Review
 
-Alt Review is shaped around recurring bottlenecks in close review and qualitative analysis:
-
-- **Review notes stay trapped in single documents.** Word comments, PDF highlights, and reading notes belong to one file at a time. Alt Review lets you gather annotations from many documents into a shared codebook, compare them side by side, and keep every interpretation linked to its quotation.
-- **Large qualitative suites do not fit everyday review.** A thesis draft, a batch of student work, or a round of literature screening rarely justifies opening a heavyweight QDA program with a closed project database. Alt Review is a lightweight desktop app with open, readable project files that still covers coding, memos, snapshots, and REFI-QDA exchange.
-- **Edited sources and re-extracted PDFs can lose annotations.** When an original document is revised, or an older PDF's text is re-extracted so two-column pages read in the correct order, annotations can be carried over to a new version while the old one stays intact. A safety snapshot is saved before a migration or restore, so a wrong move can be rolled back.
-- **Generic chat responses drift away from the material.** Whole-document chat easily loses the exact passage and the reviewer's own categories. Alt Review gives a local agent anchored quotations and the codes and memos you already wrote, and its suggestions wait in a review list called Staging until you approve, move them to another code, or dismiss them.
+- **Everyday comments and personal notes stay scattered across single files.** Word comments, PDF highlights, and personal notes live inside one document at a time, leaving each observation isolated. Alt Review gathers marks from across documents and notes into one codebook so recurring patterns appear side by side, with every summary linked back to its source passage.
+- **Traditional QDA software is built for heavy studies, not everyday reading.** Classic QDA suites aim for comprehensive coverage at the cost of complex, unintuitive interfaces that get in the way of day-to-day reading and writing. Alt Review brings coding, Key Cases, analytical memos, snapshots, and a visual code organizer into a lightweight desktop app suited to both formal qualitative analysis and everyday review.
+- **Open local files, untouched originals, and REFI-QDA interchange.** Your annotations and codes are saved as plain, readable local files separate from original documents, so source files are never altered. Codebooks import and export through the REFI-QDA standard (`.qdc`), full projects export to `.qdpx` (including marked PDF regions) for use in MAXQDA, NVivo, ATLAS.ti, or QualCoder, and any project or code subset can be exported as a single offline HTML file to share with collaborators.
+- **Revised drafts and re-extracted PDFs do not wipe out prior annotations.** When an original document changes, or an older PDF's text is re-extracted so two-column pages read in the correct order, Alt Review can create a new version and migrate existing annotations while keeping the old version intact, saving a safety snapshot beforehand.
+- **Local AI agents can help synthesize and develop a framework from scattered annotations.** Early in a project, you often accumulate dozens of marked passages and rough comments across files. Because every quotation carries its source location, a local AI agent can read through that collected material to surface common themes, contrast disagreements, summarize interim patterns, or propose candidate codes without sorting through everything by hand.
+- **With your own codes and anchored examples in place, AI assistance stays aligned to your criteria.** Handing a whole document to generic chat (even with a few written rules) tends to produce surface-level, generic remarks disconnected from your own standards. In Alt Review, you anchor your criteria in concrete passages, codes, Key Cases, and memos first, so local AI agents assist on new material from your actual frame of reference.
 
 ## Core capabilities
 
-### Reading and annotation
+### Reading, regions, and source import
 
-- **PDF original-page and Reflow views.** PDFs open offline on their original pages with a section outline, and can switch to the Reflow view, which wraps text lines to fit the window and removes repeating headers and footers. Selecting text in either view records annotations against the same source, and clicking a memo or quotation jumps back to its location in the reader.
-- **Figures, tables, and scanned pages.** Hold `Alt` (Option on macOS) while dragging, or use the region tool, to mark a rectangle on a PDF page. A region can be copied as an image, copied together with its source, saved as PNG, or copied as text when the page has a text layer. Pages without a text layer still accept region annotations.
-- **Documents and local conversations.** Import PDF, DOCX, Markdown, TXT (UTF-8 or BOM-marked UTF-16), and JSONL files, along with local conversations from Alt Theory, Codex, Antigravity, and ZCode. Search across sources, check whether original files or conversations have changed, and optionally keep a deduplicated raw copy alongside the extracted blocks.
-- **Annotations and revisions.** A marked passage (a quotation) can carry several independent annotations, and a quotation can be split while its coding history is kept. When a source changes, Alt Review can create a new version and migrate existing annotations; an older PDF can be re-extracted so its text reads in the correct order (for example, across two-column pages), with a rollback snapshot saved first. Removed sources go to Trash and can be restored, with a warning if a memo still points to them.
+- **PDF original-page and Reflow views**: read PDFs offline on their original pages with a section outline, or switch to a Reflow view that wraps text to the window width and strips repeating headers and footers. Selecting text in either view marks the same source, and clicking any memo or quotation jumps back to its location.
+- **Figures, tables, and scanned pages**: hold `Alt` (`Option` on macOS) and drag, or use the region tool, to mark any rectangle on a PDF page. Regions can be copied as an image, copied with source attribution, saved as PNG, or copied as text when the page has a text layer; scanned pages without a text layer still support region annotations.
+- **Documents and local AI conversations**: import PDF, DOCX, Markdown, plain text (UTF-8 / UTF-16), and JSONL files, or scan and import local conversations from Alt Theory, Codex, Antigravity, and ZCode. Search across sources, check whether original files or conversations have changed, and optionally keep deduplicated raw copies.
+- **Multiple independent annotations and revision migration**: attach several independent annotations to the same passage, or split a quotation while keeping its coding history. When a source is updated or a PDF is re-extracted in corrected reading order, migrate annotations to a new version with an automatic rollback snapshot.
 
-### Codes, cases, and memos
+### Coding, organizing, and analysis
 
-- **Hierarchical codebook.** Codes form a hierarchy and have colors and Code Memos (short working notes attached to a code). Drag to nest a code, move it under another code, or replace a code on an existing highlight; merge codes with a live preview and undo the merge later. The Organizer adds a free canvas and a side-by-side comparison layout for grouping and merging codes.
-- **Key Cases and the Analysis Sheet.** Each code can keep typical, atypical, and close-but-not-quite Key Cases as reference points. The Analysis Sheet gathers annotated segments across sources in a segments table, a per-source view, and a single-code focus view, with filters and batch changes that can be undone together.
-- **Analytical memos.** Write short notes on a quotation, a code, or a standalone memo. Memos are Markdown files that link back to the quotations they discuss; links stay visible when a source is moved to Trash or removed, and the memo workspace supports both rich-text editing and Markdown source editing.
-- **Reading rounds and snapshots.** You can name each reading round to record which material you have reviewed, deferred, or skipped without changing coding state. Snapshots save annotations, memos, and Key Cases so you can compare versions, restore an earlier state, or copy selected items into another project; restores and imports take a safety backup first.
+- **Hierarchical codebook and Code Memos**: organize codes in nested trees with colors and short working notes (Code Memos). Drag to nest codes or replace a code on an existing highlight; merge codes with a live preview and undo the merge later.
+- **Code Organizer (free canvas and side-by-side layout)**: a dedicated visual canvas and multi-select side-by-side view (similar in spirit to MAXQDA's Creative Coding) for grouping, comparing, and consolidating codes once a codebook grows.
+- **Key Cases and Analysis Sheet**: attach typical, atypical, and close-but-not-quite Key Cases to any code as reference points. The Analysis Sheet gathers coded segments across files into a segments table, a per-source view, and a single-code focus view, with filters and batch edits that undo together.
+- **Analytical memos, reading rounds, and snapshots**: write Markdown memos on a quotation, a code, or a standalone topic with links back to quoted passages, using either rich-text or Markdown source editing. Name reading rounds to track progress without altering coding state, and save lightweight snapshots to compare versions, restore earlier states, or selectively copy items into another project.
 
 ![Code Organizer canvas](docs/assets/readme/code-tree-and-sheet.png)
 
-### Local agents and command line
+### Working with local AI agents
 
-- **Agent side panel.** The desktop app connects to local Alt Theory and Codex conversations in a side panel. You can attach the selected source, message, or quotation as evidence for a message. Conversation history and model access stay with the provider under its own settings and approvals, while the agent can use the Alt Review command line to read and propose changes.
-- **Staging review.** Suggestions for codes and other agent proposals appear in a Staging list instead of changing records directly. You approve them, move them to another code, dismiss them, or retract a decision, and prior human codings remain in place unless you confirm a change.
-- **CLI and Agent Skill.** The packaged desktop app includes an `alt-review` command for the terminal and an Agent Skill: a bundled instruction file that teaches a coding agent (an AI assistant such as Codex or Claude Code that works with local files and runs commands) how to use the command line in a project. The bottom-left `•••` menu shows whether they are installed and can install or update them. The command wrapper is placed in `~/.local/bin` (`%USERPROFILE%\.local\bin` on Windows); the Skill is installed in `~/.agents/skills/alt-review` and in the skill folders of Claude Code, Codex, and Gemini CLI when those folders already exist. A skill folder that links to another location is left untouched, and moving the app folder updates the recorded CLI path the next time it opens.
-- **Scriptable interface.** The same project data is available through JSON-printing CLI commands for import, reading, annotation, batch annotation, staging, snapshots, search, update checks, and export, and through a local HTTP API used by the workbench and agent bridge. See [packages/cli/README.md](packages/cli/README.md) for commands and routes.
+- **Evidence-aware side panel**: connect to local Alt Theory or Codex conversations right beside your reading pane and attach the current source, a specific message, or a quotation as anchored evidence. Conversation history, model choices, and permissions stay with your own agent.
+- **Collaborative Staging list**: code suggestions and Key Case proposals from an agent appear in the Staging list, where you can approve, reassign to another code, dismiss, or retract decisions while keeping prior human annotations intact.
+- **One-click setup for local coding agents**: the packaged desktop app bundles the `alt-review` CLI and its companion Agent Skill with no separate Node.js installation required. Open **Local CLI & Agent Skill** from the bottom-left `•••` menu to install or update the Skill in `~/.agents/skills/alt-review` and any detected Claude Code, Codex, or Gemini CLI skill folders (existing symlinks are left untouched, and moving the app folder refreshes the CLI path on next launch).
 
-### Exchange and export
+### Open formats and offline sharing
 
-- **REFI-QDA interchange.** Import and export codebooks as REFI-QDA `.qdc` files, with a dry-run preview before import and identifier-based deduplication. Export a project as a REFI-QDA `.qdpx` project package, including marked PDF regions.
-- **Offline HTML export.** Export a project or a code selection as one self-contained HTML file with code and source filters, links between quotations and memos, and collapsible thinking and tool-call blocks from agent conversations. The file opens in a browser without a server or network connection.
+- **REFI-QDA interchange**: import and export `.qdc` codebooks (preview changes before importing and deduplicate by identifier) and export full projects as `.qdpx` packages, including marked PDF regions.
+- **Single-file offline HTML export**: export a project or a code-filtered subset into one self-contained HTML file with code/source filters, quotation-to-memo jumps, and collapsible AI thinking and tool blocks, ready to open in any browser.
 
 ![Cross-source Analysis Sheet](docs/assets/readme/organize-and-memo.png)
 
-## Scope and boundaries
-
-Alt Review is built around work the author and collaborators can test directly: qualitative research and coding in the social sciences, close reading and literature review, reviewing papers and drafts, teaching and grading feedback, and reviewing conversations with local AI agents to build failure-mode taxonomies or evaluation material. The same pattern of marking concrete material and building a stable set of diagnostic codes appears in other fields that require careful review, and the approach may be useful there. Alt Review does not claim out-of-the-box support for fields or workflows it has not been tested in. Visual review works with PDF sources; marked regions can be copied or saved as PNG images. Importing PNG image files, native CAD files, and 3D models is not currently supported.
-
 ## Relationship to Alt Theory
 
-Alt Review is the companion to [Alt Theory](https://github.com/syuan-research/alt-theory). Alt Theory is a desktop workspace for exploring questions, discussing ideas, and carrying out research work with AI agents. Alt Review stays close to concrete material: marking exact passages, regions, or messages; sorting observations into codes and cases; and keeping interpretations tied to the evidence behind them. Local Alt Theory conversations can be imported into Alt Review, and the desktop side panel can connect to Alt Theory (as well as Codex) while you work in a project.
+Alt Review is the companion to [Alt Theory](https://github.com/syuan-research/alt-theory). Alt Theory focuses on exploring questions, comparing directions, and carrying out research with AI agents; Alt Review stays close to concrete material: marking exact passages, regions, or messages, organizing observations into codes and cases, and keeping interpretations anchored to evidence. Local Alt Theory conversations can be imported directly into Alt Review, and Alt Review's side panel connects to Alt Theory (as well as Codex) while you work in a project.
 
 ## Download and launch
 
-Alt Review is free desktop software for Windows x64 and macOS Apple Silicon. Node.js and npm are not required for the packaged app.
+Alt Review is free, open-source desktop software for Windows x64 and macOS Apple Silicon. Node.js and npm are not required for the packaged app.
 
 | Platform | Status |
 |---|---|
@@ -79,10 +84,10 @@ For changes in the current release, see [CHANGELOG.md](CHANGELOG.md).
 ### Windows x64
 
 1. Download `AltReview-0.4.0-win.zip` from the [GitHub Releases page](https://github.com/syuan-research/alt-review/releases).
-2. Extract the complete `AltReview` folder. This is a portable folder you run directly, not an installer; if extraction fails, extract into a folder with a shorter path such as `D:\Apps\AltReview` (Windows enforces a maximum path length).
+2. Extract the complete `AltReview` folder. This is a portable folder you run directly, not an installer; if extraction fails due to Windows path limits, extract into a shorter path such as `D:\Apps\AltReview`.
 3. Run `Alt Review.exe`.
 
-The app is not currently code-signed. If Windows SmartScreen warns about an unrecognized app, verify that the download came from this repository's Releases page (its SHA-256 is recorded in `BUILD-INFO-win.txt`), then choose **More info → Run anyway**. For terminal and agent use, `alt-review.cmd` sits next to `Alt Review.exe`, and the bottom-left `•••` menu can install the Agent Skill.
+The current beta is not code-signed. If Windows SmartScreen warns about an unrecognized app, verify the download came from this repository's Releases page (SHA-256 is recorded in `BUILD-INFO-win.txt`), then choose **More info → Run anyway**. For terminal and agent use, `alt-review.cmd` sits next to `Alt Review.exe`, and the bottom-left `•••` menu can install the Agent Skill.
 
 ### macOS (Apple Silicon)
 
@@ -91,7 +96,7 @@ The app is not currently code-signed. If Windows SmartScreen warns about an unre
 3. Right-click `Fix-Open.command`, choose **Open**, then confirm **Open**.
 4. Open `Alt Review.app`. If macOS still blocks it, go to **System Settings → Privacy & Security → Open Anyway**, authenticate, and confirm **Open**. Move the app to Applications if desired.
 
-Alternatively, run `xattr -dr com.apple.quarantine "$HOME/Downloads/AltReview/Alt Review.app"` in Terminal, replacing the path if needed. Use either fix only for the ZIP downloaded from this repository's Releases page. Apple Silicon only. The ZIP's SHA-256 is recorded in `BUILD-INFO-mac.txt`.
+Alternatively, run `xattr -dr com.apple.quarantine "$HOME/Downloads/AltReview/Alt Review.app"` in Terminal, replacing the path if needed. Use either step only for the ZIP downloaded from this repository's Releases page. Apple Silicon only; SHA-256 is recorded in `BUILD-INFO-mac.txt`.
 
 To update later, close Alt Review, extract the new release into a fresh folder, and launch it. Projects and settings live outside the app folder and are preserved across updates.
 
@@ -99,18 +104,18 @@ To update later, close Alt Review, extract the new release into a fresh folder, 
 
 The items below are directional and carry no release date or delivery commitment:
 
-- Audio and video on a timeline for think-aloud, eye-tracking, and other process recordings, with vision-language model (VLM) assistance for analysis.
-- Direct transfer of bookmarks and annotations between Alt Theory and Alt Review.
-- Import of REFI-QDA `.qdpx` project packages and HTML files, plus batch export of excerpts.
-- Further visual refinement of the desktop app and a dockable combined two-column left panel.
+- **Multimodal timeline analysis**: audio and video timelines for think-aloud, eye-tracking, and other process recordings, paired with vision-language model (VLM) assistance.
+- **Additional traditional QDA analysis tools**: code co-occurrence and cross-source matrix views, plus multi-coder collaboration and inter-coder agreement workflows.
+- **Broader local AI agent integration and reuse**: extend the built-in side panel and low-friction reading to more local agents (such as Claude Code and Gemini CLI), enable two-way transfer of bookmarks and annotations with Alt Theory, and make it easier to turn accumulated codebooks and Key Cases into reusable review skills or evaluation rubrics.
+- **Expanded interchange and export**: import REFI-QDA `.qdpx` project packages and HTML files, plus batch export of coded excerpts.
 
 ## Local data and privacy
 
-Projects live under `~/.alt-review/data` by default. You can choose another data directory with `--data-dir`, the `ALT_REVIEW_DATA_DIR` environment variable, or `alt-review config set data-dir <path>`. Inside a project, codes, quotations, codings, memos, snapshots, reading rounds, and settings are stored as readable YAML, JSON, JSONL, and Markdown files. The search index is a local SQLite cache that can be rebuilt. Original documents are not rewritten when imported, and annotations live in separate files. Reading, annotation, and export work offline. When you use the side panel to talk to Alt Theory or Codex, that agent handles the conversation and model access under its own settings and permissions.
+Projects live under `~/.alt-review/data` by default (configurable via `--data-dir`, `ALT_REVIEW_DATA_DIR`, or `alt-review config set data-dir <path>`). Codes, quotations, codings, memos, snapshots, reading rounds, and settings are stored as readable local files (YAML, JSON, JSONL, Markdown); the search index is a rebuildable local SQLite cache. Reading, annotation, and export run completely offline. When you connect to Alt Theory or Codex from the side panel, conversation history and model access remain under that agent's own settings and permissions.
 
-## Build from source
+## Build from source and scripting interface
 
-For developers who want to inspect the code or package the desktop app (requires Node.js 22.15 or newer and pnpm):
+For developers, automation scripts, or local desktop builds (requires Node.js 22.15+ and pnpm):
 
 ```bash
 git clone https://github.com/syuan-research/alt-review.git
@@ -121,16 +126,16 @@ pnpm test
 pnpm desktop
 ```
 
-Run the CLI directly with `node packages/cli/dist/main.js --help`, or start the local web server with `node packages/cli/dist/main.js serve`. Build the Windows ZIP archive on Windows with `pnpm build:desktop:win`, or the macOS ZIP archive on macOS with `pnpm build:desktop:mac`; each writes an archive and a `BUILD-INFO-*.txt` file under `dist/`. See [development/architecture/README.md](development/architecture/README.md) and [packages/cli/README.md](packages/cli/README.md) for the implemented architecture, command reference, and local API.
+Alt Review also exposes a JSON-output CLI (`alt-review`) and a local HTTP API for scripted import, reading, batch annotation, staging, snapshots, search, and export; see [packages/cli/README.md](packages/cli/README.md) and [development/architecture/README.md](development/architecture/README.md). Build desktop ZIP archives with `pnpm build:desktop:win` on Windows or `pnpm build:desktop:mac` on macOS.
 
 ## Repository map
 
 - `packages/core/` — project files, codebook, quotations, memos, snapshots, REFI-QDA, and export logic.
-- `packages/adapters/` — import for documents and local Alt Theory, Codex, Antigravity, and ZCode conversations.
+- `packages/adapters/` — import adapters for documents and local Alt Theory, Codex, Antigravity, and ZCode conversations.
 - `packages/cli/` — command-line interface, local HTTP server, and local agent bridge.
-- `packages/web/` — React workbench interface with English and Chinese text.
-- `packages/desktop/` — Electron shell, CLI wrapper, and Agent Skill installation.
-- `skills/alt-review/` — Agent Skill used by local coding agents.
+- `packages/web/` — English and Chinese React workbench interface.
+- `packages/desktop/` — Electron shell, local CLI wrapper, and Agent Skill installation.
+- `skills/alt-review/` — companion Agent Skill for local AI agents.
 - `scripts/release/` — install guides and `Fix-Open.command` shipped in release archives.
 - `development/architecture/` — implemented architecture and behavior contracts.
 
