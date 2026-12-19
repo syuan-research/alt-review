@@ -88,7 +88,7 @@ export function exportQdc(store: WorkspaceStore, project: string): string {
   codesByGuid(all);
   const codes = all.filter((code) => !code.merged_into);
   if (!codes.length) throw new StoreError("INVALID_INPUT", "REFI-QDA requires at least one active Code in a codebook.");
-  return XML_HEADER + element("CodeBook", { xmlns: CODEBOOK_NAMESPACE, origin: "Tracecraft" }, refiCodes(codes)) + "\n";
+  return XML_HEADER + element("CodeBook", { xmlns: CODEBOOK_NAMESPACE, origin: "Alt Review" }, refiCodes(codes)) + "\n";
 }
 
 export interface RefiCode {

@@ -5,17 +5,17 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { WorkspaceStore } from "@tracecraft/core";
+import { WorkspaceStore } from "@alt-review/core";
 import { expect, it } from "vitest";
-import { createTracecraftServer } from "../server.js";
+import { createAltReviewServer } from "../server.js";
 
 const executable = fileURLToPath(new URL("../../dist/main.js", import.meta.url));
 
 it("splits Quotations via REST and CLI and exports the scoped project through both", async () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "tracecraft-wp-f-cli-"));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "alt-review-wp-f-cli-"));
   const dataRoot = path.join(root, "data");
   const indexPath = path.join(root, "index.sqlite");
-  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(onedrive|tracecraft_)/i.test(key)));
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(onedrive|alt_review_)/i.test(key)));
   const run = promisify(execFile);
   const cli = async (...args: string[]) => {
     const { stdout } = await run(process.execPath, [
@@ -24,7 +24,7 @@ it("splits Quotations via REST and CLI and exports the scoped project through bo
     return JSON.parse(stdout);
   };
   const store = new WorkspaceStore({ dataRoot, indexPath });
-  const server = createTracecraftServer(store);
+  const server = createAltReviewServer(store);
   try {
     await store.initProject("Test project", { slug: "study" });
     const source = await store.saveImportedSource({
@@ -99,10 +99,10 @@ it("splits Quotations via REST and CLI and exports the scoped project through bo
 }, 15000);
 
 it("reads the exact Quotation and returns only source evidence in blind mode", async () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "tracecraft-blind-"));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "alt-review-blind-"));
   const dataRoot = path.join(root, "data");
   const indexPath = path.join(root, "index.sqlite");
-  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(onedrive|tracecraft_)/i.test(key)));
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(onedrive|alt_review_)/i.test(key)));
   const store = new WorkspaceStore({ dataRoot, indexPath });
   try {
     await store.initProject("Study", { slug: "study" });

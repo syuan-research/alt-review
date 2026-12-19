@@ -1,7 +1,7 @@
-# DESIGN.md — Tracecraft v0.1 Neutral Consistency Baseline (Temporary)
+# DESIGN.md — Alt Review v0.1 Neutral Consistency Baseline (Temporary)
 
 > **Status:** Temporary internal-consistency baseline extracted from shipped v0.1 (`packages/web/src/styles.css`).  
-> **Scope boundary:** This file exists solely to prevent CSS/token/typography drift during `v0.1.x` and `v0.2` engineering. **The Owner has NOT selected a final aesthetic direction (and has NOT selected Alt Theory v2 aesthetics).** A dedicated Impeccable v4 visual-polish round may replace the visual styling cleanly at any time. Always override/clear `IMPECCABLE_CONTEXT_DIR` when running Impeccable for Tracecraft so Alt Theory's Impeccable working set is never touched.
+> **Scope boundary:** This file exists solely to prevent CSS/token/typography drift during `v0.1.x` and `v0.2` engineering. **No final aesthetic direction has been locked yet.** A dedicated visual-polish round may replace the visual styling cleanly at any time.
 
 ## 1. Visual Hierarchy & Layout Invariants (Locked for v0.1)
 

@@ -13,7 +13,7 @@ function openStore() {
 }
 
 beforeEach(async () => {
-  root = fs.mkdtempSync(path.join(os.tmpdir(), "tracecraft-wp-a-"));
+  root = fs.mkdtempSync(path.join(os.tmpdir(), "alt-review-wp-a-"));
   store = openStore();
   await store.initProject("Study");
 });

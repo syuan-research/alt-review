@@ -1,6 +1,6 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { CodeNode, Coding, Quotation, QuotationTarget, SourceListItemDto } from "@tracecraft/core";
+import type { CodeNode, Coding, Quotation, QuotationTarget, SourceListItemDto } from "@alt-review/core";
 import { api, type SegmentLocation } from "../api.js";
 import type { UndoEntry } from "../utils.js";
 import { EvidenceActions } from "./EvidenceActions.js";

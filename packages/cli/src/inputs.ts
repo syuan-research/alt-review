@@ -1,7 +1,7 @@
 import {
   quotationSplitCodingPolicies, StoreError, type NormalizedBlock, type OpenFields,
   type QuotationTarget, type SplitQuotationInput, type WorkspaceStore,
-} from "@tracecraft/core";
+} from "@alt-review/core";
 
 export class InputError extends Error {
   constructor(message: string, readonly status = 400) {

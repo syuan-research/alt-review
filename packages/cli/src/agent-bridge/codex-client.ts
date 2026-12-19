@@ -3,7 +3,7 @@ import { createInterface } from "node:readline";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
-import type { OpenFields } from "@tracecraft/core";
+import type { OpenFields } from "@alt-review/core";
 import {
   AgentError, fields, string, type AgentConfig, type AgentEvent, type AgentMessage, type AgentThread,
   type AgentProject, type AgentWorkspace, type Connector, type EventSource, type ProviderInfo, type ThreadCreate,
@@ -149,7 +149,7 @@ class Rpc {
 
   async initialize(): Promise<void> {
     await this.call("initialize", {
-      clientInfo: { name: "tracecraft", title: "Tracecraft", version: "0.2.0" },
+      clientInfo: { name: "alt-review", title: "Alt Review", version: "0.2.0" },
       capabilities: { experimentalApi: true },
     });
     this.write({ method: "initialized" });
@@ -294,7 +294,7 @@ export class CodexClient implements Connector {
   private peer?: Rpc;
 
   constructor(private readonly launch: CodexCommand = {
-    command: process.env.TRACECRAFT_CODEX_COMMAND ?? "codex", args: ["app-server"],
+    command: process.env.ALT_REVIEW_CODEX_COMMAND ?? "codex", args: ["app-server"],
   }) {}
 
   private connect(): Promise<Rpc> {

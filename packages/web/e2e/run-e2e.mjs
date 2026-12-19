@@ -7,7 +7,7 @@ import { pathToFileURL } from "node:url";
 
 import { WorkspaceStore } from "../../core/dist/index.js";
 import { importPathIntoStore } from "../../adapters/dist/index.js";
-import { createTracecraftServer } from "../../cli/dist/server.js";
+import { createAltReviewServer } from "../../cli/dist/server.js";
 
 async function loadPlaywright() {
   try {
@@ -28,7 +28,7 @@ async function loadPlaywright() {
 const screenshotDir = process.env.E2E_SCREENSHOT_DIR || null;
 if (screenshotDir) fs.mkdirSync(screenshotDir, { recursive: true });
 
-const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "tracecraft-wp4-e2e-"));
+const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "alt-review-wp4-e2e-"));
 const dataRoot = path.join(tmpRoot, "data");
 const indexPath = path.join(tmpRoot, "index.sqlite");
 const fixtureDir = path.join(tmpRoot, "fixtures");
@@ -93,7 +93,7 @@ fs.writeFileSync(
 );
 
 const store = new WorkspaceStore({ dataRoot, indexPath });
-const project = await store.initProject("<sample-project> Pilot", { slug: "<sample-project>-pilot" });
+const project = await store.initProject("Sample Study Pilot", { slug: "sample-study-pilot" });
 const importedTrace = await importPathIntoStore(store, traceFile, { project_slug: project.slug });
 await importPathIntoStore(store, mdFile, { project_slug: project.slug });
 
@@ -141,7 +141,7 @@ await store.upsertCriterion(project.slug, {
   linked_code_id: code1.code_id,
 });
 
-const server = createTracecraftServer(store);
+const server = createAltReviewServer(store);
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 const port = server.address().port;
 const baseUrl = `http://127.0.0.1:${port}`;
@@ -1007,7 +1007,7 @@ try {
   await page.evaluate(({ cid }) => {
     const target = document.querySelector("#turn-2 mark.pending-highlight");
     const dt = new DataTransfer();
-    dt.setData("application/x-tracecraft-code", cid);
+    dt.setData("application/x-alt-review-code", cid);
     dt.setData("text/plain", cid);
     target.dispatchEvent(new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer: dt }));
     target.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt }));

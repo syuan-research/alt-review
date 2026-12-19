@@ -4,7 +4,7 @@ import type {
   SnapshotConflictPolicy,
   SnapshotDiffDto,
   SnapshotMeta,
-} from "@tracecraft/core";
+} from "@alt-review/core";
 import { api } from "../api.js";
 
 type DiffTab = "codings" | "codes" | "quotations" | "memos" | "exemplars";

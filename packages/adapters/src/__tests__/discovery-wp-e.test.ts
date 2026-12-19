@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { LocalSqliteIndex } from "@tracecraft/core";
+import { LocalSqliteIndex } from "@alt-review/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { discoverLocalSessions } from "../discover.js";
 const { searchLocalSessions } = (await import(new URL("../../dist/index.js", import.meta.url).href)) as typeof import("../discovery-search.js");
@@ -12,9 +12,9 @@ let indexPath: string;
 
 beforeEach(() => {
   for (const key of Object.keys(process.env)) {
-    if (/^(onedrive|tracecraft_)/i.test(key)) vi.stubEnv(key, undefined);
+    if (/^(onedrive|alt_review_)/i.test(key)) vi.stubEnv(key, undefined);
   }
-  root = fs.mkdtempSync(path.join(os.tmpdir(), "tracecraft-wp-e-"));
+  root = fs.mkdtempSync(path.join(os.tmpdir(), "alt-review-wp-e-"));
   indexPath = path.join(root, "cache.sqlite");
 });
 

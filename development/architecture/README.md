@@ -1,6 +1,6 @@
-# Tracecraft Architecture (Implemented v0.2 Map)
+# Alt Review Architecture (Implemented v0.2 Map)
 
-This directory documents the **implemented** structure and behavior contracts of `<workspace-root>\tracecraft`. Every claim below reflects current code. Proposed features and future design exploration belong outside this repository (in the owning research workstream's `notes-and-status/` and `compound/`).
+This directory documents the **implemented** structure and behavior contracts of Alt Review. Every claim below reflects current code. Proposed features and future design exploration belong outside this repository.
 
 For the full CLI command syntax and HTTP REST endpoint table, see [packages/cli/README.md](../../packages/cli/README.md). For frontend token and UI consistency guardrails, see [DESIGN.md](../../DESIGN.md).
 
@@ -8,7 +8,7 @@ For the full CLI command syntax and HTTP REST endpoint table, see [packages/cli/
 
 ## High-Level Module Map
 
-Tracecraft is a 5-package TypeScript/Electron (`pnpm`) monorepo built on Node's built-in `node:sqlite` (zero native C++ addon builds):
+Alt Review is a 5-package TypeScript/Electron (`pnpm`) monorepo built on Node's built-in `node:sqlite` (zero native C++ addon builds):
 
 ```
 packages/adapters  ──►  packages/core  ◄──  packages/cli (CLI + HTTP server)  ◄──  packages/web (React UI)
@@ -25,7 +25,7 @@ packages/adapters  ──►  packages/core  ◄──  packages/cli (CLI + HTTP
 **Code anchors:** `packages/core/src/types.ts`, `dto.ts`, `store.ts`, `memos.ts`, `export-html.ts`, `fs-io.ts`, `anchoring.ts`, `calibration.ts`, `outline.ts`, `snapshots.ts`, `sqlite-index.ts`, `errors.ts`.
 
 ### Durable Plain-File Layout (`<dataRoot>`)
-`<dataRoot>` defaults to `<OneDrive>/<private-workspace>/<research-workspace>/tracecraft-data-collection` (probing `OneDriveConsumer`, `OneDrive`, `OneDriveCommercial`, `~/Library/CloudStorage/OneDrive-Personal`, fallback `~/tracecraft-data-collection`, override via `TRACECRAFT_DATA_DIR` / `--data-dir`):
+`<dataRoot>` defaults to `~/.alt-review/data` (configured via `~/.alt-review/config.json`, override via `ALT_REVIEW_DATA_DIR` or `--data-dir`; precedence: `--data-dir` > `ALT_REVIEW_DATA_DIR` > config file > default):
 
 ```text
 <dataRoot>/
@@ -73,14 +73,14 @@ packages/adapters  ──►  packages/core  ◄──  packages/cli (CLI + HTTP
 
 ---
 
-## 3. CLI, Local HTTP Server, Desktop Shell, Agent Skill & Web Workbench (`packages/cli`, `packages/desktop`, `skills/tracecraft`, `packages/web`)
+## 3. CLI, Local HTTP Server, Desktop Shell, Agent Skill & Web Workbench (`packages/cli`, `packages/desktop`, `skills/alt-review`, `packages/web`)
 
-**Code anchors:** `packages/cli/src/main.ts`, `server.ts`, `views.ts`; `packages/desktop/main.cjs`, `preload.cjs`; `skills/tracecraft/SKILL.md`; `packages/web/src/App.tsx`, `api.ts`, `desktop.ts`, `components/*`.
+**Code anchors:** `packages/cli/src/main.ts`, `server.ts`, `views.ts`; `packages/desktop/main.cjs`, `preload.cjs`; `skills/alt-review/SKILL.md`; `packages/web/src/App.tsx`, `api.ts`, `desktop.ts`, `components/*`.
 
-- **Electron desktop shell (`packages/desktop`):** Runs `WorkspaceStore` and `createTracecraftServer` in-process with CLI-identical `dataRoot` / hashed `indexPath` resolution, coordinates single-writer access per workspace via an authenticated `server-<rootKey>.json` instance token checked against `GET /api/health` (and refuses to dual-write if an older Tracecraft server holds the default port), exposes trusted-origin-gated native IPC (`pickDirectory`, `pickFiles`, `revealPath`, `openPath` with executable safety guard, `openInEditor`, `openExternal`, `webUtils.getPathForFile`), blocks cross-origin `will-navigate` file drops, and isolates `TRACECRAFT_DESKTOP_SMOKE=1` defaults inside `os.tmpdir()`.
+- **Electron desktop shell (`packages/desktop`):** Runs `WorkspaceStore` and `createAltReviewServer` in-process with CLI-identical `dataRoot` / hashed `indexPath` resolution, coordinates single-writer access per workspace via an authenticated `server-<rootKey>.json` instance token checked against `GET /api/health` (and refuses to dual-write if an older Alt Review server holds the default port), exposes trusted-origin-gated native IPC (`pickDirectory`, `pickFiles`, `revealPath`, `openPath` with executable safety guard, `openInEditor`, `openExternal`, `webUtils.getPathForFile`), blocks cross-origin `will-navigate` file drops, and isolates `ALT_REVIEW_DESKTOP_SMOKE=1` defaults inside `os.tmpdir()`.
 
-- **Local Agent bridge:** `packages/cli/src/agent-bridge/` connects to Alt Theory over loopback HTTP/SSE and launches Codex app-server over stdio. Tracecraft persists project-to-thread pointers in a per-workspace local SQLite cache. Providers own their conversation history, tools, and approvals. Agent replies leave the QDA records to the existing Tracecraft CLI and Staging workflow. See the [Agent API](../../packages/cli/README.md#local-agent-api).
+- **Local Agent bridge:** `packages/cli/src/agent-bridge/` connects to Alt Theory over loopback HTTP/SSE and launches Codex app-server over stdio. Alt Review persists project-to-thread pointers in a per-workspace local SQLite cache. Providers own their conversation history, tools, and approvals. Agent replies leave the QDA records to the existing Alt Review CLI and Staging workflow. See the [Agent API](../../packages/cli/README.md#local-agent-api).
 
 - **Split heavy-vs-light refresh contract:** Opening a source fetches `GET /sources/:id` (with `meta_data` stripped and `tool_result > 32 KB` returned as head/tail preview plus `content_truncated: true`, expandable on demand via `GET /sources/:id/blocks/:blockId`). Subsequent mutations and 2-second `GET /poll?source_id=<id>` (`If-None-Match` + `blocks_etag`) refresh only `GET /sources/:id/annotations` unless `blocks_etag` changes.
-- **Project working doc & agent handoff:** `PATCH /api/projects/:slug` updates open `project.yaml` `fields` (such as `working_doc`, `archive_raw`, `raw_library_dir`), `GET /working-doc` serves a safe read-only preview (plain text/Markdown/CSV/JSON/YAML up to 512 KB), and the workbench exposes one-click `Copy Ref` actions at source, turn, and quotation levels alongside `skills/tracecraft/SKILL.md`.
+- **Project working doc & agent handoff:** `PATCH /api/projects/:slug` updates open `project.yaml` `fields` (such as `working_doc`, `archive_raw`, `raw_library_dir`), `GET /working-doc` serves a safe read-only preview (plain text/Markdown/CSV/JSON/YAML up to 512 KB), and the workbench exposes one-click `Copy Ref` actions at source, turn, and quotation levels alongside `skills/alt-review/SKILL.md`.
 - **Workbench UI contract:** Implements Option 3 default layout + toggleable Option 1 Word-Comment-aligned inline scan-margin, coupled left/right-snappable navigation rail (with 0.3s hover-delayed micro-controls) + collapsible DSH strip, collapsible 30s auto-hide top-right utility pill (with right-tail double-click fold, 3-state inline highlight code badges `none | short | full`, default-OFF `evalMode` gating `Pass/Fail` & EvalGen Criteria, and default-OFF `aiEnabled`), 30s auto-hide `DocHeader` action row, atomic overlapping/nested span highlights + click action bar & overlap disambiguation + in-place boundary trim + in-place Quotation splitting with Undo, local-only dual reading position (`hooks/useReadingPosition.ts`), persistent `append_markers` dividers + 4-way import conflict modal, batch read-only source update checks (`LeftSourceNav.tsx`) + cancellable full-text local discovery search (`ImportDialog.tsx`), generalized Dual-Pane Reader (`DualTraceReader.tsx`: side-by-side trace comparison OR side-by-side Memo writing with local left-pane `[[quote]]` jump), per-item Snapshot Diff & cherry-pick modal (`SnapshotDiffModal.tsx`), multi-view Analysis Sheet (`AnalysisSheet.tsx`: Codings / Triage / Single-Code Focus with Side-Peek + Split-Screen toggle), Graded Trash drawer + snapshot restore report modal (`TrashDrawer.tsx`), CodeTree `own (branch_total)` + 18-color palette & custom color picker + right-click context menu + child color sync with Undo + drag-to-reparent / `Alt`-drag-to-merge / drag-to-highlight coding + Code Health (`LeftCodeTree.tsx`), TipTap v3 WYSIWYG + Raw Markdown Memo workspace available full-screen, in RightRail (`Memo` tab), and in Dual-Pane (`MemoWorkspace.tsx`), Single-Code Key Cases & Judge slice export (`CodeDetailPanel.tsx`), Right-Rail Local Agent tab (`AgentSidebarTab.tsx`), one-click offline HTML export, `Ctrl+K` cross-project search, and global narrow Alt Theory-style scrollbars (`scrollbar-width: thin`), adhering to [DESIGN.md](../../DESIGN.md).

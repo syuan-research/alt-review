@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { hashSourceBlocks, type SourceMeta } from "@tracecraft/core";
+import { hashSourceBlocks, type SourceMeta } from "@alt-review/core";
 import { altTheory } from "./alt-theory.js";
 import { decodeSource, type AdapterDecodeResult } from "./index.js";
 import { zcodeInput } from "./zcode.js";

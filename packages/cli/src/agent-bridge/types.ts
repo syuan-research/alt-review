@@ -1,4 +1,4 @@
-import type { OpenFields } from "@tracecraft/core";
+import type { OpenFields } from "@alt-review/core";
 
 export type Provider = "alt-theory" | "codex";
 export type Visibility = "visible" | "background";

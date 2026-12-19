@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Tracecraft v0.1 使用入门指南</title>
+  <title>Alt Review v0.1 使用入门指南</title>
   <style>
     :root {
       --ink: #1f1e1a;
@@ -200,8 +200,8 @@
 <body>
   <div class="wrap">
     <header>
-      <div class="kicker">TRACECRAFT v0.1.2 · QUICKSTART</div>
-      <h1>Tracecraft 使用入门指南</h1>
+      <div class="kicker">ALT REVIEW v0.1.2 · QUICKSTART</div>
+      <h1>Alt Review 使用入门指南</h1>
       <p class="lead">面向多来源 AI 轨迹与 Markdown 笔记的本地质性编码（QDA）工作台：纯文件存 OneDrive、本机 SQLite 可重建索引、支持外部 Coding Agent 协同。</p>
       <nav class="toc">
         <a href="#start">1. 一键启动</a>
@@ -215,22 +215,22 @@
 
     <section id="start">
       <h2>1. 一键启动（30 秒打开工作台）</h2>
-      <p><strong>方式 A（最省事，推荐）：</strong>直接双击仓库根目录的 <code><workspace-root>\tracecraft\Start-Tracecraft.cmd</code>。</p>
+      <p><strong>方式 A（最省事，推荐）：</strong>直接双击仓库根目录的 <code>Start-Alt-Review.cmd</code>。</p>
       <ul>
-        <li>启动器会打开一个 Tracecraft 命令窗口来运行本地服务。再次双击会复用已启动的服务。</li>
+        <li>启动器会打开一个 Alt Review 命令窗口来运行本地服务。再次双击会复用已启动的服务。</li>
         <li>自动用 Edge / Chrome 的<strong>独立应用窗口模式（无地址栏、无标签页，像桌面 App）</strong>打开 <code>http://127.0.0.1:4318</code>。你可以右键把它固定到桌面或任务栏。</li>
-        <li>用完后，点 Tracecraft <strong>命令窗口</strong>右上角的 ×，或在里面按 <code>Ctrl+C</code>，即可停止服务并释放端口。</li>
+        <li>用完后，点 Alt Review <strong>命令窗口</strong>右上角的 ×，或在里面按 <code>Ctrl+C</code>，即可停止服务并释放端口。</li>
       </ul>
       <p><strong>方式 B（终端启动）：</strong></p>
-      <pre><code>node <workspace-root>\tracecraft\packages\cli\dist\main.js serve</code></pre>
+      <pre><code>pnpm build &amp;&amp; node packages/cli/dist/main.js serve</code></pre>
       <div class="tip">
-        <strong>数据存在哪？</strong> 默认自动探测个人 OneDrive 下的 <code><private-workspace>\<research-workspace>\tracecraft-data-collection\</code>（全是可读的 YAML / JSON / JSONL 纯文件，Windows ↔ Mac 自动同步）。本机 <code>index.sqlite</code> 单独存在系统缓存目录，绝不进 OneDrive；换机或删掉索引后跑一次 <code>tracecraft reindex</code> 即可 100% 还原。
+        <strong>数据存在哪？</strong> 默认保存在 <code>~/.alt-review/data</code>（可通过 <code>~/.alt-review/config.json</code>、<code>ALT_REVIEW_DATA_DIR</code> 或 <code>--data-dir</code> 另行指定；全是可读的 YAML / JSON / JSONL 纯文件，放在个人同步盘即可跨设备使用）。本机 <code>index.sqlite</code> 单独存在系统缓存目录，绝不进 OneDrive；换机或删掉索引后跑一次 <code>alt-review reindex</code> 即可 100% 还原。
       </div>
     </section>
 
     <section id="import">
       <h2>2. 导入你的第一批材料（无需记路径）</h2>
-      <p>打开工作台后，在最左栏点 <strong>+项目</strong> 建一个研究项目（例如 <code><sample-project></code>），然后点 <strong>导入</strong>（或空画布中央的「导入本机对话或文件…」）打开双栏导入面板，有三种零门槛方式：</p>
+      <p>打开工作台后，在最左栏点 <strong>+项目</strong> 建一个研究项目（例如 <code>my-research</code>），然后点 <strong>导入</strong>（或空画布中央的「导入本机对话或文件…」）打开双栏导入面板，有三种零门槛方式：</p>
       <ol>
         <li><strong>直接勾选本机最近对话（默认）</strong>：系统自动扫描本机 <strong>Alt Theory、Codex、Antigravity (agy)、ZCode</strong> 四个工具的历史对话；左栏按工具筛选、按标题/首轮内容/目录搜索，点任意一条在右栏实时预览前 16 轮对话内容，勾选 1 条或多条一键导入（已入库的条目会自动标出「已导入」）。</li>
         <li><strong>直接拖拽进窗口</strong>：把任意 <code>.md</code> / <code>.jsonl</code> / <code>.jsonl.zst</code> 文件或整个 Alt Theory 会话文件夹，直接拖进导入面板或工作台任意位置即可导入。</li>
@@ -304,7 +304,7 @@
         <li>点右上角 <strong>快照</strong>：输入名字（支持中文，如 <code>初步编码</code>、<code>拆分概念前</code>）点保存。快照<strong>只备份编码树、标准和标注文件，不复制原始轨迹</strong>，体积只有几十 KB。</li>
         <li>点任意快照的 <strong>对比</strong>，查看相比当前新增/修改/删除了多少 Code 和标注；点 <strong>恢复</strong> 前系统会自动先给当前状态拍一份安全备份，绝对不怕误操作。</li>
         <li>如果想把旧快照里某几个 Code 或某几条轨迹<strong>局部拼回当前版本</strong>，可以在终端运行（或叫外部代理跑）：
-          <pre><code>tracecraft snapshot import &lt;snapshot-id&gt; --project &lt;slug&gt; --codes &lt;code-id&gt; --on-conflict stage</code></pre>
+          <pre><code>alt-review snapshot import &lt;snapshot-id&gt; --project &lt;slug&gt; --codes &lt;code-id&gt; --on-conflict stage</code></pre>
           无冲突的直接合并，同一片段有分歧的会安全投进 <strong>Staging</strong>，让你在网页里亲手裁决（采纳旧版或保留当前）。
         </li>
       </ul>
@@ -312,16 +312,16 @@
 
     <section id="agent">
       <h2>5. 呼叫外部代理协作（无需背命令）</h2>
-      <p>Tracecraft 默认<strong>关闭 AI 建议层</strong>（零视觉打扰）。当你想让本机任意代理（Antigravity、Codex、ZCode、Claude Code）帮忙看轨迹或挑刺时：</p>
+      <p>Alt Review 默认<strong>关闭 AI 建议层</strong>（零视觉打扰）。当你想让本机任意代理（Antigravity、Codex、ZCode、Claude Code）帮忙看轨迹或挑刺时：</p>
       <ol>
         <li>在网页的轨迹标题下点 <strong>复制给代理</strong>，或者在任意轮次/批注卡上点 <strong>复制引用</strong>；</li>
         <li>切到你的代理窗口 <code>Ctrl+V</code>，加上一句大白话提问；</li>
-        <li>网页右上角打开 <strong>AI 建议</strong>（或按 <span class="kbd">a</span>）。代理通过 <code>tracecraft stage add</code> 提交的建议会在 <strong>2 秒内自动弹进网页</strong>（浅蓝卡片），你可以就地点「采纳 / 改判 / 拒为低价值噪音（可写一句拒因供后续避雷）」，随时按 <span class="kbd">u</span> 撤销。</li>
+        <li>网页右上角打开 <strong>AI 建议</strong>（或按 <span class="kbd">a</span>）。代理通过 <code>alt-review stage add</code> 提交的建议会在 <strong>2 秒内自动弹进网页</strong>（浅蓝卡片），你可以就地点「采纳 / 改判 / 拒为低价值噪音（可写一句拒因供后续避雷）」，随时按 <span class="kbd">u</span> 撤销。</li>
       </ol>
 
       <div class="prompt-box">
         <div class="prompt-label">常用提问示例 1 · 叫代理帮找并导入刚聊过的对话</div>
-        <div>「用 tracecraft skill 帮我在本机 Codex / ZCode / agy 最近会话里找一下刚才讨论 XXX 的那条，确认标题后帮我导进 <code><sample-project></code> 项目并保留原件副本。」</div>
+        <div>「用 alt-review skill 帮我在本机 Codex / ZCode / agy 最近会话里找一下刚才讨论 XXX 的那条，确认标题后帮我导进 <code>my-research</code> 项目并保留原件副本。」</div>
       </div>
       <div class="prompt-box">
         <div class="prompt-label">常用提问示例 2 · 粘贴刚复制的引用，叫代理评审编码</div>
@@ -329,7 +329,7 @@
       </div>
       <div class="prompt-box">
         <div class="prompt-label">常用提问示例 3 · 找同类证据丢进 Staging（绝不覆盖人工标注）</div>
-        <div>「读一下 <code><sample-project></code> 项目的 Codebook、我已标好的几条轨迹和 working_doc，去未审的轨迹里找 3 个类似「XXX」的片段，提建议放进 Staging，别直接改我的标注。」</div>
+        <div>「读一下 <code>my-research</code> 项目的 Codebook、我已标好的几条轨迹和 working_doc，去未审的轨迹里找 3 个类似「XXX」的片段，提建议放进 Staging，别直接改我的标注。」</div>
       </div>
     </section>
 
@@ -380,17 +380,17 @@
 
       <h3>终端常用命令（记不住随时 <code>--help</code>）</h3>
       <pre><code># 启动工作台服务
-node <workspace-root>\tracecraft\packages\cli\dist\main.js serve
+node packages/cli/dist/main.js serve
 
 # 导入单条轨迹（可选 --archive-raw 存跨设备原件副本）
-node <workspace-root>\tracecraft\packages\cli\dist\main.js import "C:\path\to\session.jsonl" --project <sample-project> --archive-raw
+node packages/cli/dist/main.js import "/path/to/session.jsonl" --project my-research --archive-raw
 
 # 换机器或手动改了纯文件后，一键重建本机搜索索引
-node <workspace-root>\tracecraft\packages\cli\dist\main.js reindex</code></pre>
+node packages/cli/dist/main.js reindex</code></pre>
     </section>
 
     <footer>
-      Tracecraft v0.1 · 仓库路径 <code><workspace-root>\tracecraft</code> · 技术契约见 <code>packages/cli/README.md</code> 与 <code>development/architecture/README.md</code>
+      Alt Review v0.1 · 技术契约见 <code>packages/cli/README.md</code> 与 <code>development/architecture/README.md</code>
     </footer>
   </div>
 </body>

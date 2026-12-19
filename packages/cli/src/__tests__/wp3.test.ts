@@ -5,16 +5,16 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { WorkspaceStore } from "@tracecraft/core";
+import { WorkspaceStore } from "@alt-review/core";
 import { afterEach, expect, it } from "vitest";
-import { createTracecraftServer } from "../server.js";
+import { createAltReviewServer } from "../server.js";
 
 const executable = fileURLToPath(new URL("../../dist/main.js", import.meta.url));
 const run = promisify(execFile);
 const workspaces: string[] = [];
 
 function workspace() {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "tracecraft-wp3-"));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "alt-review-wp3-"));
   workspaces.push(root);
   const dataRoot = path.join(root, "data");
   const indexPath = path.join(root, "index.sqlite");
@@ -31,20 +31,20 @@ afterEach(() => {
   for (const root of workspaces.splice(0)) fs.rmSync(root, { recursive: true, force: true });
 });
 
-it("defaults to ~/.tracecraft/data, supports config/status/projects, and runs independent annotate-batch", async () => {
+it("defaults to ~/.alt-review/data, supports config/status/projects, and runs independent annotate-batch", async () => {
   const { root, indexPath } = workspace();
   const fakeHome = path.join(root, "home");
   const customDir = path.join(root, "custom-data");
-  const configPath = path.join(fakeHome, ".tracecraft", "config.json");
+  const configPath = path.join(fakeHome, ".alt-review", "config.json");
   fs.mkdirSync(fakeHome, { recursive: true });
   const env: NodeJS.ProcessEnv = {};
   for (const [k, v] of Object.entries(process.env)) {
-    if (/^(onedrive|tracecraft_)/i.test(k)) continue;
+    if (/^(onedrive|alt_review_)/i.test(k)) continue;
     env[k] = v;
   }
   env.HOME = fakeHome;
   env.USERPROFILE = fakeHome;
-  env.TRACECRAFT_CONFIG_PATH = configPath;
+  env.ALT_REVIEW_CONFIG_PATH = configPath;
 
   const runCli = async (...args: string[]) => {
     const { stdout } = await run(process.execPath, [
@@ -53,10 +53,10 @@ it("defaults to ~/.tracecraft/data, supports config/status/projects, and runs in
     return JSON.parse(stdout);
   };
 
-  // Default data root is ~/.tracecraft/data
+  // Default data root is ~/.alt-review/data
   const status0 = await runCli("status");
   expect(status0).toMatchObject({
-    data_dir: path.join(fakeHome, ".tracecraft", "data"),
+    data_dir: path.join(fakeHome, ".alt-review", "data"),
     data_dir_source: "default",
     project_count: 0,
   });
@@ -112,10 +112,10 @@ it("defaults to ~/.tracecraft/data, supports config/status/projects, and runs in
   const afterBad = await runCli("annotations", sourceId, "--project", "alpha", "--format", "json");
   expect(afterBad.annotation_count).toBe(3);
 
-  // Unset returns to default ~/.tracecraft/data
+  // Unset returns to default ~/.alt-review/data
   const unset = await runCli("config", "unset", "data-dir");
   expect(unset.effective).toMatchObject({
-    data_dir: path.join(fakeHome, ".tracecraft", "data"),
+    data_dir: path.join(fakeHome, ".alt-review", "data"),
     data_dir_source: "default",
   });
 }, 20000);
@@ -178,7 +178,7 @@ it("lets the local workbench see CLI Staging appends and perform human decisions
   fs.writeFileSync(path.join(webRoot, "index.html"), "<title>Workbench sample</title>");
   const file = path.join(root, "source.md");
   fs.writeFileSync(file, "# Source\n\nA finding about interpretation.");
-  const server = createTracecraftServer(store, webRoot);
+  const server = createAltReviewServer(store, webRoot);
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", resolve);

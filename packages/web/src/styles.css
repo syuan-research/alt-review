@@ -1,5 +1,5 @@
 /*
- * Tracecraft v0.1 Workbench Stylesheet
+ * Alt Review v0.1 Workbench Stylesheet
  * Neutral low-saturation tonal base (aesthetic exploration deferred to Round 3).
  * Performance iron rules:
  * - NO global `button { transition: ... }` on dense lists/rails/ticks
@@ -3435,7 +3435,7 @@ mark.pending-highlight {
   animation: tc-jump-pulse 0.9s ease-out;
 }
 
-/* Match native drag selection color to Tracecraft's custom pale-blue pending highlight (zero dark-to-light jump!) */
+/* Match native drag selection color to Alt Review's custom pale-blue pending highlight (zero dark-to-light jump!) */
 .stage-scroll ::selection,
 .dual-pane-scroll ::selection {
   background: var(--pending-hl);

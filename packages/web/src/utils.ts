@@ -1,4 +1,4 @@
-import { buildTextSpanAnchor, reanchorTextSpan } from "@tracecraft/core/evidence";
+import { buildTextSpanAnchor, reanchorTextSpan } from "@alt-review/core/evidence";
 import type {
   AnchoredQuotationDto,
   Coding,
@@ -8,7 +8,7 @@ import type {
   ResolvedStagingItem,
   SourceBlockPreviewDto,
   TextSpanTarget,
-} from "@tracecraft/core";
+} from "@alt-review/core";
 
 export interface TurnGroup {
   turn_idx: number;
@@ -335,7 +335,7 @@ export interface LocalReadingPosition {
 }
 
 function readPosKey(slug: string, sourceId: string): string {
-  return `tracecraft:readpos:v1:${slug}:${sourceId}`;
+  return `alt-review:readpos:v1:${slug}:${sourceId}`;
 }
 
 export function loadLocalReadingPosition(slug: string, sourceId: string): LocalReadingPosition | null {

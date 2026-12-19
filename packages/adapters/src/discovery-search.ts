@@ -1,6 +1,6 @@
 import path from "node:path";
 import { Worker } from "node:worker_threads";
-import type { SourceMeta } from "@tracecraft/core";
+import type { SourceMeta } from "@alt-review/core";
 import type { DiscoveredSession, DiscoveryOptions, LocalHarness } from "./discover.js";
 
 export interface DiscoveryExclusions {

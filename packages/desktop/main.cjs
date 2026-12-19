@@ -1,7 +1,7 @@
 /**
- * Tracecraft Electron desktop entry.
+ * Alt Review Electron desktop entry.
  *
- * Runs the Tracecraft local HTTP server & WorkspaceStore IN-PROCESS inside
+ * Runs the Alt Review local HTTP server & WorkspaceStore IN-PROCESS inside
  * Electron's embedded Node 22+/24 runtime (built-in `node:sqlite`), so there is
  * no separate terminal window and never a stale backend version mismatch.
  */
@@ -17,8 +17,8 @@ const { pathToFileURL } = require("node:url");
 app.commandLine.appendSwitch("no-sandbox");
 
 const isMac = process.platform === "darwin";
-const isSmokeTest = process.env.TRACECRAFT_DESKTOP_SMOKE === "1";
-const allowMulti = process.env.TRACECRAFT_ALLOW_MULTI_INSTANCE === "1" || isSmokeTest;
+const isSmokeTest = process.env.ALT_REVIEW_DESKTOP_SMOKE === "1";
+const allowMulti = process.env.ALT_REVIEW_ALLOW_MULTI_INSTANCE === "1" || isSmokeTest;
 
 if (!allowMulti) {
   const gotLock = app.requestSingleInstanceLock();
@@ -118,7 +118,7 @@ function isPidAlive(pid) {
   }
 }
 
-async function probeVerifiedTracecraftServer(lockRecord, expectedDataRoot) {
+async function probeVerifiedAltReviewServer(lockRecord, expectedDataRoot) {
   const port = Number(lockRecord?.port);
   const pid = Number(lockRecord?.pid);
   const token = typeof lockRecord?.instance_token === "string" ? lockRecord.instance_token : "";
@@ -141,7 +141,7 @@ async function probeVerifiedTracecraftServer(lockRecord, expectedDataRoot) {
   }
 }
 
-async function isLegacyTracecraftServer(port) {
+async function isLegacyAltReviewServer(port) {
   if (!Number.isInteger(port) || port < 1 || port > 65535) return false;
   try {
     const res = await fetch(`http://127.0.0.1:${port}/api/projects`, {
@@ -150,7 +150,7 @@ async function isLegacyTracecraftServer(port) {
     if (!res.ok) return false;
     const data = await res.json();
     if (!Array.isArray(data)) return false;
-    // Empty array or Tracecraft ProjectSummary[] objects (slug + name + created_at)
+    // Empty array or Alt Review ProjectSummary[] objects (slug + name + created_at)
     return (
       data.length === 0 ||
       data.every((p) => p && typeof p === "object" && typeof p.slug === "string" && typeof p.name === "string")
@@ -166,33 +166,33 @@ async function startInProcessBackend() {
   const serverEntry = pathToFileURL(path.join(repoRoot, "packages", "cli", "dist", "server.js")).href;
 
   const { WorkspaceStore, resolveWorkspacePaths } = await import(coreEntry);
-  const { createTracecraftServer } = await import(serverEntry);
+  const { createAltReviewServer } = await import(serverEntry);
 
-  if (isSmokeTest && (!process.env.TRACECRAFT_DATA_DIR || !process.env.TRACECRAFT_INDEX_PATH)) {
-    smokeTempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "tracecraft-desktop-smoke-"));
+  if (isSmokeTest && (!process.env.ALT_REVIEW_DATA_DIR || !process.env.ALT_REVIEW_INDEX_PATH)) {
+    smokeTempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "alt-review-desktop-smoke-"));
   }
 
   const resolved = resolveWorkspacePaths();
-  const dataRoot = process.env.TRACECRAFT_DATA_DIR
-    ? path.resolve(process.env.TRACECRAFT_DATA_DIR)
+  const dataRoot = process.env.ALT_REVIEW_DATA_DIR
+    ? path.resolve(process.env.ALT_REVIEW_DATA_DIR)
     : isSmokeTest
       ? path.join(smokeTempRoot, "data")
       : resolved.dataRoot;
-  const indexPath = process.env.TRACECRAFT_INDEX_PATH
-    ? path.resolve(process.env.TRACECRAFT_INDEX_PATH)
+  const indexPath = process.env.ALT_REVIEW_INDEX_PATH
+    ? path.resolve(process.env.ALT_REVIEW_INDEX_PATH)
     : isSmokeTest
       ? path.join(smokeTempRoot, "index.sqlite")
       : resolved.indexPath;
   const rootKey = createHash("sha256").update(dataRoot).digest("hex").slice(0, 16);
 
-  const requestedPort = Number.parseInt(process.env.TRACECRAFT_PORT || "", 10);
+  const requestedPort = Number.parseInt(process.env.ALT_REVIEW_PORT || "", 10);
   const preferredPort = isSmokeTest
     ? 0
     : Number.isInteger(requestedPort) && requestedPort >= 0
       ? requestedPort
       : DEFAULT_PORT;
 
-  // Prevent two Tracecraft backends from writing the same dataRoot concurrently AND
+  // Prevent two Alt Review backends from writing the same dataRoot concurrently AND
   // never trust an unverified listener with desktop preload IPC:
   // only reuse an existing backend if its per-workspace lockfile's random instance_token + pid match `/api/health`.
   const lockFile = path.join(path.dirname(indexPath), `server-${rootKey}.json`);
@@ -200,7 +200,7 @@ async function startInProcessBackend() {
     try {
       if (fs.existsSync(lockFile)) {
         const record = JSON.parse(fs.readFileSync(lockFile, "utf8"));
-        if (await probeVerifiedTracecraftServer(record, dataRoot)) {
+        if (await probeVerifiedAltReviewServer(record, dataRoot)) {
           activePort = Number(record.port);
           return activePort;
         }
@@ -208,9 +208,9 @@ async function startInProcessBackend() {
     } catch {
       // ignore corrupt or stale lock file
     }
-    if (preferredPort > 0 && (await isLegacyTracecraftServer(preferredPort))) {
+    if (preferredPort > 0 && (await isLegacyAltReviewServer(preferredPort))) {
       throw new Error(
-        `检测到旧版 Tracecraft 后台正在端口 ${preferredPort} 运行。请先关闭旧窗口或终端里的 tracecraft serve 再启动，以避免双后端同时写入同一工作区。`,
+        `检测到旧版 Alt Review 后台正在端口 ${preferredPort} 运行。请先关闭旧窗口或终端里的 alt-review serve 再启动，以避免双后端同时写入同一工作区。`,
       );
     }
   }
@@ -219,7 +219,7 @@ async function startInProcessBackend() {
   const store = new WorkspaceStore({ dataRoot, indexPath });
   storeInstance = store;
 
-  const server = createTracecraftServer(store, undefined, undefined, instanceToken);
+  const server = createAltReviewServer(store, undefined, undefined, instanceToken);
   httpServer = server;
 
   activePort = await listenWithFallback(server, preferredPort);
@@ -391,7 +391,7 @@ function createWindow(port) {
     minWidth: 900,
     minHeight: 620,
     show: !isSmokeTest,
-    title: "Tracecraft",
+    title: "Alt Review",
     backgroundColor: "#f8f8f9",
     webPreferences: {
       nodeIntegration: false,
@@ -463,20 +463,20 @@ function createWindow(port) {
       try {
         const result = await mainWindow.webContents.executeJavaScript(`
           (async () => {
-            const bridgeOk = Boolean(window.tracecraftDesktop && window.tracecraftDesktop.isDesktop === true && typeof window.tracecraftDesktop.getPathForFile === "function");
+            const bridgeOk = Boolean(window.altReviewDesktop && window.altReviewDesktop.isDesktop === true && typeof window.altReviewDesktop.getPathForFile === "function");
             const res = await fetch("/api/projects");
             return { bridgeOk, status: res.status, title: document.title };
           })()
         `);
         if (result && result.bridgeOk && result.status === 200) {
-          console.log(`TRACECRAFT_DESKTOP_SMOKE_OK port=${port} status=${result.status}`);
+          console.log(`ALT_REVIEW_DESKTOP_SMOKE_OK port=${port} status=${result.status}`);
           app.quit();
         } else {
-          console.error("TRACECRAFT_DESKTOP_SMOKE_FAILED", result);
+          console.error("ALT_REVIEW_DESKTOP_SMOKE_FAILED", result);
           app.exit(1);
         }
       } catch (err) {
-        console.error("TRACECRAFT_DESKTOP_SMOKE_ERROR", err);
+        console.error("ALT_REVIEW_DESKTOP_SMOKE_ERROR", err);
         app.exit(1);
       }
     });
@@ -538,10 +538,10 @@ app.whenReady().then(async () => {
     registerIpcHandlers();
     createWindow(port);
   } catch (err) {
-    console.error("[tracecraft-desktop] Failed to start:", err);
+    console.error("[alt-review-desktop] Failed to start:", err);
     if (!isSmokeTest) {
       dialog.showErrorBox(
-        "Tracecraft 启动失败",
+        "Alt Review 启动失败",
         err instanceof Error ? `${err.message}\n\n${err.stack ?? ""}` : String(err),
       );
     }

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import type { ReadingRound, SourceListItemDto } from "@tracecraft/core";
+import type { ReadingRound, SourceListItemDto } from "@alt-review/core";
 import { api } from "../api.js";
 
 const labels = { read: "已看", later: "暂缓", skip: "不看" };

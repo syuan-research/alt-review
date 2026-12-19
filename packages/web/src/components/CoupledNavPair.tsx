@@ -1,5 +1,5 @@
 import React, { useMemo, useRef, useState } from "react";
-import type { TurnOutlineEntry } from "@tracecraft/core";
+import type { TurnOutlineEntry } from "@alt-review/core";
 import { formatDuration, roleLabel } from "../utils.js";
 
 export type NavSnapSide = "left" | "right";

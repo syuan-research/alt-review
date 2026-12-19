@@ -4,21 +4,21 @@ import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { importPathIntoStore } from "@tracecraft/adapters";
-import { resolveDefaultIndexPath, WorkspaceStore } from "@tracecraft/core";
+import { importPathIntoStore } from "@alt-review/adapters";
+import { resolveDefaultIndexPath, WorkspaceStore } from "@alt-review/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { AgentBridgeOptions } from "../agent-bridge/router.js";
-import { createTracecraftServer } from "../server.js";
+import { createAltReviewServer } from "../server.js";
 
 const mockCodex = fileURLToPath(new URL("./fixtures/mock-codex-app-server.mjs", import.meta.url));
 const projectRoute = "/api/projects/study/agent/threads";
 let root: string;
 
 beforeEach(() => {
-  root = fs.mkdtempSync(path.join(os.tmpdir(), "tracecraft-f5-"));
+  root = fs.mkdtempSync(path.join(os.tmpdir(), "alt-review-f5-"));
   vi.stubEnv("CODEX_HOME", path.join(root, "codex-home"));
   for (const key of Object.keys(process.env)) {
-    if (/^(onedrive|tracecraft_)/i.test(key)) vi.stubEnv(key, undefined);
+    if (/^(onedrive|alt_review_)/i.test(key)) vi.stubEnv(key, undefined);
   }
   for (const key of ["HOME", "USERPROFILE", "LOCALAPPDATA", "XDG_CACHE_HOME"]) {
     vi.stubEnv(key, path.join(root, "local-profile"));
@@ -39,7 +39,7 @@ async function listen(server: Server) {
 }
 
 async function open(store: WorkspaceStore, options: AgentBridgeOptions) {
-  const server = createTracecraftServer(store, undefined, options);
+  const server = createAltReviewServer(store, undefined, options);
   const base = "http://127.0.0.1:" + await listen(server);
   const call = (route: string, input?: unknown, method = "POST", stream = false) => fetch(base + route, {
     method: input === undefined ? "GET" : method,
@@ -218,7 +218,7 @@ it("bridges Alt Theory discovery, approval, stopped-run reply, visibility and re
     await stream.until("run_completed");
     expect(mock.received).toContainEqual(expect.objectContaining({ route: expect.stringMatching(/prompts$/),
       body: expect.objectContaining({ text: expect.stringContaining(
-        "quotation=" + quotation.quotation_id + " (blind: use tracecraft quotation show " + quotation.quotation_id + " --project study --blind)",
+        "quotation=" + quotation.quotation_id + " (blind: use alt-review quotation show " + quotation.quotation_id + " --project study --blind)",
       ) }) }));
     const prompt = mock.received.find((entry) => entry.route.endsWith("/prompts"))?.body.text;
     expect(prompt).not.toContain("Hidden assessment");

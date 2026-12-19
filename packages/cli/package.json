@@ -1,18 +1,19 @@
 {
-  "name": "@tracecraft/cli",
+  "name": "@alt-review/cli",
   "version": "0.3.2",
+  "license": "Apache-2.0",
   "private": true,
   "type": "module",
   "bin": {
-    "tracecraft": "./dist/main.js"
+    "alt-review": "./dist/main.js"
   },
   "scripts": {
     "build": "tsc -b",
     "typecheck": "tsc -b ../adapters && tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
-    "@tracecraft/adapters": "workspace:*",
-    "@tracecraft/core": "workspace:*"
+    "@alt-review/adapters": "workspace:*",
+    "@alt-review/core": "workspace:*"
   },
   "devDependencies": {
     "jszip": "^3.10.2"

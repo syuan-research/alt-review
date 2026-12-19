@@ -481,7 +481,7 @@ async function projectQdpx(
   report.source_count = sourceXml.length;
   report.note_count = notes.size;
   const xml = XML_HEADER + element("Project", {
-    xmlns: "urn:QDA-XML:project:1.0", origin: "Tracecraft", name: config.name,
+    xmlns: "urn:QDA-XML:project:1.0", origin: "Alt Review", name: config.name,
     creatingUserGUID: researcher, creationDateTime: config.created_at,
   }, element("Users", {}, named("User", researcher, "Researcher")) +
     (codes.length ? element("CodeBook", {}, refiCodes(codes, noteLinks)) : "") +

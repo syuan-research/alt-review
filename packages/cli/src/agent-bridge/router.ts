@@ -1,7 +1,7 @@
 import { once } from "node:events";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
-import type { OpenFields, WorkspaceStore } from "@tracecraft/core";
+import type { OpenFields, WorkspaceStore } from "@alt-review/core";
 import { choice, InputError, integer, object, projectSlug, required } from "../inputs.js";
 import { AltTheoryClient } from "./alt-theory-client.js";
 import { CodexClient, type CodexCommand } from "./codex-client.js";
@@ -104,9 +104,9 @@ function withEvidence(text: string, project: string, refs: EvidenceRef[]): strin
     "source=" + ref.source_id,
     ref.turn_idx === undefined ? undefined : "turn=" + ref.turn_idx,
     ref.quotation_id === undefined ? undefined : "quotation=" + ref.quotation_id +
-      (ref.blind ? " (blind: use tracecraft quotation show " + ref.quotation_id + " --project " + project + " --blind)" : ""),
+      (ref.blind ? " (blind: use alt-review quotation show " + ref.quotation_id + " --project " + project + " --blind)" : ""),
   ].filter(Boolean).join(", "));
-  return [text, "", "Tracecraft context: project=" + project, ...lines.map((line) => "- " + line)].join("\n").trim();
+  return [text, "", "Alt Review context: project=" + project, ...lines.map((line) => "- " + line)].join("\n").trim();
 }
 
 function finalEvent(event: AgentEvent, run: StartedRun): boolean {
@@ -224,7 +224,7 @@ export function createAgentBridge(
     const id = segments[4];
     const action = segments[5];
     if (segments.length > 6) throw new InputError("Agent route not found.", 404);
-    const externalRef = "tracecraft:" + index.workspaceKey + ":" + project;
+    const externalRef = "alt-review:" + index.workspaceKey + ":" + project;
     const routeBody = () => inputBody(req);
     if (!id && method === "GET") {
       let discovery_warning: string | undefined;

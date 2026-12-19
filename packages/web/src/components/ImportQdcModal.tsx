@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import type { CodeNode, QdcImportReport } from "@tracecraft/core";
+import type { CodeNode, QdcImportReport } from "@alt-review/core";
 import { api } from "../api.js";
 
 type QdcField = "name" | "parent_id" | "is_codable" | "definition" | "color";

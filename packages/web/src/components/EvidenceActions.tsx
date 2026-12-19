@@ -7,8 +7,8 @@ import type {
   SourceMeta,
   Coding,
   CodeNode,
-} from "@tracecraft/core";
-import { formatEvidenceCopyPayload, extractPdfRegionText } from "@tracecraft/core/pdf-reflow";
+} from "@alt-review/core";
+import { formatEvidenceCopyPayload, extractPdfRegionText } from "@alt-review/core/pdf-reflow";
 import type { PdfResource } from "../utils/usePdfSource.js";
 import { copyPng, renderPdfRegionCrop } from "../utils/pdfCrop.js";
 import { api } from "../api.js";

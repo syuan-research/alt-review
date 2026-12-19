@@ -1,5 +1,5 @@
 import React, { useContext, useEffect, useState } from "react";
-import type { WorkbenchSourceDetailDto } from "@tracecraft/core";
+import type { WorkbenchSourceDetailDto } from "@alt-review/core";
 import { api } from "../api.js";
 import { usePdfSource } from "../utils/usePdfSource.js";
 import { EvidenceContext } from "./EvidenceActions.js";

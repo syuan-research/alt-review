@@ -17,12 +17,12 @@ import type {
   SourceBlockPreviewDto,
   SourceMeta,
   TextSpanTarget,
-} from "@tracecraft/core";
+} from "@alt-review/core";
 import {
   reanchorBlockSpan,
   selectionTarget,
   type CanonicalRange,
-} from "@tracecraft/core/evidence";
+} from "@alt-review/core/evidence";
 import { PAGE_PIXELS, pdfBoxToViewportRect } from "../utils/pdfCrop.js";
 import type { PdfResource } from "../utils/usePdfSource.js";
 import type { CodeDropMode, CodeLabelDisplayMode, QuotationHighlightMeta } from "./MarkdownText.js";
@@ -136,11 +136,11 @@ function getPageUserUnit(page: PdfPageLayout): number {
 }
 
 function isCodeDragEvent(e: React.DragEvent): boolean {
-  return e.dataTransfer.types.includes("application/x-tracecraft-code");
+  return e.dataTransfer.types.includes("application/x-alt-review-code");
 }
 
 function readDraggedCodeId(e: React.DragEvent): string {
-  const custom = e.dataTransfer.getData("application/x-tracecraft-code");
+  const custom = e.dataTransfer.getData("application/x-alt-review-code");
   if (custom) return custom;
   const plain = e.dataTransfer.getData("text/plain").trim();
   return plain.startsWith("code_") ? plain : "";

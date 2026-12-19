@@ -7,16 +7,16 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
-import { decodePdf, ensurePdfLayout } from "@tracecraft/adapters";
-import { selectionTarget, targetState, projectedRanges, displayRanges } from "@tracecraft/core/evidence";
-import { buildTextSpanAnchor, WorkspaceStore, type NormalizedBlock } from "@tracecraft/core";
+import { decodePdf, ensurePdfLayout } from "@alt-review/adapters";
+import { selectionTarget, targetState, projectedRanges, displayRanges } from "@alt-review/core/evidence";
+import { buildTextSpanAnchor, WorkspaceStore, type NormalizedBlock } from "@alt-review/core";
 import JSZip from "jszip";
 import { expect, it, vi } from "vitest";
 import { interview, syntheticPdf } from "./qda-fixtures.js";
-import { createTracecraftServer } from "../server.js";
+import { createAltReviewServer } from "../server.js";
 
 async function verifyExchange(file: string) {
-  if (!process.env.TRACECRAFT_REFI_XSD_DIR && !process.env.TRACECRAFT_QUALCODER_REFI) return;
+  if (!process.env.ALT_REVIEW_REFI_XSD_DIR && !process.env.ALT_REVIEW_QUALCODER_REFI) return;
   const verifier = fileURLToPath(new URL("./verify-refi.py", import.meta.url));
   const { stdout } = await promisify(execFile)("python", ["-X", "utf8", verifier, file]);
   console.log(stdout.trim());
@@ -31,11 +31,11 @@ async function workspace(run: (context: {
   request: (route: string, data?: object) => Promise<Response>;
   command: (...args: string[]) => Promise<any>;
 }) => Promise<void>) {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "tracecraft-qda-"));
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "alt-review-qda-"));
   const dataRoot = path.join(root, "data");
   const indexPath = path.join(root, "index.sqlite");
   const store = new WorkspaceStore({ dataRoot, indexPath });
-  const server = createTracecraftServer(store, root);
+  const server = createAltReviewServer(store, root);
   try {
     await store.initProject("Study");
     await new Promise<void>((resolve, reject) => {
@@ -49,7 +49,7 @@ async function workspace(run: (context: {
     const command = async (...args: string[]) => {
       const { stdout } = await promisify(execFile)(process.execPath, [
         cli, "--data-dir", dataRoot, "--index-path", indexPath, "--project", "study", ...args,
-      ], { env: Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(onedrive|tracecraft_)/i.test(key))) });
+      ], { env: Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(onedrive|alt_review_)/i.test(key))) });
       return JSON.parse(stdout);
     };
     await run({ root, store, request, command, url });

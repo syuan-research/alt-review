@@ -1,5 +1,5 @@
 /**
- * Canonical domain types for Tracecraft (T3 v3).
+ * Canonical domain types for Alt Review (T3 v3).
  * Plain files (JSONL / YAML / JSON) are the durable source of truth.
  */
 

@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { WorkspaceStore } from "@tracecraft/core";
+import { WorkspaceStore } from "@alt-review/core";
 import { afterEach, expect, it } from "vitest";
 import { buildTurnOutline, decodeSource, importPathIntoStore } from "../index.js";
 
@@ -12,7 +12,7 @@ const message = (id: string, parentId: string, role: string, content: unknown, f
 });
 
 function createSession() {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "tracecraft-alt-theory-"));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "alt-review-alt-theory-"));
   dirs.push(root);
   const records = path.join(root, "records");
   const history = path.join(root, "history");

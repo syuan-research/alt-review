@@ -1,6 +1,6 @@
 import type { QuotationEvidenceResolution, TargetState } from "./quotation-evidence.js";
 /**
- * Shared REST & CLI DTO contract locked in `@tracecraft/core` so WP3 (CLI/HTTP)
+ * Shared REST & CLI DTO contract locked in `@alt-review/core` so WP3 (CLI/HTTP)
  * and WP4 (Workbench UI) compile against one single truth.
  */
 

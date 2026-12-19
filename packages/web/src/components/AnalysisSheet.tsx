@@ -10,7 +10,7 @@ import type {
   ReviewState,
   SourceListItemDto,
   WorkbenchSourceDetailDto,
-} from "@tracecraft/core";
+} from "@alt-review/core";
 import { SegmentSheet } from "./SegmentSheet.js";
 import type { UndoEntry } from "../utils.js";
 import { api, type SegmentLocation } from "../api.js";

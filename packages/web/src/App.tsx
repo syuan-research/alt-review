@@ -36,8 +36,8 @@ import type {
   TextSpanTarget,
   TrashedSourcePolicy,
   TurnOutlineEntry,
-} from "@tracecraft/core";
-import { buildOutlineMarks } from "@tracecraft/core/outline";
+} from "@alt-review/core";
+import { buildOutlineMarks } from "@alt-review/core/outline";
 import { api, isImportConflictError } from "./api.js";
 import { extractDesktopFilePaths, getDesktopBridge } from "./desktop.js";
 import { AnalysisSheet } from "./components/AnalysisSheet.js";
@@ -172,7 +172,7 @@ export const App: React.FC = () => {
   const [inspectedCodeId, setInspectedCodeId] = useState<string | null>(null);
   const [codeLabelMode, setCodeLabelMode] = useState<CodeLabelDisplayMode>(() => {
     try {
-      const saved = window.localStorage.getItem("tracecraft:codeLabelMode");
+      const saved = window.localStorage.getItem("alt-review:codeLabelMode");
       if (saved === "none" || saved === "short" || saved === "full") return saved;
     } catch {
       // ignore storage failure
@@ -213,7 +213,7 @@ export const App: React.FC = () => {
   const [aiEnabled, setAiEnabled] = useState(false);
   const [evalMode, setEvalMode] = useState<boolean>(() => {
     try {
-      return window.localStorage.getItem("tracecraft:evalMode") === "true";
+      return window.localStorage.getItem("alt-review:evalMode") === "true";
     } catch {
       return false;
     }
@@ -386,7 +386,7 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     try {
-      window.localStorage.setItem("tracecraft:codeLabelMode", codeLabelMode);
+      window.localStorage.setItem("alt-review:codeLabelMode", codeLabelMode);
     } catch {
       // ignore storage error
     }
@@ -394,7 +394,7 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     try {
-      window.localStorage.setItem("tracecraft:evalMode", evalMode ? "true" : "false");
+      window.localStorage.setItem("alt-review:evalMode", evalMode ? "true" : "false");
     } catch {
       // ignore storage error
     }
@@ -977,7 +977,7 @@ export const App: React.FC = () => {
 
   const handleCopySourceRef = useCallback(() => {
     if (!activeSlug || !sourceMeta) return;
-    const text = `Tracecraft context: project=${activeSlug}, source=${sourceMeta.source_id} ("${sourceMeta.title}"), turns=1..${sourceMeta.turn_count}\nUse the tracecraft CLI/skill to inspect this Source and its current Codings.`;
+    const text = `Alt Review context: project=${activeSlug}, source=${sourceMeta.source_id} ("${sourceMeta.title}"), turns=1..${sourceMeta.turn_count}\nUse the alt-review CLI/skill to inspect this Source and its current Codings.`;
     void copyTextToClipboard(text, "轨迹定位");
   }, [activeSlug, sourceMeta, copyTextToClipboard]);
 
@@ -986,7 +986,7 @@ export const App: React.FC = () => {
       if (!activeSlug || !sourceMeta || turn.blocks.length === 0) return;
       const firstId = turn.blocks[0].block_id;
       const lastId = turn.blocks[turn.blocks.length - 1].block_id;
-      const text = `Tracecraft context: project=${activeSlug}, source=${sourceMeta.source_id} ("${sourceMeta.title}"), turns=${turn.turn_idx} (blocks ${firstId}..${lastId})\nUse \`tracecraft show ${sourceMeta.source_id} --turns ${turn.turn_idx} --project ${activeSlug}\` to read this turn.`;
+      const text = `Alt Review context: project=${activeSlug}, source=${sourceMeta.source_id} ("${sourceMeta.title}"), turns=${turn.turn_idx} (blocks ${firstId}..${lastId})\nUse \`alt-review show ${sourceMeta.source_id} --turns ${turn.turn_idx} --project ${activeSlug}\` to read this turn.`;
       void copyTextToClipboard(text, `轮次 #${turn.turn_idx} 定位`);
     },
     [activeSlug, sourceMeta, copyTextToClipboard],
@@ -998,7 +998,7 @@ export const App: React.FC = () => {
       const codeNames = item.coding.code_ids.map((id) => codeMap.get(id)?.name ?? id);
       const targetDesc = describeQuotationTarget(item.quotation.target, blockToTurn);
       const memoPart = item.coding.memo ? `, memo=${JSON.stringify(item.coding.memo)}` : "";
-      const text = `Tracecraft context: project=${activeSlug}, source=${sourceMeta.source_id} ("${sourceMeta.title}"), quotation=${item.quotation.quotation_id} (${targetDesc}), codes=[${codeNames.join(", ")}]${memoPart}`;
+      const text = `Alt Review context: project=${activeSlug}, source=${sourceMeta.source_id} ("${sourceMeta.title}"), quotation=${item.quotation.quotation_id} (${targetDesc}), codes=[${codeNames.join(", ")}]${memoPart}`;
       void copyTextToClipboard(text, "片段与编码定位");
     },
     [activeSlug, sourceMeta, codeMap, blockToTurn, copyTextToClipboard],
@@ -2858,7 +2858,7 @@ export const App: React.FC = () => {
       className="shell"
       onClick={closeTransientPopovers}
       onDragStart={(e) => {
-        if (e.dataTransfer.types.includes("application/x-tracecraft-code")) {
+        if (e.dataTransfer.types.includes("application/x-alt-review-code")) {
           e.currentTarget.setAttribute("data-dragging-code", "");
         }
       }}
@@ -3390,7 +3390,7 @@ export const App: React.FC = () => {
           >
             {!sourceMeta ? (
               <div className="empty-state">
-                <h2>Tracecraft 标注工作台</h2>
+                <h2>Alt Review 标注工作台</h2>
                 <p>
                   可直接浏览本机 Alt Theory / Codex / Antigravity / ZCode 的最近对话，或把 DOCX、PDF、Markdown、TXT、JSONL
                   文件与会话文件夹直接拖进窗口开始标注。

@@ -23,7 +23,7 @@ NS = "{urn:QDA-XML:project:1.0}"
 
 
 def validate(document, filename):
-    if directory := os.getenv("TRACECRAFT_REFI_XSD_DIR"):
+    if directory := os.getenv("ALT_REVIEW_REFI_XSD_DIR"):
         schema = (Path(directory) / filename).read_bytes()
         assert hashlib.sha256(schema).hexdigest() == SCHEMAS[filename], filename
         etree.XMLSchema(etree.fromstring(schema)).assertValid(document)
@@ -85,6 +85,6 @@ else:
     with ZipFile(file) as archive, tempfile.TemporaryDirectory(dir=file.parent) as folder:
         doc = etree.fromstring(archive.read("project.qde"))
         validate(doc, "Project.xsd")
-        if receiver := os.getenv("TRACECRAFT_QUALCODER_REFI"):
+        if receiver := os.getenv("ALT_REVIEW_QUALCODER_REFI"):
             archive.extractall(folder)
             verify_receiver(doc, folder, receiver)

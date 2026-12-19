@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
-import type { PurgeSourcePreview, RestoreSnapshotResult, SourceListItemDto } from "@tracecraft/core";
+import type { PurgeSourcePreview, RestoreSnapshotResult, SourceListItemDto } from "@alt-review/core";
 import { api } from "../api.js";
 
 /* ==================== 1. GRADED TRASH DRAWER (Q1-A) ==================== */

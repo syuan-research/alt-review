@@ -1,5 +1,5 @@
 import type { PDFDocumentProxy, PageViewport } from "pdfjs-dist";
-import type { PdfBox, PdfPageLayout, PdfRegionTarget } from "@tracecraft/core";
+import type { PdfBox, PdfPageLayout, PdfRegionTarget } from "@alt-review/core";
 
 type Rect = PdfRegionTarget["rect_pt"];
 export const PAGE_PIXELS = 14_000_000;
@@ -96,7 +96,7 @@ export async function renderPdfRegionCrop(
 }
 
 export async function copyPng(blob: Promise<Blob>) {
-  const native = window.tracecraftDesktop?.writeClipboardImage;
+  const native = window.altReviewDesktop?.writeClipboardImage;
   if (native) {
     const data = await blob;
     const base64 = await new Promise<string>((resolve, reject) => {

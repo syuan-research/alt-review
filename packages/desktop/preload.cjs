@@ -1,11 +1,11 @@
 /**
- * Tracecraft Electron preload bridge (contextIsolation = true).
+ * Alt Review Electron preload bridge (contextIsolation = true).
  * Exposes native filesystem path resolution for drag-and-drop (`webUtils.getPathForFile`),
  * native file/folder dialogs, and OS file reveal/external URL open.
  */
 const { contextBridge, ipcRenderer, webUtils } = require("electron");
 
-contextBridge.exposeInMainWorld("tracecraftDesktop", {
+contextBridge.exposeInMainWorld("altReviewDesktop", {
   isDesktop: true,
   writeClipboardImage: (pngBase64) => ipcRenderer.invoke("tc:writeClipboardImage", pngBase64),
   platform: process.platform,

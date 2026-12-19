@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import { statSync } from "node:fs";
 import path from "node:path";
 import { parseDocument } from "htmlparser2";
-import type { NormalizedBlock, OpenFields } from "@tracecraft/core";
+import type { NormalizedBlock, OpenFields } from "@alt-review/core";
 import type { AdapterDecodeResult, HarnessAdapter } from "./index.js";
 
 const formats = {

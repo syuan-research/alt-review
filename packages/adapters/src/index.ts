@@ -14,7 +14,7 @@ import {
   type SourceContentKind,
   type SourceIdentityKind,
   type SourceMeta,
-} from "@tracecraft/core";
+} from "@alt-review/core";
 import { altTheory } from "./alt-theory.js";
 import { codex } from "./codex.js";
 import { agy, genericJsonl } from "./jsonl.js";
@@ -107,7 +107,7 @@ function archiveRawCopy(
   const bytes = original ?? fs.readFileSync(sourceFile);
   const sha256 = createHash("sha256").update(bytes).digest("hex");
   const libRoot = path.resolve(
-    configuredDir || process.env.TRACECRAFT_RAW_LIBRARY_DIR || path.join(store.dataRoot, "raw-library"),
+    configuredDir || process.env.ALT_REVIEW_RAW_LIBRARY_DIR || path.join(store.dataRoot, "raw-library"),
   );
   const safeHarness = harness.replace(/[^a-zA-Z0-9_-]+/g, "-") || "other";
   const safeBase = path.basename(sourceFile).replace(/[^a-zA-Z0-9._-]+/g, "_").slice(-80) || "raw";

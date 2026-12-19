@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import type { MessageRole, NormalizedBlock, OpenFields, RawFileRef } from "@tracecraft/core";
+import type { MessageRole, NormalizedBlock, OpenFields, RawFileRef } from "@alt-review/core";
 
 export interface JsonlRow {
   value: OpenFields;

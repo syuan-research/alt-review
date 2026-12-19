@@ -2,14 +2,14 @@ import fs from "node:fs";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { WorkspaceStore } from "@tracecraft/core";
+import { WorkspaceStore } from "@alt-review/core";
 import { afterEach, expect, it } from "vitest";
-import { createTracecraftServer } from "../server.js";
+import { createAltReviewServer } from "../server.js";
 
 const tmpDirs: string[] = [];
 
 function setup() {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "tracecraft-import-picker-"));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "alt-review-import-picker-"));
   tmpDirs.push(root);
   const store = new WorkspaceStore({
     dataRoot: path.join(root, "data"),
@@ -47,7 +47,7 @@ it("supports folder scanning, live preview, and file/folder upload import via RE
     "utf8",
   );
 
-  const server = createTracecraftServer(store);
+  const server = createAltReviewServer(store);
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const port = (server.address() as AddressInfo).port;
   const base = `http://127.0.0.1:${port}`;

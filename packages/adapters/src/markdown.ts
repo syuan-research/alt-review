@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { OpenFields } from "@tracecraft/core";
+import type { OpenFields } from "@alt-review/core";
 import YAML from "yaml";
 import type { AdapterDecodeResult, HarnessAdapter } from "./index.js";
 import { Blocks, record, str } from "./shared.js";

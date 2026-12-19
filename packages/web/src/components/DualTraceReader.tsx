@@ -11,7 +11,7 @@ import type {
   SourceListItemDto,
   SourceMeta,
   TextSpanTarget,
-} from "@tracecraft/core";
+} from "@alt-review/core";
 import { api } from "../api.js";
 import { SegmentEditor } from "./SegmentEditor.js";
 import { SourceEvidence } from "./SourceEvidence.js";

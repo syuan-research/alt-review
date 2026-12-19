@@ -74,15 +74,15 @@ function makeBlocks(prefix: string, extra?: Partial<NormalizedBlock>[]): Normali
   return base;
 }
 
-describe("@tracecraft/core WP1 acceptance suite", () => {
+describe("@alt-review/core WP1 acceptance suite", () => {
   let tmpRoot: string;
   let dataRoot: string;
   let indexPath: string;
   let store: WorkspaceStore;
 
   beforeEach(() => {
-    tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "tracecraft-wp1-"));
-    dataRoot = path.join(tmpRoot, "tracecraft-data-collection");
+    tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "alt-review-wp1-"));
+    dataRoot = path.join(tmpRoot, "alt-review-data-collection");
     indexPath = path.join(tmpRoot, "local-cache", "index.sqlite");
     store = new WorkspaceStore({ dataRoot, indexPath });
   });
@@ -93,14 +93,14 @@ describe("@tracecraft/core WP1 acceptance suite", () => {
   });
 
   it("handles 3-level Quotations/Codings, W3C Markdown-vs-DOM fuzzy re-anchoring, and fallback", async () => {
-    await store.initProject("<sample-project>", { slug: "<sample-project>" });
-    const c1 = await store.addCode("<sample-project>", {
+    await store.initProject("Sample Study", { slug: "sample-study" });
+    const c1 = await store.addCode("sample-study", {
       name: "强行折中回避立场",
       definition: "遇到核心理论分歧时和稀泥。",
       templates: ["“各有道理”式敷衍"],
     });
     const imp = await store.saveImportedSource({
-      project_slug: "<sample-project>",
+      project_slug: "sample-study",
       title: "结构约束辨析",
       harness: "alt-theory",
       source_identity_kind: "native",
@@ -109,7 +109,7 @@ describe("@tracecraft/core WP1 acceptance suite", () => {
     });
 
     // Level 1: whole_source
-    await store.upsertCoding("<sample-project>", {
+    await store.upsertCoding("sample-study", {
       source_id: imp.meta.source_id,
       target: { kind: "whole_source" },
       code_ids: [c1.code_id],
@@ -118,7 +118,7 @@ describe("@tracecraft/core WP1 acceptance suite", () => {
     });
 
     // Level 2: block_range allows multiple independent annotations unless quotation_id is specified
-    const r1 = await store.upsertCoding("<sample-project>", {
+    const r1 = await store.upsertCoding("sample-study", {
       source_id: imp.meta.source_id,
       target: { kind: "block_range", start_block_id: "s1_b3", end_block_id: "s1_b5" },
       code_ids: [c1.code_id],
@@ -126,7 +126,7 @@ describe("@tracecraft/core WP1 acceptance suite", () => {
     });
     expect(r1.action).toBe("created");
     expect(r1.coexisting_on_target).toBe(0);
-    const r2 = await store.upsertCoding("<sample-project>", {
+    const r2 = await store.upsertCoding("sample-study", {
       source_id: imp.meta.source_id,
       target: { kind: "block_range", start_block_id: "s1_b3", end_block_id: "s1_b5" },
       code_ids: [c1.code_id],
@@ -135,7 +135,7 @@ describe("@tracecraft/core WP1 acceptance suite", () => {
     expect(r2.action).toBe("created");
     expect(r2.coexisting_on_target).toBe(1);
     expect(r2.quotation.quotation_id).not.toBe(r1.quotation.quotation_id);
-    const r1Updated = await store.upsertCoding("<sample-project>", {
+    const r1Updated = await store.upsertCoding("sample-study", {
       source_id: imp.meta.source_id,
       quotation_id: r1.quotation.quotation_id,
       code_ids: [c1.code_id],
@@ -145,7 +145,7 @@ describe("@tracecraft/core WP1 acceptance suite", () => {
     expect(r1Updated.quotation.quotation_id).toBe(r1.quotation.quotation_id);
 
     // Level 3: text_span where rendered DOM stripped Markdown `**`
-    await store.upsertCoding("<sample-project>", {
+    await store.upsertCoding("sample-study", {
       source_id: imp.meta.source_id,
       target: {
         kind: "text_span",
@@ -177,7 +177,7 @@ describe("@tracecraft/core WP1 acceptance suite", () => {
     expect(hit.matched).toBe(true);
     expect(hit.start_offset).toBe(15);
 
-    const detail = store.getSourceDetail("<sample-project>", imp.meta.source_id);
+    const detail = store.getSourceDetail("sample-study", imp.meta.source_id);
     expect(detail.quotations).toHaveLength(4);
     const spanQ = detail.quotations.find((q) => q.target.kind === "text_span")!;
     expect(spanQ.anchor.matched).toBe(true);
@@ -1095,7 +1095,7 @@ describe("@tracecraft/core WP1 acceptance suite", () => {
       matched: false, missing_excerpts: ["证据A内容"], located_segments: [{ block_id: "b1" }],
     });
     const html = exportProjectHtml(store, "codex-reg", { source_ids: [partialMig.meta.source_id] });
-    const exported = JSON.parse(/<script type="application\/json" id="tracecraft-data">([^<]+)<\/script>/.exec(html)![1]).sources[0];
+    const exported = JSON.parse(/<script type="application\/json" id="alt-review-data">([^<]+)<\/script>/.exec(html)![1]).sources[0];
     expect(exported.quotations[0].evidence).toEqual(evidence);
     expect(exported.quotations[0].anchor.matched).toBe(false);
     expect(exported.blocks[0].label).toBe("§1");

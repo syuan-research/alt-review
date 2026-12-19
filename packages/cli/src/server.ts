@@ -16,8 +16,8 @@ import {
   previewImportTarget,
   scanFolderForImportables,
   type DiscoveredSession,
-} from "@tracecraft/adapters";
-import { exportProjectHtml, exportQdc, prepareQdpx, previewQdpx, qdcFields, StoreError, type Coding, type OpenFields, type Quotation, type WorkspaceStore, type TargetState } from "@tracecraft/core";
+} from "@alt-review/adapters";
+import { exportProjectHtml, exportQdc, prepareQdpx, previewQdpx, qdcFields, StoreError, type Coding, type OpenFields, type Quotation, type WorkspaceStore, type TargetState } from "@alt-review/core";
 import {
   choice, codeIds, errorPayload, evalMethods, exemplarRoles, findCriterion, InputError, integer, memoScopes,
   object, projectSlug, quotation, required, reviewStates, sourceBlocks, sourceUpdatePolicies, splitQuotationInput, stagingStates,
@@ -209,7 +209,7 @@ async function staticAsset(req: IncomingMessage, res: ServerResponse, root: stri
   if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile()) {
     if (path.extname(pathname)) throw new InputError("Asset not found.", 404);
     file = path.join(root, "index.html");
-    if (!fs.existsSync(file)) throw new InputError("Tracecraft web assets are unavailable. Build @tracecraft/web to open the workbench.", 404);
+    if (!fs.existsSync(file)) throw new InputError("Alt Review web assets are unavailable. Build @alt-review/web to open the workbench.", 404);
   }
   const stat = await fs.promises.stat(file);
   res.writeHead(200, {
@@ -533,7 +533,7 @@ async function api(
       const keepStageDir = archiveRaw && hasNestedPaths;
       const stageRoot = keepStageDir
         ? path.join(store.dataRoot, "raw-library", "uploaded", batchId)
-        : fs.mkdtempSync(path.join(os.tmpdir(), "tracecraft-upload-"));
+        : fs.mkdtempSync(path.join(os.tmpdir(), "alt-review-upload-"));
       fs.mkdirSync(stageRoot, { recursive: true });
 
       const writtenFiles: string[] = [];
@@ -1112,7 +1112,7 @@ async function api(
   throw new InputError("API route not found.", 404);
 }
 
-export function createTracecraftServer(
+export function createAltReviewServer(
   store: WorkspaceStore,
   webRoot = webDist,
   agentOptions?: AgentBridgeOptions,
@@ -1123,7 +1123,7 @@ export function createTracecraftServer(
     try {
       const host = req.headers.host ?? "";
       if (!/^(127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i.test(host)) throw new InputError("Use a loopback address.", 403);
-      if (req.headers.origin && req.headers.origin !== "http://" + host) throw new InputError("Origin does not match this Tracecraft server.", 403);
+      if (req.headers.origin && req.headers.origin !== "http://" + host) throw new InputError("Origin does not match this Alt Review server.", 403);
       const url = new URL(req.url ?? "/", "http://localhost");
       const segments = url.pathname.split("/").filter(Boolean).map((value) => decodeURIComponent(value));
       if (segments[0] === "api") {

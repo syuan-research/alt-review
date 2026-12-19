@@ -13,7 +13,7 @@ import type {
   ResolvedStagingItem,
   SourceListItemDto,
   SplitQuotationInput,
-} from "@tracecraft/core";
+} from "@alt-review/core";
 import { AgentSidebarTab } from "./AgentSidebarTab.js";
 import { ChevronIcon, ThumbDownIcon, ThumbUpIcon } from "./Icons.js";
 import { MemoWorkspace } from "./MemoWorkspace.js";

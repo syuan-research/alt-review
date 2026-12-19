@@ -32,5 +32,3 @@ Thumbs.db
 .vscode/
 .idea/
 
-# Impeccable local working artifacts (keep repo clean unless intentionally tracked)
-.impeccable/

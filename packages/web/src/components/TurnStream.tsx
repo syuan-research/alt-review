@@ -16,7 +16,7 @@ import type {
   SourceMeta,
   SplitQuotationInput,
   TextSpanTarget,
-} from "@tracecraft/core";
+} from "@alt-review/core";
 import { ChevronIcon, DotsIcon, FocusMarkerIcon, SparkleIcon, ThumbDownIcon, ThumbUpIcon } from "./Icons.js";
 import {
   MarkdownText,
@@ -231,7 +231,7 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
     const fullExcerptTooltip = quotationExcerpt(quotation.target) || undefined;
 
     const readDraggedCode = (e: React.DragEvent): string => {
-      const custom = e.dataTransfer.getData("application/x-tracecraft-code");
+      const custom = e.dataTransfer.getData("application/x-alt-review-code");
       if (custom) return custom;
       const plain = e.dataTransfer.getData("text/plain").trim();
       return plain.startsWith("code_") ? plain : "";
@@ -257,7 +257,7 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
         onMouseLeave={() => onHoverTurn?.(null)}
         onDragOver={(e) => {
           if (!onDropCodeOnQuotation) return;
-          if (!e.dataTransfer.types.includes("application/x-tracecraft-code")) return;
+          if (!e.dataTransfer.types.includes("application/x-alt-review-code")) return;
           e.preventDefault();
           const mode = dropModeOf(e);
           e.dataTransfer.dropEffect = mode === "append" ? "copy" : "move";
@@ -326,7 +326,7 @@ export const MarginNoteCard: React.FC<InlineNoteCardProps> = React.memo(
                 title={chipTitle}
                 onDragOver={(e) => {
                   if (!onDropCodeOnQuotation) return;
-                  if (!e.dataTransfer.types.includes("application/x-tracecraft-code")) return;
+                  if (!e.dataTransfer.types.includes("application/x-alt-review-code")) return;
                   e.preventDefault();
                   e.stopPropagation();
                   const mode = dropModeOf(e);
@@ -1596,7 +1596,7 @@ export const TurnRow: React.FC<TurnRowProps> = React.memo(
                         }}
                         onDragOver={(e) => {
                           if (!onDropCodeOnQuotation) return;
-                          if (!e.dataTransfer.types.includes("application/x-tracecraft-code")) return;
+                          if (!e.dataTransfer.types.includes("application/x-alt-review-code")) return;
                           e.preventDefault();
                           e.stopPropagation();
                           e.dataTransfer.dropEffect = "move";
@@ -1604,7 +1604,7 @@ export const TurnRow: React.FC<TurnRowProps> = React.memo(
                         onDrop={(e) => {
                           if (!onDropCodeOnQuotation) return;
                           const droppedId =
-                            e.dataTransfer.getData("application/x-tracecraft-code") ||
+                            e.dataTransfer.getData("application/x-alt-review-code") ||
                             (e.dataTransfer.getData("text/plain").trim().startsWith("code_")
                               ? e.dataTransfer.getData("text/plain").trim()
                               : "");

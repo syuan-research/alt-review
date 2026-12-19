@@ -1,6 +1,6 @@
 import path from "node:path";
 import { parentPort, workerData } from "node:worker_threads";
-import { LocalSqliteIndex } from "@tracecraft/core";
+import { LocalSqliteIndex } from "@alt-review/core";
 import { iterateLocalSessions } from "./discover.js";
 import {
   discoveryExclusionPredicate, localPathKey, type LocalSessionSearchHit, type LocalSessionSearchOptions,

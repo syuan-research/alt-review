@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { NormalizedBlock, OpenFields } from "@tracecraft/core";
+import type { NormalizedBlock, OpenFields } from "@alt-review/core";
 import type { AdapterDecodeResult, HarnessAdapter } from "./index.js";
 import { Blocks, compactMeta, num, record, str, text, timestamp } from "./shared.js";
 

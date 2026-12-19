@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import type { CodebookStatsDto, CodeNode, Coding, EvalMethod, MergeCodePreview, ProjectSummaryDto } from "@tracecraft/core";
+import type { CodebookStatsDto, CodeNode, Coding, EvalMethod, MergeCodePreview, ProjectSummaryDto } from "@alt-review/core";
 import { api } from "../api.js";
 import { MUTED_CODE_COLORS } from "../utils.js";
 import { DotsIcon } from "./Icons.js";
@@ -833,7 +833,7 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                       onDragStart={(e) => {
                         e.dataTransfer.setData("text/plain", node.code_id);
                         if (!isCategory) {
-                          e.dataTransfer.setData("application/x-tracecraft-code", node.code_id);
+                          e.dataTransfer.setData("application/x-alt-review-code", node.code_id);
                         }
                         e.dataTransfer.effectAllowed = "copyMove";
                         // Defer layout-shifting state update until after Chromium captures the drag snapshot;

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import type { ProjectConfig, SourceListItemDto, TurnOutlineEntry } from "@tracecraft/core";
+import type { ProjectConfig, SourceListItemDto, TurnOutlineEntry } from "@alt-review/core";
 import { ChevronIcon } from "./Icons.js";
 import type { PdfOutlineNode } from "./PdfOriginalReader.js";
 import { ResizableRail } from "./ResizableRail.js";
@@ -216,7 +216,7 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
           draggable={Boolean(onAssignSourceGroup)}
           onDragStart={(e) => {
             if (!onAssignSourceGroup) return;
-            e.dataTransfer.setData("application/x-tracecraft-source", src.source_id);
+            e.dataTransfer.setData("application/x-alt-review-source", src.source_id);
             e.dataTransfer.effectAllowed = "move";
           }}
           onContextMenu={(e) => {
@@ -452,7 +452,7 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
           <form className="inline-panel-box" style={{ margin: "6px 8px" }} onSubmit={handleCreateProject}>
             <input
               className="flat-input"
-              placeholder="新项目名称，如 <sample-project>"
+              placeholder="新项目名称，如 My Research"
               value={newProjName}
               onChange={(e) => setNewProjName(e.target.value)}
               autoFocus
@@ -640,7 +640,7 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
                       onClick={() => toggleGroupCollapsed(sec.key)}
                       onDragOver={(e) => {
                         if (!onAssignSourceGroup) return;
-                        if (!e.dataTransfer.types.includes("application/x-tracecraft-source")) return;
+                        if (!e.dataTransfer.types.includes("application/x-alt-review-source")) return;
                         e.preventDefault();
                         e.dataTransfer.dropEffect = "move";
                         if (dragOverGroup !== sec.key) setDragOverGroup(sec.key);
@@ -653,7 +653,7 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
                       onDrop={(e) => {
                         setDragOverGroup(null);
                         if (!onAssignSourceGroup) return;
-                        const sid = e.dataTransfer.getData("application/x-tracecraft-source");
+                        const sid = e.dataTransfer.getData("application/x-alt-review-source");
                         if (!sid) return;
                         e.preventDefault();
                         e.stopPropagation();

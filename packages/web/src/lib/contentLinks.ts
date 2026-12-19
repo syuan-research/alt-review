@@ -48,7 +48,7 @@ export function parseAgentLink(href: string): AgentContentLink | null {
 
 /**
  * Detect when an inline `<code>` span contains a clean absolute local path
- * (e.g. `<private-workspace>\...\foo.md` or `/Users/.../bar.md`), so right-click file actions work
+ * (e.g. `C:\notes\foo.md` or `/path/to/notes/foo.md`), so right-click file actions work
  * even when the Agent cites a path in backticks instead of a Markdown link.
  */
 export function detectInlineFilePath(text: string): string | null {

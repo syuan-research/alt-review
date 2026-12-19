@@ -6,7 +6,7 @@ import type {
   MergeCodePreview,
   Quotation,
   SourceListItemDto,
-} from "@tracecraft/core";
+} from "@alt-review/core";
 import { api } from "../api.js";
 import { MUTED_CODE_COLORS } from "../utils.js";
 
@@ -1795,7 +1795,7 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
                 }}
                 onDrop={(e) => {
                   e.preventDefault();
-                  const id = e.dataTransfer.getData("application/x-tracecraft-org-code") || treeDragId;
+                  const id = e.dataTransfer.getData("application/x-alt-review-org-code") || treeDragId;
                   setTreeDragId(null);
                   setTreeDropTarget(null);
                   if (id) void handleReparentSingle(id, null);
@@ -1830,7 +1830,7 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
                     style={{ paddingLeft: 10 + depth * 18 }}
                     draggable
                     onDragStart={(e) => {
-                      e.dataTransfer.setData("application/x-tracecraft-org-code", node.code_id);
+                      e.dataTransfer.setData("application/x-alt-review-org-code", node.code_id);
                       e.dataTransfer.effectAllowed = "move";
                       if (treeDragRafRef.current !== null) cancelAnimationFrame(treeDragRafRef.current);
                       treeDragRafRef.current = requestAnimationFrame(() => {
@@ -1863,7 +1863,7 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
                       if (!canDropHere) return;
                       e.preventDefault();
                       const draggedId =
-                        e.dataTransfer.getData("application/x-tracecraft-org-code") || treeDragId;
+                        e.dataTransfer.getData("application/x-alt-review-org-code") || treeDragId;
                       setTreeDragId(null);
                       setTreeDropTarget(null);
                       if (draggedId && draggedId !== node.code_id) {
@@ -1918,7 +1918,7 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
                           e.preventDefault();
                           e.stopPropagation();
                           const draggedId =
-                            e.dataTransfer.getData("application/x-tracecraft-org-code") || treeDragId;
+                            e.dataTransfer.getData("application/x-alt-review-org-code") || treeDragId;
                           setTreeDragId(null);
                           setTreeDropTarget(null);
                           if (draggedId && draggedId !== node.code_id) {

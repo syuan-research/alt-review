@@ -1,6 +1,6 @@
 import React, { useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { CodeNode, Coding, QuotationTarget } from "@tracecraft/core";
+import type { CodeNode, Coding, QuotationTarget } from "@alt-review/core";
 import { EvidenceActions, EvidenceContext, takeEvidence } from "./EvidenceActions.js";
 import "./segment-editor.css";
 
@@ -88,12 +88,12 @@ export function SegmentEditor({rect, anchorElement, target, quotationId, coding,
         if (e.key === "Escape") { e.preventDefault(); onClose(); }
       }}
       onDragOver={e => {
-        if (e.dataTransfer.types.includes("application/x-tracecraft-code")) {
+        if (e.dataTransfer.types.includes("application/x-alt-review-code")) {
           e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = "copy";
         }
       }}
       onDrop={e => {
-        const id = e.dataTransfer.getData("application/x-tracecraft-code");
+        const id = e.dataTransfer.getData("application/x-alt-review-code");
         if (id) { e.preventDefault(); e.stopPropagation(); void save(id); }
       }}>
       <div className="segment-codes">

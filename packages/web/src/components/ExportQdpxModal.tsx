@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import type { CodeNode, QdpxExportReport, SourceListItemDto } from "@tracecraft/core";
+import type { CodeNode, QdpxExportReport, SourceListItemDto } from "@alt-review/core";
 import { api } from "../api.js";
 
 interface ExportQdpxModalProps {
@@ -299,7 +299,7 @@ export const ExportQdpxModal: React.FC<ExportQdpxModalProps> = ({
               )}
 
               <div style={{ color: "var(--text-3)" }}>
-                未包含的 Tracecraft 本地记录：Staging {report.staging_count} · Key Cases {report.exemplar_count} · 已合并编码{" "}
+                未包含的 Alt Review 本地记录：Staging {report.staging_count} · Key Cases {report.exemplar_count} · 已合并编码{" "}
                 {report.merged_code_count} · Calibration {report.calibration_count}
               </div>
             </div>

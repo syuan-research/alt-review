@@ -5,7 +5,7 @@ import type {
   MemoLinkDto,
   Quotation,
   SourceListItemDto,
-} from "@tracecraft/core";
+} from "@alt-review/core";
 import { EditorContent, useEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import Placeholder from "@tiptap/extension-placeholder";
@@ -42,7 +42,7 @@ const AUTOSAVE_MS = 1000;
 /**
  * `@tiptap/markdown` escapes `[`, `]`, and `_` when serializing plain text,
  * turning `[[quote:quot_abc]]` into `\[\[quote:quot\_abc\]\]`. Unescape
- * Tracecraft's `[[quote:<qid>]]` wikilink tokens so saved `.md` files remain
+ * Alt Review's `[[quote:<qid>]]` wikilink tokens so saved `.md` files remain
  * valid for the backend link resolver and external editors like Obsidian.
  */
 function normalizeTipTapMarkdown(md: string): string {

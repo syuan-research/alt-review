@@ -114,7 +114,7 @@ export function exportProjectHtml(store: WorkspaceStore, projectSlug: string, op
   </aside>
   <main id="transcript"></main>
 </div>
-<script type="application/json" id="tracecraft-data">${payload}</script>
+<script type="application/json" id="alt-review-data">${payload}</script>
 <script>${script}</script>
 </body>
 </html>`;
@@ -139,7 +139,7 @@ button{font:inherit;color:#304b2b;background:#eef1e6;border:1px solid #b7c1ab;bo
 const script = String.raw`
 (() => {
   "use strict";
-  const data = JSON.parse(document.getElementById("tracecraft-data").textContent);
+  const data = JSON.parse(document.getElementById("alt-review-data").textContent);
   const codes = new Map(data.codes.map(code => [code.code_id, code]));
   const quoteSource = new Map();
   for (const source of data.sources) {

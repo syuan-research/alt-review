@@ -6,7 +6,7 @@ import type {
   CodeNode,
   Quotation,
   SourceListItemDto,
-} from "@tracecraft/core";
+} from "@alt-review/core";
 import { api } from "../api.js";
 
 interface CodeDetailPanelProps {

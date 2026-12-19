@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import type { NormalizedBlock, OpenFields } from "@tracecraft/core";
+import type { NormalizedBlock, OpenFields } from "@alt-review/core";
 import type { AdapterDecodeResult, HarnessAdapter } from "./index.js";
 import {
   array, Blocks, compactMeta, contentId, metrics, readJson, readRows, record, role, str, text, timestamp,

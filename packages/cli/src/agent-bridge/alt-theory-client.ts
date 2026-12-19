@@ -1,13 +1,13 @@
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
-import type { OpenFields } from "@tracecraft/core";
+import type { OpenFields } from "@alt-review/core";
 import {
   AgentError, fields, string, type AgentConfig, type AgentWorkspace, type AgentEvent, type AgentMessage,
   type AgentThread, type Connector, type EventSource, type ProviderInfo, type ThreadCreate,
 } from "./types.js";
 
-const client = "tracecraft-sidebar";
+const client = "alt-review-sidebar";
 const scope = "/api/external/v1";
 const sessionPath = (id: string) => "/sessions/" + encodeURIComponent(id);
 
@@ -57,7 +57,7 @@ const accessMode = {
 } as const;
 
 export class AltTheoryClient implements Connector {
-  constructor(readonly discoveryPath = process.env.TRACECRAFT_ALT_THEORY_INSTANCE ??
+  constructor(readonly discoveryPath = process.env.ALT_REVIEW_ALT_THEORY_INSTANCE ??
     path.join(process.env.ALT_THEORY_DATA_DIR ?? path.join(homedir(), ".alt-theory", "data"), "instance.json")) {}
 
   private async instance(): Promise<{ url: string; token: string }> {

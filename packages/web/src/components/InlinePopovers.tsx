@@ -11,7 +11,7 @@ import type {
   SnapshotMeta,
   SourceUpdatePolicy,
   TrashedSourcePolicy,
-} from "@tracecraft/core";
+} from "@alt-review/core";
 import { MUTED_CODE_COLORS } from "../utils.js";
 
 export function clampPopoverPos(rect: DOMRect, width = 320, height = 280): { left: number; top: number } {
@@ -666,7 +666,7 @@ export const WorkingDocPopover: React.FC<WorkingDocPopoverProps> = ({
               <span>项目工作文档（Markdown / 文本 / CSV 路径，写入 project.yaml fields.working_doc，外部代理可见）</span>
               <input
                 className="flat-input"
-                placeholder="例如 <private-workspace>/.../coding-memo.md（留空则解绑）"
+                placeholder="例如 /path/to/notes/coding-guide.md（留空则解绑）"
                 value={docPath}
                 onChange={(e) => setDocPath(e.target.value)}
               />

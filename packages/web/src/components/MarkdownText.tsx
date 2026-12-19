@@ -1,6 +1,6 @@
 import { dragQuote } from "../utils/quoteDrag.js";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { AnchoredQuotationDto, ReanchorResult, TextSpanTarget } from "@tracecraft/core";
+import type { AnchoredQuotationDto, ReanchorResult, TextSpanTarget } from "@alt-review/core";
 import {
   buildTextSpanFromBlockOffsets,
   caretOffsetFromPointInBlock,
@@ -30,11 +30,11 @@ export interface ProjectedBlockSpan {
 export type CodeDropMode = "append" | "replace" | "remove";
 
 function isCodeDragEvent(e: React.DragEvent): boolean {
-  return e.dataTransfer.types.includes("application/x-tracecraft-code");
+  return e.dataTransfer.types.includes("application/x-alt-review-code");
 }
 
 function readDraggedCodeId(e: React.DragEvent): string {
-  const custom = e.dataTransfer.getData("application/x-tracecraft-code");
+  const custom = e.dataTransfer.getData("application/x-alt-review-code");
   if (custom) return custom;
   const plain = e.dataTransfer.getData("text/plain").trim();
   return plain.startsWith("code_") ? plain : "";

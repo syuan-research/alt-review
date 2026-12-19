@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import * as pdfjs from "pdfjs-dist";
-import type { PdfLayout, NormalizedBlock, SourceMeta } from "@tracecraft/core";
-import { buildPdfReflowDocument } from "@tracecraft/core/pdf-reflow";
+import type { PdfLayout, NormalizedBlock, SourceMeta } from "@alt-review/core";
+import { buildPdfReflowDocument } from "@alt-review/core/pdf-reflow";
 import { api } from "../api.js";
 import { resolveOutlineTree, type PdfOutlineNode } from "../components/PdfOriginalReader.js";
 

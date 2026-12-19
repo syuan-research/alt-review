@@ -180,13 +180,13 @@ export interface ReindexReport {
 export function resolveDefaultIndexPath(): string {
   if (process.platform === "win32") {
     const base = process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local");
-    return path.join(base, "tracecraft", "index.sqlite");
+    return path.join(base, "alt-review", "index.sqlite");
   }
   if (process.platform === "darwin") {
-    return path.join(os.homedir(), "Library", "Application Support", "tracecraft", "index.sqlite");
+    return path.join(os.homedir(), "Library", "Application Support", "alt-review", "index.sqlite");
   }
   const xdg = process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache");
-  return path.join(xdg, "tracecraft", "index.sqlite");
+  return path.join(xdg, "alt-review", "index.sqlite");
 }
 
 export interface UserConfig {
@@ -194,11 +194,11 @@ export interface UserConfig {
 }
 
 export function resolveUserConfigPath(): string {
-  return path.resolve(process.env.TRACECRAFT_CONFIG_PATH || path.join(os.homedir(), ".tracecraft", "config.json"));
+  return path.resolve(process.env.ALT_REVIEW_CONFIG_PATH || path.join(os.homedir(), ".alt-review", "config.json"));
 }
 
 export function resolveDefaultDataRoot(): string {
-  return path.resolve(os.homedir(), ".tracecraft", "data");
+  return path.resolve(os.homedir(), ".alt-review", "data");
 }
 
 export function readUserConfig(configPath = resolveUserConfigPath()): UserConfig {
@@ -251,8 +251,8 @@ export function resolveWorkspacePaths(opts?: {
   if (opts?.dataDir && opts.dataDir.trim()) {
     dataRoot = path.resolve(opts.dataDir.trim());
     source = "flag";
-  } else if (process.env.TRACECRAFT_DATA_DIR && process.env.TRACECRAFT_DATA_DIR.trim()) {
-    dataRoot = path.resolve(process.env.TRACECRAFT_DATA_DIR.trim());
+  } else if (process.env.ALT_REVIEW_DATA_DIR && process.env.ALT_REVIEW_DATA_DIR.trim()) {
+    dataRoot = path.resolve(process.env.ALT_REVIEW_DATA_DIR.trim());
     source = "env";
   } else if (cfg.data_dir) {
     dataRoot = path.resolve(cfg.data_dir);
@@ -265,8 +265,8 @@ export function resolveWorkspacePaths(opts?: {
   const rootKey = crypto.createHash("sha256").update(dataRoot).digest("hex").slice(0, 16);
   const indexPath = opts?.indexPath
     ? path.resolve(opts.indexPath)
-    : process.env.TRACECRAFT_INDEX_PATH
-      ? path.resolve(process.env.TRACECRAFT_INDEX_PATH)
+    : process.env.ALT_REVIEW_INDEX_PATH
+      ? path.resolve(process.env.ALT_REVIEW_INDEX_PATH)
       : dataRoot === defaultRoot
         ? defaultIndex
         : path.join(path.dirname(defaultIndex), `index-${rootKey}.sqlite`);

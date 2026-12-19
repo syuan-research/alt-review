@@ -9,7 +9,7 @@ const dirs: string[] = [];
 const start = Date.UTC(2026, 0, 1);
 
 function fixture() {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "tracecraft-zcode-"));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "alt-review-zcode-"));
   dirs.push(root);
   const file = path.join(root, "cli", "db", "db.sqlite");
   const index = path.join(root, "v2", "tasks-index.sqlite");

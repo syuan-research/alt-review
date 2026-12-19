@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { StoreError, type PdfLayoutV2, type WorkspaceStore } from "@tracecraft/core";
+import { StoreError, type PdfLayoutV2, type WorkspaceStore } from "@alt-review/core";
 import { decodePdf, extractionFingerprint } from "./pdf.js";
 
 const pending = new WeakMap<WorkspaceStore, Map<string, Promise<PdfLayoutV2>>>();

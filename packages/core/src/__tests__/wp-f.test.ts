@@ -13,9 +13,9 @@ const project = "study";
 
 beforeEach(async () => {
   for (const key of Object.keys(process.env)) {
-    if (/^(onedrive|tracecraft_)/i.test(key)) vi.stubEnv(key, undefined);
+    if (/^(onedrive|alt_review_)/i.test(key)) vi.stubEnv(key, undefined);
   }
-  root = fs.mkdtempSync(path.join(os.tmpdir(), "tracecraft-wp-f-"));
+  root = fs.mkdtempSync(path.join(os.tmpdir(), "alt-review-wp-f-"));
   store = new WorkspaceStore({ dataRoot: path.join(root, "data"), indexPath: path.join(root, "index.sqlite") });
   await store.initProject("Study");
 });
@@ -116,7 +116,7 @@ it("exports scoped evidence, offline scripts and inert text without trashed Sour
   await store.createMemo(project, { scope: "free", title: "Synthesis", markdown });
   await store.trashSource(project, trashed);
   const html = exportProjectHtml(store, project, { title: payload, code_ids: [parent.code_id] });
-  const [, data, script] = /<script type="application\/json" id="tracecraft-data">([\s\S]*?)<\/script>\n<script>([\s\S]*?)<\/script>/.exec(html)!;
+  const [, data, script] = /<script type="application\/json" id="alt-review-data">([\s\S]*?)<\/script>\n<script>([\s\S]*?)<\/script>/.exec(html)!;
   expect(html).toContain("&lt;/script&gt;");
   expect(html).not.toContain(payload);
   expect(html).not.toMatch(/\b(?:src|href)="https?:\/\//i);

@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { resolveDefaultIndexPath, type WorkspaceStore } from "@tracecraft/core";
+import { resolveDefaultIndexPath, type WorkspaceStore } from "@alt-review/core";
 import { AgentError, type AgentThread, type Provider } from "./types.js";
 
 function physical(p: string): string {

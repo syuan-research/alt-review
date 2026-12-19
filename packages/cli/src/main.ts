@@ -5,19 +5,19 @@ import os from "node:os";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { parseArgs } from "node:util";
-import { buildPdfReflowDocument } from "@tracecraft/core/pdf-reflow";
-import { ensurePdfLayout, upgradePdfSource, checkSourceUpdates, importPathIntoStore } from "@tracecraft/adapters";
+import { buildPdfReflowDocument } from "@alt-review/core/pdf-reflow";
+import { ensurePdfLayout, upgradePdfSource, checkSourceUpdates, importPathIntoStore } from "@alt-review/adapters";
 import {
   atomicWriteTextSync, exportProjectHtml, exportQdc, prepareQdpx, qdcFields, readUserConfig,
   resolveWorkspacePaths, WorkspaceStore, writeUserConfig,
   type NormalizedBlock, type OpenFields, type QuotationTarget, type StagingTarget, type UpsertCodingRequest,
-} from "@tracecraft/core";
+} from "@alt-review/core";
 import {
   choice, cliTarget, codeIds, errorPayload, evalMethods, exemplarRoles, findCriterion, InputError, integer,
   memoScopes, object, projectSlug, quotation, range, required, reviewStates, sourceBlocks, sourceUpdatePolicies, stagingStates,
   splitQuotationInput, trashedSourcePolicies, verdicts,
 } from "./inputs.js";
-import { createTracecraftServer } from "./server.js";
+import { createAltReviewServer } from "./server.js";
 import { buildSourceAnnotationsView, formatSourceAnnotationsMarkdown, showQuotation, windowAnnotations } from "./views.js";
 
 const options = {
@@ -105,7 +105,7 @@ function parse(args: string[]) {
 type Args = ReturnType<typeof parse>;
 
 const usage = {
-  command: "tracecraft",
+  command: "alt-review",
   workspace: ["--project <slug>", "--data-dir <path>", "--index-path <file>", "--pretty"],
   commands: [
     "status",
@@ -838,7 +838,7 @@ async function command(
     case "reindex":
       return store.reindex();
   }
-  throw new InputError(`Unknown command: ${[name, action].filter(Boolean).join(" ")}. Run tracecraft --help.`);
+  throw new InputError(`Unknown command: ${[name, action].filter(Boolean).join(" ")}. Run alt-review --help.`);
 }
 
 function output(stream: NodeJS.WriteStream, value: unknown, pretty = false): void {
@@ -895,13 +895,13 @@ async function main(): Promise<void> {
       const rootKey = createHash("sha256").update(store.dataRoot).digest("hex").slice(0, 16);
       const lockFile = path.join(path.dirname(store.index.dbPath), `server-${rootKey}.json`);
       const instanceToken = randomBytes(32).toString("hex");
-      const server = createTracecraftServer(store, undefined, undefined, instanceToken);
+      const server = createAltReviewServer(store, undefined, undefined, instanceToken);
       await new Promise<void>((resolve, reject) => {
         server.once("error", reject);
         server.listen(port, "127.0.0.1", resolve);
       });
       const address = server.address();
-      if (!address || typeof address === "string") throw new Error("Tracecraft failed to bind a TCP port.");
+      if (!address || typeof address === "string") throw new Error("Alt Review failed to bind a TCP port.");
       try {
         fs.mkdirSync(path.dirname(lockFile), { recursive: true });
         atomicWriteTextSync(

@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { OpenFields } from "@tracecraft/core";
+import type { OpenFields } from "@alt-review/core";
 import { inheritedRows, rolloutBytes, rolledBackRows } from "./codex-history.js";
 import type { HarnessAdapter } from "./index.js";
 import {

@@ -1,4 +1,4 @@
-export interface TracecraftDesktopBridge {
+export interface AltReviewDesktopBridge {
   isDesktop: true;
   writeClipboardImage?: (base64: string) => Promise<boolean>;
   platform: string;
@@ -13,19 +13,19 @@ export interface TracecraftDesktopBridge {
 
 declare global {
   interface Window {
-    tracecraftDesktop?: TracecraftDesktopBridge;
+    altReviewDesktop?: AltReviewDesktopBridge;
   }
 }
 
-export function getDesktopBridge(): TracecraftDesktopBridge | null {
+export function getDesktopBridge(): AltReviewDesktopBridge | null {
   if (typeof window === "undefined") return null;
-  const b = window.tracecraftDesktop;
+  const b = window.altReviewDesktop;
   return b && b.isDesktop ? b : null;
 }
 
 /**
  * In Electron Desktop, extract real absolute filesystem paths from dropped/selected File objects
- * so Tracecraft preserves `raw_ref.original_path` (enabling `检查更新` & Obsidian update detection).
+ * so Alt Review preserves `raw_ref.original_path` (enabling `检查更新` & Obsidian update detection).
  * Returns empty array in plain browsers.
  */
 export function extractDesktopFilePaths(files: FileList | File[] | null | undefined): string[] {

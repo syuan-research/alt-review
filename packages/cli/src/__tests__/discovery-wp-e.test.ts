@@ -5,17 +5,17 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { importPathIntoStore } from "@tracecraft/adapters";
-import { WorkspaceStore } from "@tracecraft/core";
+import { importPathIntoStore } from "@alt-review/adapters";
+import { WorkspaceStore } from "@alt-review/core";
 import { expect, it, vi } from "vitest";
-import { createTracecraftServer } from "../server.js";
+import { createAltReviewServer } from "../server.js";
 
 const executable = fileURLToPath(new URL("../../dist/main.js", import.meta.url));
 
 it("searches local transcripts with project exclusions and reports read-only updates through REST and CLI", async () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "tracecraft-wp-e-http-"));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "alt-review-wp-e-http-"));
   for (const key of Object.keys(process.env)) {
-    if (/^(onedrive|tracecraft_)/i.test(key)) vi.stubEnv(key, undefined);
+    if (/^(onedrive|alt_review_)/i.test(key)) vi.stubEnv(key, undefined);
   }
   for (const key of ["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "CODEX_HOME", "ALT_THEORY_DATA_DIR", "AGY_HOME", "ZCODE_HOME"]) {
     vi.stubEnv(key, path.join(root, "host"));
@@ -23,7 +23,7 @@ it("searches local transcripts with project exclusions and reports read-only upd
   const dataRoot = path.join(root, "workspace");
   const indexPath = path.join(root, "cache.sqlite");
   const store = new WorkspaceStore({ dataRoot, indexPath });
-  const server = createTracecraftServer(store);
+  const server = createAltReviewServer(store);
   try {
     await store.initProject("Study");
     await store.initProject("Other");

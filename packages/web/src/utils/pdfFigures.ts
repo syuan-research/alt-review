@@ -1,5 +1,5 @@
 import { OPS, type PDFDocumentProxy } from "pdfjs-dist";
-import type { PdfBox, PdfPageLayout } from "@tracecraft/core";
+import type { PdfBox, PdfPageLayout } from "@alt-review/core";
 
 const paints = new Set<number>([
   OPS.paintImageXObject, OPS.paintInlineImageXObject, OPS.paintImageMaskXObject,

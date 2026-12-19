@@ -1,4 +1,4 @@
-# Tracecraft — Release Notes
+# Alt Review — Release Notes
 
 面向研究日常使用的版本记录，方便回溯每个版本真正落地的能力与修掉的卡点。
 
@@ -10,10 +10,10 @@
 
 ### 应用数据目录解耦与外部 Agent CLI 改造
 
-- **默认数据目录改为 `~/.tracecraft/data`**：移除过去硬编码探测 `<private-workspace>/<research-workspace>` 的逻辑，CLI 与桌面端共用同一套路径解析（优先级：`--data-dir` > `TRACECRAFT_DATA_DIR` > `~/.tracecraft/config.json` > `~/.tracecraft/data`）。
-- **发现与配置命令 + 去警告**：新增 `tracecraft status`、`tracecraft projects`、`tracecraft config get | set data-dir <path> | unset data-dir`；本地 CLI 启动脚本屏蔽 Node `ExperimentalWarning: SQLite`，stdout 保持干净 JSON。
-- **同段多批注与原子批量写入**：`tracecraft annotate` 默认允许同一段落/选区挂多条独立批注（类似 Word 批注），仅在显式传 `--quotation <id>` 时更新已有批注；单条与新增的 `tracecraft annotate-batch [--project <slug>] [--source <id>] (--stdin | --file <json>)` 均透明回报 `action: "created" | "updated"` 及紧凑的同目标共存计数（`coexisting_on_target`），且 `annotate-batch` 全批内存校验后再原子落盘，失败不会留下半截写入。
-- **自包含 `skills/tracecraft/SKILL.md`**：按「定位 → 读取 → 写入 → 维护」重写并补齐高频命令输出字段提示，不再引导外部 Agent 去翻源码仓库。
+- **默认数据目录改为 `~/.alt-review/data`**：移除过去硬编码探测个人固定目录的逻辑，CLI 与桌面端共用同一套路径解析（优先级：`--data-dir` > `ALT_REVIEW_DATA_DIR` > `~/.alt-review/config.json` > `~/.alt-review/data`）。
+- **发现与配置命令 + 去警告**：新增 `alt-review status`、`alt-review projects`、`alt-review config get | set data-dir <path> | unset data-dir`；本地 CLI 启动脚本屏蔽 Node `ExperimentalWarning: SQLite`，stdout 保持干净 JSON。
+- **同段多批注与原子批量写入**：`alt-review annotate` 默认允许同一段落/选区挂多条独立批注（类似 Word 批注），仅在显式传 `--quotation <id>` 时更新已有批注；单条与新增的 `alt-review annotate-batch [--project <slug>] [--source <id>] (--stdin | --file <json>)` 均透明回报 `action: "created" | "updated"` 及紧凑的同目标共存计数（`coexisting_on_target`），且 `annotate-batch` 全批内存校验后再原子落盘，失败不会留下半截写入。
+- **自包含 `skills/alt-review/SKILL.md`**：按「定位 → 读取 → 写入 → 维护」重写并补齐高频命令输出字段提示，不再引导外部 Agent 去翻源码仓库。
 
 ### 选段总表、统一选段编辑器、命名阅读轮次与分组过滤
 
@@ -59,7 +59,7 @@
 ### REFI-QDA 互通与 CLI / Agent 增强
 
 - **`.qdc` 编码本 & `.qdpx` 项目包互通**：支持双向导入/导出 REFI-QDA `.qdc` 编码本（带 dry-run 预览与 GUID 幂等去重）及 `.qdpx` 项目包流式导出（附可视化导出报告弹窗，保留双语树、编码与 Memo，`is_codable=false` 分类节点受守卫保护）。
-- **CLI Agent 清洁读本与批量命令**：新增 `tracecraft show <source-id> --reflow [--pages 2-4] [--json]`，让 Agent 直接读到去跑眉、去断词、带章节标题和原页区间坐标的清洁 PDF 正文；同步补充批量编码与项目级 CLI 操作，并更新 `skills/tracecraft/SKILL.md`。
+- **CLI Agent 清洁读本与批量命令**：新增 `alt-review show <source-id> --reflow [--pages 2-4] [--json]`，让 Agent 直接读到去跑眉、去断词、带章节标题和原页区间坐标的清洁 PDF 正文；同步补充批量编码与项目级 CLI 操作，并更新 `skills/alt-review/SKILL.md`。
 
 ---
 
@@ -77,7 +77,7 @@
 
 - **统一 Quotation 证据解析（审查 §2）**：`core` 新增 `resolveQuotationEvidence`，工作台、右栏卡片与离线 HTML 共用同一份完整性与缺失摘录判断（跨段引文部分失锚时离线 HTML 与卡片同步标注「部分待核对」）；离线 HTML 对 `document` 类型来源按 `§N` / `p.N` 标注，不再泄漏 `Turn N · user`。
 - **来源切换竞速与跨来源 Undo 防护（审查 §1）**：主窗 `App.tsx` 引入项目/来源请求序号与当前归属校验，避免快速切源时慢响应覆盖新源，且在 B 源撤销 A 源操作时不会把 A 的标注写入 B 的视图；双读窗 `DualTraceReader` 去除首次打开时冗余的 `annotations` 请求。
-- **共享导航算法与异步解码（审查 §3.1 / §3.3）**：`HarnessAdapter.decode` 升级为异步，移除 `cli/src/import-source.ts` 的 `Object.create(store)` 绕路，由 `importPathIntoStore` 显式承接全部导入政策；前端 `App.tsx` 直接复用浏览器安全的 `@tracecraft/core/outline`（`buildOutlineMarks`），消除前后双份导航配色算法。
+- **共享导航算法与异步解码（审查 §3.1 / §3.3）**：`HarnessAdapter.decode` 升级为异步，移除 `cli/src/import-source.ts` 的 `Object.create(store)` 绕路，由 `importPathIntoStore` 显式承接全部导入政策；前端 `App.tsx` 直接复用浏览器安全的 `@alt-review/core/outline`（`buildOutlineMarks`），消除前后双份导航配色算法。
 
 ---
 
@@ -92,7 +92,7 @@
 
 ### 选段拖拽引用与盲审证据读取
 
-- **CLI `quotation show --blind`**：新增 `tracecraft quotation show <quotation-id> [--project <slug>] [--blind] [--context <N>]`，默认可读取选段与既有编码/Memo，开启 `--blind` 后仅返回原文选段（与可选前后 N 轮上下文），不泄露人工编码与 Memo。
+- **CLI `quotation show --blind`**：新增 `alt-review quotation show <quotation-id> [--project <slug>] [--blind] [--context <N>]`，默认可读取选段与既有编码/Memo，开启 `--blind` 后仅返回原文选段（与可选前后 N 轮上下文），不泄露人工编码与 Memo。
 - **拖拽引用与盲审开关**：右栏片段卡底部摘录条支持直接拖入 Agent 侧栏生成引用标签（默认开启 **`盲审`**），也可点 Composer 内的 **`+ 当前选段`** 一键附带；每个选段引用标签上可直接点击切换 **`盲审` / `含注`**，对应传递 `evidence_refs[].blind` 与轻量 CLI 提示契约。
 
 ---
@@ -126,8 +126,8 @@
 
 ### Electron 桌面端与本机系统集成
 
-- **独立桌面应用（`packages/desktop` + `Start-Tracecraft.cmd`）**：进程内嵌 `WorkspaceStore` 与本地 HTTP 网关（与 CLI 同构的 OneDrive + hashed `indexPath` 路径解析，无黑窗直启、单实例锁、macOS `activate` 重建窗口、`will-navigate` 防误拖文件导航走）。
-- **单写者保护与本地凭证复用**：CLI `tracecraft serve` 与 Electron 共享按工作区隔离的 `server-<rootKey>.json` 实例凭证，经 `GET /api/health` 校验 `pid` + `data_root` + `instance_token` 后安全复用，拒绝信任未验证页面并拦截与旧版后台同时写同一工作区；`TRACECRAFT_DESKTOP_SMOKE=1` 按路径独立隔离至 `os.tmpdir()`。
+- **独立桌面应用（`packages/desktop` + `Start-Alt-Review.cmd`）**：进程内嵌 `WorkspaceStore` 与本地 HTTP 网关（与 CLI 同构的 OneDrive + hashed `indexPath` 路径解析，无黑窗直启、单实例锁、macOS `activate` 重建窗口、`will-navigate` 防误拖文件导航走）。
+- **单写者保护与本地凭证复用**：CLI `alt-review serve` 与 Electron 共享按工作区隔离的 `server-<rootKey>.json` 实例凭证，经 `GET /api/health` 校验 `pid` + `data_root` + `instance_token` 后安全复用，拒绝信任未验证页面并拦截与旧版后台同时写同一工作区；`ALT_REVIEW_DESKTOP_SMOKE=1` 按路径独立隔离至 `os.tmpdir()`。
 - **拖拽保留真实磁盘路径与本地文件直开 IPC**：拖拽文件/文件夹经 `webUtils.getPathForFile` 保留真实 `raw_ref.original_path`（使 Obsidian 本地修改的 `检查更新` 完整生效）；新增 `tc:openPath`（对齐 Alt Theory 可执行文件安全守卫）与 `tc:openInEditor`（优先 VS Code / 记事本）。
 
 ### 跨块字符级编码、边界拖拽与快照安全 `Fork & Migrate`
@@ -230,27 +230,27 @@
 
 - **网页一键「复制给代理 / 复制引用」**：在轨迹、轮次和批注卡片上提供轻量复制入口，方便把精简定位锚点贴给任意外部代理讨论或触发 Staging 建议。
 - **项目级 `working_doc` 预览**：支持在项目配置里挂接自己的 Markdown / 文本编码笔记，工作台内随时只读查看与刷新。
-- **一键应用窗口启动**：新增 `Start-Tracecraft.cmd` 与 `docs/getting-started.html` 使用入门指南，自动拉起服务并以独立应用窗口打开工作台。
+- **一键应用窗口启动**：新增 `Start-Alt-Review.cmd` 与 `docs/getting-started.html` 使用入门指南，自动拉起服务并以独立应用窗口打开工作台。
 - **修复**：修正 WP4 批注备忘与 token 显示细节。
 
 ---
 
 ## v0.1.0 — 2026-12-09
 
-Tracecraft 首个可用端到端基线（WP1–WP4）：纯文件存储 + 本机可重建索引 + 多 Harness 无损导入 + CLI 与外部代理协作 + React 标注工作台。
+Alt Review 首个可用端到端基线（WP1–WP4）：纯文件存储 + 本机可重建索引 + 多 Harness 无损导入 + CLI 与外部代理协作 + React 标注工作台。
 
-### 核心存储与索引（`@tracecraft/core`）
+### 核心存储与索引（`@alt-review/core`）
 
-- **纯文件真相源 + 本机可重建 SQLite**：项目配置、递归 Codebook（支持改名、移动、合并软归档、拆分并标记待复核）、3 级统一粒度 Quotation/Coding（整条 / 稳定 `block_id` 区间 / W3C 模糊重锚短语）、EvalGen 标准与逐条打分、不可变追加的 `staging.jsonl` 与 `calibration.jsonl` 均以纯文件存在 OneDrive；本机 `node:sqlite` FTS5 索引（免原生 C++ 编译）与 P90 离群基线随时可通过 `tracecraft reindex` 100% 重建。
+- **纯文件真相源 + 本机可重建 SQLite**：项目配置、递归 Codebook（支持改名、移动、合并软归档、拆分并标记待复核）、3 级统一粒度 Quotation/Coding（整条 / 稳定 `block_id` 区间 / W3C 模糊重锚短语）、EvalGen 标准与逐条打分、不可变追加的 `staging.jsonl` 与 `calibration.jsonl` 均以纯文件存在 OneDrive；本机 `node:sqlite` FTS5 索引（免原生 C++ 编译）与 P90 离群基线随时可通过 `alt-review reindex` 100% 重建。
 - **轻量 QDA 版本快照（`snapshots/`）**：只备份编码树、标准与标注轻文件（不复制原始轨迹），支持语义 `diff`、自动安全备份恢复及跨版本局部拼装（冲突默认进 Staging 供人类裁决）。
 - **Windows / OneDrive 并发防抖**：单项目写锁队列 + `atomicWrite` 遇 `EPERM/EBUSY` 指数退避重试。
 
-### 无损多源适配器与 CLI（`@tracecraft/adapters`、`@tracecraft/cli`）
+### 无损多源适配器与 CLI（`@alt-review/adapters`、`@alt-review/cli`）
 
 - 支持 **Alt Theory**（完整守住 6 条内部读取规则 + `marks.json` 书签导入）、**Codex**（含 `.jsonl.zst` 解压与 `history_base` 前史拼接）、**Antigravity (`agy`)**（优先 `transcript_full.jsonl`）、**Markdown** 与**通用 JSONL**。
-- 提供紧凑 JSON 输出的 `tracecraft` CLI（`init`、`import`、`list`、`search`、`show`、`outline`、`code`、`criteria`、`annotate`、`stage` 含 ≥5 条冷启动门控、`calibrate`、`drift-context`、`snapshot`、`reindex`、`serve`）及配套 `skills/tracecraft/SKILL.md`。
+- 提供紧凑 JSON 输出的 `alt-review` CLI（`init`、`import`、`list`、`search`、`show`、`outline`、`code`、`criteria`、`annotate`、`stage` 含 ≥5 条冷启动门控、`calibrate`、`drift-context`、`snapshot`、`reindex`、`serve`）及配套 `skills/alt-review/SKILL.md`。
 
-### 标注工作台前端（`@tracecraft/web`）
+### 标注工作台前端（`@alt-review/web`）
 
 - **默认方案 3 + 可切方案 1 随文边注**：无常驻顶栏、拖折/双击空白折成 28px 边缘条、绑定的左/右可吸附刻度导航条 + 可展开/置顶 DSH 轨迹带；用户浅灰底色 + 局部聚焦标识；AI 建议层默认关闭零干扰，开启后使用柔和浅蓝卡片并全部采用就地轻浮条（零 `window.prompt()`）。
 - **长轨迹性能防雷**：首次加载与 `/annotations` 轻刷新分离、Turn/Block `React.memo`、折叠块按需挂载与超长 `tool_result` 头尾预览按需拉全文、CSS `content-visibility: auto`、纯 React `<mark>` 高亮。

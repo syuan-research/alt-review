@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { zstdCompressSync } from "node:zlib";
-import { WorkspaceStore } from "@tracecraft/core";
+import { WorkspaceStore } from "@alt-review/core";
 import { afterEach, describe, expect, it } from "vitest";
 import { buildTurnOutline, checkSourceUpdates, decodeSource, detectAdapter, importPathIntoStore } from "../index.js";
 
@@ -11,7 +11,7 @@ const fixtures = fileURLToPath(new URL("../../fixtures/", import.meta.url));
 const dirs: string[] = [];
 
 function tempDir(): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tracecraft-adapters-"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "alt-review-adapters-"));
   dirs.push(dir);
   return dir;
 }

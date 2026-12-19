@@ -20,7 +20,7 @@ importers:
 
   packages/adapters:
     dependencies:
-      '@tracecraft/core':
+      '@alt-review/core':
         specifier: workspace:*
         version: link:../core
       htmlparser2:
@@ -38,10 +38,10 @@ importers:
 
   packages/cli:
     dependencies:
-      '@tracecraft/adapters':
+      '@alt-review/adapters':
         specifier: workspace:*
         version: link:../adapters
-      '@tracecraft/core':
+      '@alt-review/core':
         specifier: workspace:*
         version: link:../core
     devDependencies:
@@ -66,10 +66,10 @@ importers:
 
   packages/desktop:
     dependencies:
-      '@tracecraft/cli':
+      '@alt-review/cli':
         specifier: workspace:*
         version: link:../cli
-      '@tracecraft/core':
+      '@alt-review/core':
         specifier: workspace:*
         version: link:../core
     devDependencies:
@@ -103,7 +103,7 @@ importers:
       '@tiptap/starter-kit':
         specifier: ^3.35.2
         version: 3.35.2
-      '@tracecraft/core':
+      '@alt-review/core':
         specifier: workspace:*
         version: link:../core
       marked:

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
-import type { Quotation, QuotationTarget, WorkbenchSourceDetailDto } from "@tracecraft/core";
-import { selectionTarget } from "@tracecraft/core/evidence";
+import type { Quotation, QuotationTarget, WorkbenchSourceDetailDto } from "@alt-review/core";
+import { selectionTarget } from "@alt-review/core/evidence";
 import { api } from "../api.js";
 import { RegionThumbnail } from "./EvidenceActions.js";
 import { SourceEvidence } from "./SourceEvidence.js";

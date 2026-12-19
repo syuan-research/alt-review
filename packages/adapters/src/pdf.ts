@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import { statSync } from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
-import type { NormalizedBlock, PdfPageLayoutV2, PdfItemRun, PdfLayoutV2, PdfCanonicalVersion } from "@tracecraft/core";
+import type { NormalizedBlock, PdfPageLayoutV2, PdfItemRun, PdfLayoutV2, PdfCanonicalVersion } from "@alt-review/core";
 import type { HarnessAdapter, AdapterDecodeResult } from "./index.js";
 import { documentAdapterName, documentBlock } from "./documents.js";
 
@@ -194,7 +194,7 @@ const textOptions = (version: PdfCanonicalVersion) => ({
 export function extractionFingerprint(version: PdfCanonicalVersion) {
   return {
     pdfjs_version: require("pdfjs-dist/package.json").version as string,
-    extractor_version: "tracecraft-pdf-2",
+    extractor_version: "alt-review-pdf-2",
     options_sha256: createHash("sha256").update(JSON.stringify(textOptions(version))).digest("hex"),
   };
 }

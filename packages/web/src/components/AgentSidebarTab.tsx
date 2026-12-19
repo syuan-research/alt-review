@@ -1129,7 +1129,7 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
       className={`agent-tab-shell${dropRefHover ? " is-drop-ref" : ""}`}
       data-testid="agent-sidebar-tab"
       onDragOver={(e) => {
-        if (!e.dataTransfer.types.includes("application/x-tracecraft-quotation")) return;
+        if (!e.dataTransfer.types.includes("application/x-alt-review-quotation")) return;
         e.preventDefault();
         e.dataTransfer.dropEffect = "copy";
         setDropRefHover(true);
@@ -1138,11 +1138,11 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropRefHover(false);
       }}
       onDrop={(e) => {
-        if (!e.dataTransfer.types.includes("application/x-tracecraft-quotation")) return;
+        if (!e.dataTransfer.types.includes("application/x-alt-review-quotation")) return;
         e.preventDefault();
         setDropRefHover(false);
         try {
-          const parsed = JSON.parse(e.dataTransfer.getData("application/x-tracecraft-quotation")) as {
+          const parsed = JSON.parse(e.dataTransfer.getData("application/x-alt-review-quotation")) as {
             source_id?: string;
             quotation_id?: string;
             turn_idx?: number;
@@ -1403,7 +1403,7 @@ export const AgentSidebarTab: React.FC<AgentSidebarTabProps> = ({
         {messages.length === 0 ? (
           <div style={{ fontSize: "var(--fs-xs)", color: "var(--text-3)", lineHeight: 1.6 }}>
             直接向本机 {selectedProvider === "alt-theory" ? "Alt Theory" : "Codex"} 提问当前轨迹、Codebook 或分析思路。
-            Agent 若通过 <code>tracecraft</code> CLI 写入建议，回合结束后将自动同步到 Staging。
+            Agent 若通过 <code>alt-review</code> CLI 写入建议，回合结束后将自动同步到 Staging。
           </div>
         ) : (
           messages.map((m, idx) => (

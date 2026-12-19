@@ -5,13 +5,13 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { WorkspaceStore, type NormalizedBlock } from "@tracecraft/core";
+import { WorkspaceStore, type NormalizedBlock } from "@alt-review/core";
 import { expect, it } from "vitest";
-import { createTracecraftServer } from "../server.js";
+import { createAltReviewServer } from "../server.js";
 
 const executable = fileURLToPath(new URL("../../dist/main.js", import.meta.url));
 const run = promisify(execFile);
-const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(onedrive|tracecraft_)/i.test(key)));
+const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(onedrive|alt_review_)/i.test(key)));
 
 function app(root: string) {
   const dataRoot = path.join(root, "data");
@@ -38,7 +38,7 @@ function codexFile(file: string, ...messages: string[]) {
 }
 
 it("uses the CLI for reviewed imports, trim, Memos, Key Cases, merge Undo and trash", async () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "tracecraft-wp-a-cli-"));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "alt-review-wp-a-cli-"));
   const { cli } = app(root);
   try {
     const file = path.join(root, "rollout.jsonl");
@@ -98,11 +98,11 @@ it("uses the CLI for reviewed imports, trim, Memos, Key Cases, merge Undo and tr
 }, 30000);
 
 it("exposes REST conflict details, in-place trim, Key Case approval and recoverable trash", async () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "tracecraft-wp-a-api-"));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "alt-review-wp-a-api-"));
   const { dataRoot, indexPath } = app(root);
   const store = new WorkspaceStore({ dataRoot, indexPath });
   await store.initProject("Study");
-  const server = createTracecraftServer(store);
+  const server = createAltReviewServer(store);
   try {
     await new Promise<void>((resolve, reject) => {
       server.once("error", reject);

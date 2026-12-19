@@ -20,7 +20,7 @@ function pdfjsOfflineAssetsPlugin(): Plugin {
   };
 
   return {
-    name: "tracecraft-pdfjs-offline-assets",
+    name: "alt-review-pdfjs-offline-assets",
     configureServer(server) {
       server.middlewares.use("/pdfjs", (req, res, next) => {
         const rawUrl = (req.url ?? "/").split("?")[0];

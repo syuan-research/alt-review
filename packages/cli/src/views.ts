@@ -1,7 +1,7 @@
 import {
   resolveQuotationEvidence, type NormalizedBlock, type QuotationTarget, type SourceDetailDto, type SourceBlockPreviewDto,
   type ReanchorResult, type TextSpanTarget, type WorkbenchSourceDetailDto, type WorkspaceStore,
-} from "@tracecraft/core";
+} from "@alt-review/core";
 import { InputError, projectSlug } from "./inputs.js";
 
 const TOOL_PREVIEW_HALF = 16 * 1024;

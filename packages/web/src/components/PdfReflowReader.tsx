@@ -6,9 +6,9 @@ import {
   selectionTarget,
   resolveQuotationEvidence,
   type CanonicalRange,
-} from "@tracecraft/core/evidence";
-import type { ComplexBlock, ReflowText } from "@tracecraft/core/pdf-reflow";
-import type { PdfRegionTarget, PdfBox } from "@tracecraft/core";
+} from "@alt-review/core/evidence";
+import type { ComplexBlock, ReflowText } from "@alt-review/core/pdf-reflow";
+import type { PdfRegionTarget, PdfBox } from "@alt-review/core";
 import { EvidenceContext, RegionImage, takeEvidence } from "./EvidenceActions.js";
 import type { PdfOriginalReaderProps } from "./PdfOriginalReader.js";
 
@@ -264,7 +264,7 @@ export function PdfReflowReader(props: Props) {
                     }
                   }}
                   onDragOver={(e) => {
-                    if (e.dataTransfer.types.includes("application/x-tracecraft-code")) {
+                    if (e.dataTransfer.types.includes("application/x-alt-review-code")) {
                       e.preventDefault();
                       e.stopPropagation();
                       e.dataTransfer.dropEffect = "copy";
@@ -273,7 +273,7 @@ export function PdfReflowReader(props: Props) {
                   }}
                   onDragLeave={(e) => e.currentTarget.classList.remove("drop-code-hover")}
                   onDrop={(e) => {
-                    const cid = e.dataTransfer.getData("application/x-tracecraft-code");
+                    const cid = e.dataTransfer.getData("application/x-alt-review-code");
                     if (!cid) return;
                     e.preventDefault();
                     e.stopPropagation();

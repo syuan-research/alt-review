@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import type { CodeNode } from "@tracecraft/core";
+import type { CodeNode } from "@alt-review/core";
 import { api } from "../api.js";
 
 interface ExportHtmlModalProps {
@@ -52,7 +52,7 @@ export const ExportHtmlModal: React.FC<ExportHtmlModalProps> = ({
       const res = await fetch(buildUrl());
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const html = await res.text();
-      const filename = `${projectSlug}-tracecraft.html`;
+      const filename = `${projectSlug}-alt-review.html`;
       const blob = new Blob([html], { type: "text/html;charset=utf-8" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");

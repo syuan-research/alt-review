@@ -1,4 +1,4 @@
-import { targetState } from "@tracecraft/core/evidence";
+import { targetState } from "@alt-review/core/evidence";
 import type {
   AnalyticalMemo,
   BinaryVerdict,
@@ -56,7 +56,7 @@ import type {
   ImportQdcOptions,
   QdcImportReport,
   QdpxExportReport,
-} from "@tracecraft/core";
+} from "@alt-review/core";
 
 export type ImportConflictCode =
   | "REVIEWED_APPEND_CONFIRM"
@@ -231,7 +231,7 @@ export const api = {
   readingRounds(slug: string, change?: { name: string } | {
     round_id: string; source_id: string; status: "read" | "skip" | "later" | "clear"
   }) {
-    return request<import("@tracecraft/core").ReadingRound[]>(`/api/projects/${enc(slug)}/reading-rounds`,
+    return request<import("@alt-review/core").ReadingRound[]>(`/api/projects/${enc(slug)}/reading-rounds`,
       change ? { method: "POST", body: JSON.stringify(change) } : undefined);
   },
   // Global routes
