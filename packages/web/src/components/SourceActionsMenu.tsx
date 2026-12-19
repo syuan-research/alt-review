@@ -1,5 +1,5 @@
 import { useI18n } from "../i18n/index.js";
-import React, { useEffect, useRef } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import type { CodeLabelDisplayMode } from "./MarkdownText.js";
 import { RoundPanelContent, type ReadingRoundsModel } from "./ReadingRounds.js";
 
@@ -70,14 +70,43 @@ export const SourceActionsMenu: React.FC<SourceActionsMenuProps> = ({
 }: SourceActionsMenuProps) => {
   const { t: __t } = useI18n();
   const detailsRef = useRef<HTMLDetailsElement | null>(null);
-  const close = () => {
+  const [panelStyle, setPanelStyle] = useState<React.CSSProperties | undefined>(undefined);
+  const close = useCallback(() => {
     if (detailsRef.current) detailsRef.current.open = false;
-  };
+  }, []);
+  const updatePanelPos = useCallback(() => {
+    const el = detailsRef.current;
+    if (!el?.open) return;
+    const rect = el.getBoundingClientRect();
+    const panelW = Math.min(272, window.innerWidth - 16);
+    const left = Math.max(8, Math.min(window.innerWidth - panelW - 8, rect.right - panelW));
+    const spaceBelow = window.innerHeight - rect.bottom - 12;
+    const spaceAbove = rect.top - 12;
+    if (spaceBelow < 220 && spaceAbove > spaceBelow) {
+      setPanelStyle({
+        left,
+        bottom: window.innerHeight - rect.top + 4,
+        top: "auto",
+        maxHeight: Math.min(540, Math.max(160, spaceAbove)),
+      });
+    } else {
+      setPanelStyle({
+        left,
+        top: rect.bottom + 4,
+        bottom: "auto",
+        maxHeight: Math.min(540, Math.max(160, spaceBelow)),
+      });
+    }
+  }, []);
   const roundMarked = reading.rounds.some((r) => Boolean(r.files[sourceId]));
   const wholeLabel = isDocument || isPdf ? __t("k1289") : __t("k1290");
   const hasDisplaySection =
     (showScanMargin && Boolean(onToggleScanMargin)) ||
     (showCodeLabelMode && Boolean(onCycleCodeLabelMode));
+
+  useEffect(() => {
+    close();
+  }, [sourceId, pdfViewMode, close]);
 
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
@@ -87,16 +116,28 @@ export const SourceActionsMenu: React.FC<SourceActionsMenuProps> = ({
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape" && detailsRef.current?.open) close();
     };
+    const onViewportChange = () => {
+      if (detailsRef.current?.open) updatePanelPos();
+    };
     document.addEventListener("mousedown", onDown);
     document.addEventListener("keydown", onKey);
+    window.addEventListener("resize", onViewportChange);
     return () => {
       document.removeEventListener("mousedown", onDown);
       document.removeEventListener("keydown", onKey);
+      window.removeEventListener("resize", onViewportChange);
     };
-  }, []);
+  }, [close, updatePanelPos]);
 
   return (
-    <details className="source-actions-menu" ref={detailsRef} onClick={(e) => e.stopPropagation()}>
+    <details
+      className="source-actions-menu"
+      ref={detailsRef}
+      onClick={(e) => e.stopPropagation()}
+      onToggle={() => {
+        if (detailsRef.current?.open) updatePanelPos();
+      }}
+    >
       <summary
         className="source-actions-btn"
         data-testid="source-actions-btn"
@@ -106,7 +147,7 @@ export const SourceActionsMenu: React.FC<SourceActionsMenuProps> = ({
         <span aria-hidden="true">⋯</span>
         {roundMarked && <span className="sa-dot" title={__t("k1327")} aria-hidden="true" />}
       </summary>
-      <div className="source-actions-panel">
+      <div className="source-actions-panel" style={panelStyle}>
         <div className="sa-section">
           <div className="sa-section-label">{__t("k1014")}</div>
           <RoundPanelContent model={reading} file={sourceId} />

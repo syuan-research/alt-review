@@ -5167,12 +5167,10 @@ mark.pending-highlight {
 }
 
 .source-actions-panel {
-  position: absolute;
-  right: 0;
-  top: calc(100% + 2px);
+  position: fixed;
   width: 272px;
-  max-width: min(272px, calc(100vw - 24px));
-  max-height: min(540px, calc(100vh - 70px));
+  max-width: min(272px, calc(100vw - 16px));
+  max-height: min(540px, calc(100vh - 24px));
   overflow-y: auto;
   padding: 6px;
   display: flex;
@@ -5181,7 +5179,7 @@ mark.pending-highlight {
   background: var(--surface);
   border: 1px solid var(--hairline);
   box-shadow: var(--shadow-pop);
-  z-index: 95;
+  z-index: 120;
 }
 
 .sa-section {

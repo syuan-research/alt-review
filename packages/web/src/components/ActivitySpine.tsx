@@ -149,6 +149,12 @@ export const ActivitySpine: React.FC<ActivitySpineProps> = React.memo(({
     setShowNewProj(false);
   };
 
+  const closeAllMenus = () => {
+    setProjectOpen(false);
+    setMiscOpen(false);
+    setShowNewProj(false);
+  };
+
   const handleCreateProject = async (e: React.FormEvent) => {
     e.preventDefault();
     const name = newProjName.trim();
@@ -201,7 +207,10 @@ export const ActivitySpine: React.FC<ActivitySpineProps> = React.memo(({
           className={`spine-btn${centerMode === "reader" || centerMode === "code" ? " active" : ""}`}
           data-testid="mode-reader-btn"
           disabled={!hasProject}
-          onClick={onSelectReader}
+          onClick={() => {
+            closeAllMenus();
+            onSelectReader();
+          }}
           title={__t("k0126")}
           aria-label={__t("k0126")}
         >
@@ -212,7 +221,10 @@ export const ActivitySpine: React.FC<ActivitySpineProps> = React.memo(({
           className={`spine-btn${centerMode === "dual" ? " active" : ""}`}
           data-testid="mode-dual-btn"
           disabled={!hasProject}
-          onClick={onSelectDual}
+          onClick={() => {
+            closeAllMenus();
+            onSelectDual();
+          }}
           title={__t("k0127")}
           aria-label={__t("k0128")}
         >
@@ -224,7 +236,10 @@ export const ActivitySpine: React.FC<ActivitySpineProps> = React.memo(({
           className={`spine-btn${centerMode === "sheet" ? " active" : ""}`}
           data-testid="mode-sheet-btn"
           disabled={!hasProject}
-          onClick={onSelectSheet}
+          onClick={() => {
+            closeAllMenus();
+            onSelectSheet();
+          }}
           title={__t("k0129")}
           aria-label={__t("k0130")}
         >
@@ -235,7 +250,10 @@ export const ActivitySpine: React.FC<ActivitySpineProps> = React.memo(({
           className={`spine-btn${centerMode === "organize" ? " active" : ""}`}
           data-testid="mode-organize-btn"
           disabled={!hasProject}
-          onClick={onSelectOrganize}
+          onClick={() => {
+            closeAllMenus();
+            onSelectOrganize();
+          }}
           title={__t("k0132")}
           aria-label={__t("k0133")}
         >
@@ -246,7 +264,10 @@ export const ActivitySpine: React.FC<ActivitySpineProps> = React.memo(({
           className={`spine-btn${centerMode === "memo" ? " active" : ""}`}
           data-testid="mode-memo-btn"
           disabled={!hasProject}
-          onClick={onSelectMemo}
+          onClick={() => {
+            closeAllMenus();
+            onSelectMemo();
+          }}
           title={__t("k0131")}
           aria-label="Memo"
         >
@@ -260,7 +281,10 @@ export const ActivitySpine: React.FC<ActivitySpineProps> = React.memo(({
           type="button"
           className="spine-btn"
           data-testid="open-search-btn"
-          onClick={onOpenSearch}
+          onClick={() => {
+            closeAllMenus();
+            onOpenSearch();
+          }}
           title={__t("k0134")}
           aria-label={__t("k0134")}
         >
@@ -287,7 +311,10 @@ export const ActivitySpine: React.FC<ActivitySpineProps> = React.memo(({
           type="button"
           className="spine-btn spine-lang-btn"
           data-testid="spine-lang-btn"
-          onClick={() => setLocale(locale === "zh" ? "en" : "zh")}
+          onClick={() => {
+            closeAllMenus();
+            setLocale(locale === "zh" ? "en" : "zh");
+          }}
           title={__t("k1329")}
           aria-label={__t("k1329")}
         >
@@ -297,7 +324,10 @@ export const ActivitySpine: React.FC<ActivitySpineProps> = React.memo(({
           type="button"
           className="spine-btn spine-help-btn"
           data-testid="shortcuts-help-btn"
-          onClick={onOpenHelp}
+          onClick={() => {
+            closeAllMenus();
+            onOpenHelp();
+          }}
           title={__t("k0139")}
           aria-label={__t("k0139")}
         >

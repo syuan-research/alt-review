@@ -155,6 +155,10 @@ export const App: React.FC = () => {
       setPendingSelection(null);
       setHighlightAction(null);
       setCodePicker(null);
+      setSnapshotPopRect(null);
+      setOverlapPop(null);
+      setDismissPop(null);
+      setStageCodePop(null);
       setCenterMode((prev) => {
         if (next === "organize" && prev !== "organize") {
           prevRailsBeforeOrganizeRef.current = { left1: left1Folded, left2: left2Folded };
@@ -2551,7 +2555,16 @@ export const App: React.FC = () => {
         return;
       }
       if (isTyping || e.ctrlKey || e.metaKey || e.altKey) return;
-      if (centerMode === "sheet" && e.key === "u" && !codePicker) {
+      if (
+        (centerMode === "sheet" || centerMode === "organize" || centerMode === "code") &&
+        e.key === "u" &&
+        !codePicker &&
+        !trashOpen &&
+        !importDialogOpen &&
+        !searchOpen &&
+        !helpOpen &&
+        !workingDocOpen
+      ) {
         e.preventDefault();
         void handleUndo();
         return;
