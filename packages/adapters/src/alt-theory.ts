@@ -35,6 +35,11 @@ function findHistory(root: string, manifest: OpenFields): string | undefined {
     .sort((a, b) => b.mtime - a.mtime || b.file.localeCompare(a.file))[0]?.file;
 }
 
+/** The history file `decode` reads for this session folder: the one its manifest names, else the newest. */
+export function altTheoryHistoryFile(root: string): string | undefined {
+  return findHistory(root, readJson(path.join(root, "records", "assembly-manifest.json")));
+}
+
 function sidecarRows(recordsDir: string, filename: string): OpenFields[] {
   const file = path.join(recordsDir, filename);
   return fs.existsSync(file) ? readRows(file).map((row) => row.value) : [];
@@ -296,6 +301,7 @@ function decodeMarks(doc: OpenFields, blocks: NormalizedBlock[]): AdapterDecodeR
     if (mark.flagged === true) markFields.flagged = true;
     marks.push({
       origin_mark_id: str(mark.id) ?? `mk_${digest}`,
+      turn_idx: block.turn_idx,
       target: { kind: "text_span", block_id: block.block_id, exact, prefix, suffix },
       tags: array(mark.tags).flatMap((tag) => str(tag) ?? []), memo: str(mark.note) ?? "",
       ...(Object.keys(markFields).length ? { fields: markFields } : {}),
@@ -310,6 +316,7 @@ function decodeMarks(doc: OpenFields, blocks: NormalizedBlock[]): AdapterDecodeR
     if (mark.flagged === true) bmFields.flagged = true;
     marks.push({
       origin_mark_id: `bookmark:${row}`,
+      turn_idx: target.turn_idx,
       target: { kind: "block_range", start_block_id: target.block_id, end_block_id: target.block_id },
       tags: array(mark.tags).flatMap((tag) => str(tag) ?? []), memo: str(mark.note) ?? "",
       ...(Object.keys(bmFields).length ? { fields: bmFields } : {}),
@@ -335,8 +342,12 @@ export const altTheory: HarnessAdapter = {
     const imported = fs.existsSync(importFile);
     const source = imported ? readJson(importFile) : {};
     const file = root === inputPath ? findHistory(root, manifest) : inputPath;
-    if (!file) throw new Error(`Alt Theory history not found: ${inputPath}`);
-    const entries = readRows(file).map((row): Entry => {
+    // Alt Theory creates the session folder before its first message. Until a history file exists the
+    // session is empty, not broken; a folder without `history/` is not a session at all.
+    if (!file && !fs.statSync(path.join(root, "history"), { throwIfNoEntry: false })?.isDirectory()) {
+      throw new Error(`Alt Theory history not found: ${inputPath}`);
+    }
+    const entries = (file ? readRows(file) : []).map((row): Entry => {
       const entryId = str(row.value.id);
       return {
         ...row, id: entryId ?? `line-${contentId(row)}`, parent: str(row.value.parentId),
@@ -357,6 +368,7 @@ export const altTheory: HarnessAdapter = {
       primary_model: blocks.findLast((block) => block.role === "assistant" && block.model)?.model ?? settings(manifest).model ?? null,
       lineage: parent || origin ? { parent_session_id: parent ?? null, origin: origin ?? null } : undefined,
       blocks, imported_marks: decodeMarks(readJson(path.join(records, "marks.json")), blocks),
+      ...(file ? {} : { warnings: ["Alt Theory session has no history JSONL entries yet"] }),
     };
   },
 };

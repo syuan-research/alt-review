@@ -8,6 +8,12 @@ export function rolloutBytes(file: string): Buffer {
   return /\.zst$/i.test(file) ? zstdDecompressSync(bytes) : bytes;
 }
 
+/** Both ids in `rollout-<timestamp>-<thread>[_<rollout>].jsonl`; an ordinary rollout repeats its thread id. */
+export function rolloutIds(file: string): { thread: string; rollout: string } | undefined {
+  const match = /-([a-f0-9-]{36})(?:_([a-f0-9-]{36}))?\.jsonl(?:\.zst)?$/i.exec(path.basename(file));
+  return match ? { thread: match[1].toLowerCase(), rollout: (match[2] ?? match[1]).toLowerCase() } : undefined;
+}
+
 function rolloutPaths(input: string): Map<string, string> {
   const local = path.dirname(input);
   let dir = local;
@@ -22,8 +28,7 @@ function rolloutPaths(input: string): Map<string, string> {
     if (!fs.existsSync(root)) continue;
     for (const entry of fs.readdirSync(root, { recursive: true, withFileTypes: true })) {
       if (!entry.isFile()) continue;
-      const match = /-([a-f0-9-]{36})(?:_([a-f0-9-]{36}))?\.jsonl(?:\.zst)?$/i.exec(entry.name);
-      const id = (match?.[2] ?? match?.[1])?.toLowerCase();
+      const id = rolloutIds(entry.name)?.rollout;
       const file = path.join(entry.parentPath, entry.name);
       if (id && (!paths.has(id) || (/\.zst$/i.test(paths.get(id)!) && !/\.zst$/i.test(file)))) {
         paths.set(id, file);

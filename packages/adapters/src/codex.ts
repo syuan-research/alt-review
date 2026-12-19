@@ -19,6 +19,27 @@ const eventTypes = new Set([
 ]);
 const rawEventTypes = new Set(["user_message", "agent_message", "agent_reasoning", "item_completed"]);
 
+// Context Codex files under the `user` role. The user typed none of it.
+const contextBlocks: RegExp[] = [
+  ["<recommended_plugins>", "</recommended_plugins>"],
+  ["<environment_context>", "</environment_context>"],
+  ["<permissions instructions>", "</permissions instructions>"],
+  ["# AGENTS.md instructions", "</INSTRUCTIONS>"],
+  ["<AGENTS.md", "</INSTRUCTIONS>"],
+  ["<INSTRUCTIONS>", "</INSTRUCTIONS>"],
+  ["<user_instructions>", "</user_instructions>"],
+].map(([open, close]) => {
+  const literal = (marker: string) => marker.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  // A block is whole lines from its opening marker to its closing one. A marker the user merely
+  // mentions, or that is never closed, is not a block and stays the user's own words.
+  return new RegExp(`^[ \\t]*${literal(open)}[\\s\\S]*?${literal(close)}[ \\t]*(?:\\r?\\n)?`, "gm");
+});
+
+/** `message` without the injected context blocks: empty when it carries no words of the user's own. */
+export function codexUserText(message: string): string {
+  return contextBlocks.reduce((rest, block) => rest.replace(block, ""), message).trim();
+}
+
 function readableReasoning(item: OpenFields): string | undefined {
   for (const value of [item.content, item.summary, item.thinking, item.text]) {
     const pieces: unknown[] = Array.isArray(value) ? value : [value];
@@ -126,7 +147,15 @@ export const codex: HarnessAdapter = {
         thinking_level: str(item.thinking_level) ?? thinkingLevel ?? null,
       };
       if (type === "message") {
-        emitMessage(blocks, row, { ...item, model: provenance.model, thinking_level: provenance.thinking_level }, id);
+        const content = text(item.content);
+        // Codex files injected context under the `user` role. Keep it out of the conversation, not out of the record.
+        if (item.role === "user" && content.trim() && !codexUserText(content)) {
+          blocks.add({
+            ...provenance, block_id: id, kind: "meta", role: "system", meta_kind: "codex_context", content,
+          });
+        } else {
+          emitMessage(blocks, row, { ...item, model: provenance.model, thinking_level: provenance.thinking_level }, id);
+        }
       } else if (type === "reasoning" || type === "thinking") {
         const thinking = readableReasoning(item);
         if (thinking) {

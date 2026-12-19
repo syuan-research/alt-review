@@ -9,7 +9,9 @@ import { decodeSource } from "./index.js";
 
 async function search(options: LocalSessionSearchOptions): Promise<LocalSessionSearchHit[]> {
   const query = options.query.trim().toLowerCase();
-  const limit = Math.min(200, options.limit ?? 25);
+  const limit = Math.min(1000, options.limit ?? 25);
+  const kinds = options.blockKinds && new Set(options.blockKinds);
+  const roles = options.roles && new Set(options.roles);
   const excluded = discoveryExclusionPredicate(options.excluded ?? { native: [], paths: [] });
   const cwd = options.cwd ? localPathKey(options.cwd) : null;
   const index = options.indexPath ? new LocalSqliteIndex(options.indexPath) : undefined;
@@ -29,10 +31,12 @@ async function search(options: LocalSessionSearchOptions): Promise<LocalSessionS
         continue;
       }
       for (const block of decoded.blocks) {
+        if (kinds && !kinds.has(block.kind)) continue;
+        if (roles && !roles.has(block.role)) continue;
         const position = block.content.toLowerCase().indexOf(query);
         if (position < 0) continue;
         const start = Math.max(0, position - 45);
-        hits.push({ ...session, match: {
+        hits.push({ ...session, block_kind: block.kind, block_role: block.role, match: {
           block_id: block.block_id, turn_idx: block.turn_idx,
           snippet: block.content.slice(start, Math.max(start + 160, position + query.length)).replace(/\s+/g, " "),
         } });
