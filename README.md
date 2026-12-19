@@ -40,6 +40,8 @@ Alt Review is shaped around recurring bottlenecks in close review and qualitativ
 - **Analytical memos.** Write short notes on a quotation, a code, or a standalone memo. Memos are Markdown files that link back to the quotations they discuss; links stay visible when a source is moved to Trash or removed, and the memo workspace supports both rich-text editing and Markdown source editing.
 - **Reading rounds and snapshots.** You can name each reading round to record which material you have reviewed, deferred, or skipped without changing coding state. Snapshots save annotations, memos, and Key Cases so you can compare versions, restore an earlier state, or copy selected items into another project; restores and imports take a safety backup first.
 
+![Code Organizer canvas](docs/assets/readme/code-tree-and-sheet.png)
+
 ### Local agents and command line
 
 - **Agent side panel.** The desktop app connects to local Alt Theory and Codex conversations in a side panel. You can attach the selected source, message, or quotation as evidence for a message. Conversation history and model access stay with the provider under its own settings and approvals, while the agent can use the Alt Review command line to read and propose changes.
@@ -52,7 +54,7 @@ Alt Review is shaped around recurring bottlenecks in close review and qualitativ
 - **REFI-QDA interchange.** Import and export codebooks as REFI-QDA `.qdc` files, with a dry-run preview before import and identifier-based deduplication. Export a project as a REFI-QDA `.qdpx` project package, including marked PDF regions.
 - **Offline HTML export.** Export a project or a code selection as one self-contained HTML file with code and source filters, links between quotations and memos, and collapsible thinking and tool-call blocks from agent conversations. The file opens in a browser without a server or network connection.
 
-![Cross-source analysis sheet and memos](docs/assets/readme/organize-and-memo.png)
+![Cross-source Analysis Sheet](docs/assets/readme/organize-and-memo.png)
 
 ## Scope and boundaries
 
