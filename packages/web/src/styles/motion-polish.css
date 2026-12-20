@@ -1,0 +1,344 @@
+/*
+ * Alt Review — Theme-Agnostic Motion & Micro-Interaction Layer (WP-4b Preview)
+ *
+ * Design principles:
+ * - 100% palette-agnostic: inherits existing CSS tokens (--surface, --panel, --hover,
+ *   --hairline, --hairline-soft, --ink, --text-2, --steel) so future theme swaps work seamlessly.
+ * - Performance iron rules:
+ *   * NEVER apply global `button { transition: ... }` on dense lists, rails, or tick bars.
+ *   * Animate only compositor-friendly `transform` and `opacity` (plus indicator width).
+ *   * Full `prefers-reduced-motion: reduce` support.
+ */
+
+:root {
+  --ease-out-quart: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in-quad: cubic-bezier(0.4, 0, 1, 1);
+  --motion-fast: 150ms;
+  --motion-base: 200ms;
+  --motion-focus: 920ms;
+  --focus-ring-neutral: rgba(89, 87, 82, 0.36);
+  --focus-wash-neutral: rgba(89, 87, 82, 0.055);
+}
+
+@supports (color: color-mix(in srgb, black 50%, transparent)) {
+  :root {
+    --focus-ring-neutral: color-mix(in srgb, var(--text-2) 38%, transparent);
+    --focus-wash-neutral: color-mix(in srgb, var(--text-2) 6%, transparent);
+  }
+}
+
+/* ==================== 1. ACTIVITY SPINE: SINGLE SHARED SLIDING HOVER PILL ==================== */
+
+.activity-spine {
+  isolation: isolate;
+}
+
+.spine-hover-pill {
+  position: absolute;
+  left: 5px;
+  top: 0;
+  width: 34px;
+  height: 32px;
+  border-radius: 4px;
+  background: var(--hover);
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0;
+  transform: translate3d(0, 0, 0);
+  transition:
+    transform 180ms var(--ease-out-quart),
+    height 180ms var(--ease-out-quart),
+    opacity 130ms ease-out;
+  will-change: transform, opacity;
+}
+
+.spine-hover-pill.visible {
+  opacity: 1;
+}
+
+.activity-spine .spine-group {
+  position: relative;
+  z-index: 1;
+}
+
+.activity-spine .spine-btn {
+  border-radius: 4px;
+  transition: color var(--motion-fast) var(--ease-out-quart), transform 110ms var(--ease-out-quart);
+}
+
+/* Suppress static hover background when shared sliding pill is active */
+.activity-spine.has-hover-pill .spine-btn:hover:not(:disabled):not(.active) {
+  background: transparent;
+}
+
+.activity-spine .spine-btn:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+.activity-spine .spine-btn.active {
+  border-radius: 4px;
+}
+
+.activity-spine .spine-btn.active::before {
+  border-radius: 0 2px 2px 0;
+  animation: ar-spine-bar-in 190ms var(--ease-out-quart) both;
+}
+
+@keyframes ar-spine-bar-in {
+  from {
+    opacity: 0;
+    transform: scaleY(0.35);
+  }
+  to {
+    opacity: 1;
+    transform: scaleY(1);
+  }
+}
+
+/* ==================== 2. SLIDING ACTIVE PILL: RIGHT RAIL TABS & PDF MODE SEG ==================== */
+
+.right-tabs.has-sliding-pill {
+  position: relative;
+  isolation: isolate;
+}
+
+.right-tabs.has-sliding-pill .r-tab {
+  position: relative;
+  z-index: 1;
+  border-radius: 4px;
+  transition: color var(--motion-fast) var(--ease-out-quart);
+}
+
+.right-tabs.has-sliding-pill .r-tab.active {
+  background: transparent;
+  box-shadow: none;
+}
+
+.right-tabs-pill {
+  position: absolute;
+  top: 6px;
+  left: 0;
+  height: 25px;
+  border-radius: 4px;
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0;
+  transform: translate3d(0, 0, 0);
+  transition:
+    transform var(--motion-base) var(--ease-out-quart),
+    width var(--motion-base) var(--ease-out-quart),
+    opacity 120ms ease-out;
+  will-change: transform, width;
+}
+
+.right-tabs-pill.ready {
+  opacity: 1;
+}
+
+.pdf-mode-seg.has-sliding-pill {
+  position: relative;
+  border-radius: 4px;
+  border-color: var(--hairline-soft);
+  isolation: isolate;
+}
+
+.pdf-mode-seg.has-sliding-pill .pdf-slim-btn {
+  position: relative;
+  z-index: 1;
+  border-radius: 3px;
+  transition: color var(--motion-fast) var(--ease-out-quart);
+}
+
+.pdf-mode-seg.has-sliding-pill .pdf-slim-btn.active {
+  background: transparent;
+}
+
+.pdf-mode-pill {
+  position: absolute;
+  top: 1px;
+  left: 0;
+  height: 22px;
+  border-radius: 3px;
+  background: var(--panel);
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0;
+  transform: translate3d(0, 0, 0);
+  transition:
+    transform var(--motion-base) var(--ease-out-quart),
+    width var(--motion-base) var(--ease-out-quart),
+    opacity 120ms ease-out;
+  will-change: transform, width;
+}
+
+.pdf-mode-pill.ready {
+  opacity: 1;
+}
+
+/* ==================== 3. CALIBRATED NEUTRAL CROSS-PANE JUMP FOCUS ==================== */
+/* Calibrated per user feedback: thinner 1px muted neutral grey instead of thick deep blue */
+
+@keyframes tc-jump-pulse {
+  0% {
+    outline: 1px solid var(--focus-ring-neutral);
+    outline-offset: 2px;
+    box-shadow: 0 0 0 3px var(--focus-wash-neutral);
+  }
+  55% {
+    outline: 1px solid var(--focus-ring-neutral);
+    outline-offset: 2px;
+    box-shadow: 0 0 0 1px var(--focus-wash-neutral);
+  }
+  100% {
+    outline: 1px solid transparent;
+    outline-offset: 2px;
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+.span-hl.jump-flash {
+  border-radius: 2px;
+  animation: tc-jump-pulse var(--motion-focus) var(--ease-out-quart);
+}
+
+/* ==================== 4. UNIFIED POPOVER, MENU, MODAL & TOAST ENTRANCE ==================== */
+
+@keyframes ar-pop-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -4px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes ar-pop-right-in {
+  from {
+    opacity: 0;
+    transform: translate3d(-4px, 0, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes ar-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes ar-modal-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(0.988);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes ar-toast-in {
+  from {
+    opacity: 0;
+    transform: translate3d(-50%, 6px, 0) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(-50%, 0, 0) scale(1);
+  }
+}
+
+.spine-menu {
+  border-radius: 6px;
+  border-color: var(--hairline-soft);
+  transform-origin: left center;
+  animation: ar-pop-right-in 175ms var(--ease-out-quart) both;
+}
+
+.anchored-pop,
+.dropdown-menu,
+.ctx-menu,
+.org-drop-popover,
+.agent-ctx-menu {
+  border-radius: 6px;
+  border-color: var(--hairline-soft);
+  transform-origin: top center;
+  animation: ar-pop-in 175ms var(--ease-out-quart) both;
+}
+
+.source-actions-menu[open] > .dropdown-menu {
+  animation: ar-pop-in 175ms var(--ease-out-quart) both;
+}
+
+.modal-bg {
+  animation: ar-fade-in 160ms ease-out both;
+}
+
+.modal-card {
+  border-radius: 7px;
+  border-color: var(--hairline-soft);
+  animation: ar-modal-in 210ms var(--ease-out-quart) both;
+}
+
+.toast {
+  border-radius: 5px;
+  animation: ar-toast-in 190ms var(--ease-out-quart) both;
+}
+
+/* ==================== 5. RESTRAINED DISCLOSURE & RIGHT-PANE CONTENT REVEAL ==================== */
+
+.folded-body,
+.thinking-body,
+.tool-body {
+  animation: ar-fade-in 170ms var(--ease-out-quart) both;
+}
+
+.pdf-collapsed-chip {
+  transition: background-color var(--motion-fast) var(--ease-out-quart), transform 120ms var(--ease-out-quart);
+}
+
+.pdf-collapsed-chip:active {
+  transform: scale(0.97);
+}
+
+/* ==================== ACCESSIBILITY: REDUCED MOTION ==================== */
+
+@media (prefers-reduced-motion: reduce) {
+  .spine-hover-pill,
+  .right-tabs-pill,
+  .pdf-mode-pill,
+  .activity-spine .spine-btn,
+  .right-tabs.has-sliding-pill .r-tab,
+  .pdf-mode-seg.has-sliding-pill .pdf-slim-btn,
+  .pdf-collapsed-chip {
+    transition: none !important;
+  }
+
+  .activity-spine .spine-btn.active::before,
+  .span-hl.jump-flash,
+  .spine-menu,
+  .anchored-pop,
+  .dropdown-menu,
+  .ctx-menu,
+  .org-drop-popover,
+  .agent-ctx-menu,
+  .source-actions-menu[open] > .dropdown-menu,
+  .modal-bg,
+  .modal-card,
+  .toast,
+  .folded-body,
+  .thinking-body,
+  .tool-body {
+    animation: none !important;
+  }
+}

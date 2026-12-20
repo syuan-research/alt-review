@@ -328,6 +328,29 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
       setAllCodeFilter("");
     }, [activeSourceId]);
 
+    const tabsRef = React.useRef<HTMLDivElement | null>(null);
+    const tabPillRef = React.useRef<HTMLSpanElement | null>(null);
+
+    React.useLayoutEffect(() => {
+      const wrap = tabsRef.current;
+      const pill = tabPillRef.current;
+      if (!wrap || !pill || folded) return;
+      const syncPill = () => {
+        const activeBtn = wrap.querySelector<HTMLButtonElement>(".r-tab.active");
+        if (!activeBtn) {
+          pill.classList.remove("ready");
+          return;
+        }
+        pill.style.transform = `translate3d(${activeBtn.offsetLeft}px, 0, 0)`;
+        pill.style.width = `${activeBtn.offsetWidth}px`;
+        pill.classList.add("ready");
+      };
+      syncPill();
+      const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(syncPill) : null;
+      ro?.observe(wrap);
+      return () => ro?.disconnect();
+    }, [activeTab, showCriteriaTab, aiEnabled, pendingStaging.length, folded, width]);
+
     // Detect horizontal overflow on the 1-line code filter strip (Alt Theory MarksPanel pattern)
     React.useLayoutEffect(() => {
       const el = tagScrollRef.current;
@@ -353,7 +376,8 @@ export const RightRail: React.FC<RightRailProps> = React.memo(
         foldLabel={__t("k1021")}
         testId="right-col"
       >
-        <div className="right-tabs" role="tablist">
+        <div className="right-tabs has-sliding-pill" ref={tabsRef} role="tablist">
+          <span className="right-tabs-pill" ref={tabPillRef} aria-hidden="true" />
           <button
             type="button"
             role="tab"

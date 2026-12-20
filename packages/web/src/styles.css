@@ -282,8 +282,16 @@ button:disabled {
   display: flex;
   align-items: center;
   gap: 5px;
+  flex: 1 1 auto;
   min-width: 0;
+  overflow: hidden;
   white-space: nowrap;
+}
+
+.mod-head-l > span:not(.mod-cnt) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .mod-cnt {
@@ -291,6 +299,7 @@ button:disabled {
   font-size: var(--fs-xs);
   font-weight: 400;
   color: var(--text-3);
+  flex-shrink: 0;
 }
 
 .mod-ops {
@@ -4875,7 +4884,7 @@ mark.pending-highlight {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: 6px;
   padding: 7px 0;
   background: var(--panel-soft);
@@ -4891,6 +4900,10 @@ mark.pending-highlight {
   flex-direction: column;
   align-items: center;
   gap: 3px;
+}
+
+.spine-bottom {
+  margin-top: auto;
 }
 
 .spine-btn {

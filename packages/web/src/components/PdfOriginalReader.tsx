@@ -1114,34 +1114,67 @@ export const PdfOriginalReader: React.FC<PdfOriginalReaderProps> = ({
     }
   }, [layout, fitWidthApplied, applyFitWidth]);
 
-  // Observe visible pages inside scroll container
+  // Observe visible pages inside scroll container:
+  // 1) Prefetch observer (320px margin) keeps adjacent pages mounted smoothly.
+  // 2) Viewport observer (0px margin, intersectionRatio) keeps PdfSlimBar page number accurate.
   useEffect(() => {
     const root = scrollRef.current;
     if (!root || !layout || layout.pages.length === 0) return;
 
-    const visibleSet = new Set<number>();
-    const io = new IntersectionObserver(
+    const prefetchSet = new Set<number>();
+    const prefetchIo = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
           const num = Number((entry.target as HTMLElement).dataset.pdfPage);
           if (!Number.isFinite(num)) continue;
-          if (entry.isIntersecting) visibleSet.add(num);
-          else visibleSet.delete(num);
+          if (entry.isIntersecting) prefetchSet.add(num);
+          else prefetchSet.delete(num);
         }
-        if (visibleSet.size > 0) {
-          const sorted = Array.from(visibleSet).sort((a, b) => a - b);
-          setVisiblePages(new Set(sorted));
-          setCurrentPage(sorted[0]);
-          onFocusPage(sorted[0]);
+        if (prefetchSet.size > 0) {
+          setVisiblePages(new Set(Array.from(prefetchSet).sort((a, b) => a - b)));
         }
       },
       { root, rootMargin: "320px 0px 320px 0px", threshold: 0.01 },
     );
 
+    const ratioMap = new Map<number, number>();
+    const activeIo = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          const num = Number((entry.target as HTMLElement).dataset.pdfPage);
+          if (!Number.isFinite(num)) continue;
+          if (entry.isIntersecting && entry.intersectionRatio > 0) {
+            ratioMap.set(num, entry.intersectionRatio);
+          } else {
+            ratioMap.delete(num);
+          }
+        }
+        if (ratioMap.size > 0) {
+          let bestPage = -1;
+          let bestRatio = -1;
+          for (const [num, ratio] of ratioMap.entries()) {
+            if (ratio > bestRatio + 0.01 || (Math.abs(ratio - bestRatio) <= 0.01 && (bestPage === -1 || num < bestPage))) {
+              bestRatio = ratio;
+              bestPage = num;
+            }
+          }
+          if (bestPage > 0) {
+            setCurrentPage(bestPage);
+            onFocusPage(bestPage);
+          }
+        }
+      },
+      { root, rootMargin: "0px", threshold: [0, 0.15, 0.35, 0.55, 0.75, 1] },
+    );
+
     for (const el of pageElsRef.current.values()) {
-      io.observe(el);
+      prefetchIo.observe(el);
+      activeIo.observe(el);
     }
-    return () => io.disconnect();
+    return () => {
+      prefetchIo.disconnect();
+      activeIo.disconnect();
+    };
   }, [layout, scale, onFocusPage]);
 
   // Pixel-budget mounted page selection

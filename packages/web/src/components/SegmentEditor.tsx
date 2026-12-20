@@ -1,5 +1,5 @@
 import { useI18n } from "../i18n/index.js";
-import React, { useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { CodeNode, Coding, QuotationTarget } from "@alt-review/core";
 import { EvidenceActions, EvidenceContext, takeEvidence } from "./EvidenceActions.js";
@@ -56,6 +56,28 @@ export function SegmentEditor({rect, anchorElement, target, quotationId, coding,
     return () => { observer.disconnect(); window.removeEventListener("resize", position); };
   }, [rect,anchorElement]);
 
+  // Reliable dismiss via click-outside or global Escape (even when opened from SegmentSheet row menu)
+  useEffect(() => {
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+      if (root.current?.contains(target)) return;
+      if (target.closest(".dropdown-menu, .sg-menu, .left-col-2")) return;
+      onClose();
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.key !== "Escape") return;
+      e.preventDefault();
+      onClose();
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [onClose]);
+
   const toggle = (id: string) =>
     setSelected(ids => ids.includes(id) ? ids.filter(i => i !== id) : [...ids, id]);
   const save = async (dropId?: string, createOnly = false) => {
@@ -109,6 +131,7 @@ export function SegmentEditor({rect, anchorElement, target, quotationId, coding,
             }}/>
           {needle && !active.some(c => c.name === query.trim()) &&
             <button className="flat-btn" disabled={busy} onClick={() => void save(undefined,true)}>{__t("k1017")}</button>}
+          <button type="button" className="micro-btn" aria-label={__t("k0274")} title="Esc" onClick={onClose}>×</button>
         </div>
         <div className="segment-options">
           {options.map(c => <button key={c.code_id} type="button" className="segment-tag"

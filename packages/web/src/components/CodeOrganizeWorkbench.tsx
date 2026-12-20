@@ -47,11 +47,11 @@ interface AnnotatedEvidenceItem {
   blockId?: string;
 }
 
-const CARD_W = 212;
-const CARD_H = 104;
-const COL_GAP = 56;
-const ROW_GAP = 26;
-const CHILD_INDENT = 26;
+const CARD_W = 176;
+const CARD_H = 30;
+const COL_GAP = 22;
+const ROW_GAP = 6;
+const CHILD_INDENT = 16;
 
 function excerptFromQuotation(q: Quotation): string {
   const t = q.target;
@@ -108,7 +108,7 @@ function computeAutoLayout(activeCodes: CodeNode[]): Record<string, CardPos> {
   }
   const roots = byParent.get(null) ?? [];
   const positions: Record<string, CardPos> = {};
-  const maxCols = Math.max(1, Math.min(4, Math.ceil(Math.sqrt(Math.max(roots.length, 1)))));
+  const maxCols = Math.max(1, Math.min(5, Math.ceil(Math.sqrt(Math.max(roots.length, 1)))));
 
   const visited = new Set<string>();
   const collectBranch = (node: CodeNode, depth: number, out: TreeRow[]) => {
@@ -120,19 +120,18 @@ function computeAutoLayout(activeCodes: CodeNode[]): Record<string, CardPos> {
     }
   };
 
-  // Place each root branch in a clean grid of columns
-  const colY = new Array<number>(maxCols).fill(28);
+  // Place each root branch in a compact MAXQDA-density grid of columns
+  const colY = new Array<number>(maxCols).fill(18);
   roots.forEach((root, idx) => {
     const branch: TreeRow[] = [];
     collectBranch(root, 0, branch);
-    // Pick shortest column so clusters balance visually
     let col = idx < maxCols ? idx : 0;
     if (idx >= maxCols) {
       for (let i = 1; i < maxCols; i++) {
         if (colY[i] < colY[col]) col = i;
       }
     }
-    const baseX = 28 + col * (CARD_W + COL_GAP + 36);
+    const baseX = 18 + col * (CARD_W + COL_GAP + 18);
     let y = colY[col];
     for (const row of branch) {
       positions[row.node.code_id] = {
@@ -141,7 +140,7 @@ function computeAutoLayout(activeCodes: CodeNode[]): Record<string, CardPos> {
       };
       y += CARD_H + ROW_GAP;
     }
-    colY[col] = y + 22;
+    colY[col] = y + 14;
   });
 
   // Any orphan cycles fallback
@@ -157,7 +156,7 @@ function computeAutoLayout(activeCodes: CodeNode[]): Record<string, CardPos> {
 
 function loadSavedPositions(slug: string): Record<string, CardPos> {
   try {
-    const raw = window.localStorage.getItem(`tc.organizeLayout.${slug}`);
+    const raw = window.localStorage.getItem(`tc.organizeLayout.v3.${slug}`);
     if (!raw) return {};
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     const out: Record<string, CardPos> = {};
@@ -181,7 +180,7 @@ function loadSavedPositions(slug: string): Record<string, CardPos> {
 
 function savePositions(slug: string, pos: Record<string, CardPos>): void {
   try {
-    window.localStorage.setItem(`tc.organizeLayout.${slug}`, JSON.stringify(pos));
+    window.localStorage.setItem(`tc.organizeLayout.v3.${slug}`, JSON.stringify(pos));
   } catch {
     // ignore storage quota errors
   }
@@ -535,10 +534,13 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
 
   // Canvas-specific state
   const [zoom, setZoom] = useState<number>(1);
+  const [drawerOpen, setDrawerOpen] = useState<boolean>(false);
   const [positions, setPositions] = useState<Record<string, CardPos>>({});
   const canvasScrollRef = useRef<HTMLDivElement | null>(null);
   const canvasBoardRef = useRef<HTMLDivElement | null>(null);
   const [dragHoverCardId, setDragHoverCardId] = useState<string | null>(null);
+  const [dragAltPressed, setDragAltPressed] = useState(false);
+  const [hoveredCardId, setHoveredCardId] = useState<string | null>(null);
   const [draggingIds, setDraggingIds] = useState<Set<string>>(new Set());
   const [marquee, setMarquee] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
   const [dropChoice, setDropChoice] = useState<{
@@ -1069,6 +1071,15 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
       return null;
     };
 
+    let lastAltPressed = e.altKey;
+
+    const onKeyToggle = (ev: KeyboardEvent) => {
+      if (ev.key === "Alt") {
+        lastAltPressed = ev.altKey;
+        setDragAltPressed(ev.altKey);
+      }
+    };
+
     const onMove = (ev: PointerEvent) => {
       const dx = (ev.clientX - startClientX) / zoom;
       const dy = (ev.clientY - startClientY) / zoom;
@@ -1076,7 +1087,10 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
       if (!moved) {
         moved = true;
         setDraggingIds(new Set(movingIds));
+        setHoveredCardId(null);
       }
+      lastAltPressed = ev.altKey;
+      setDragAltPressed(ev.altKey);
       const next: Record<string, CardPos> = { ...latestPositions };
       for (const id of movingIds) {
         const orig = originPos[id];
@@ -1095,25 +1109,41 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
       }
     };
 
-    const onUp = () => {
+    const onUp = (ev: PointerEvent) => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("keydown", onKeyToggle);
+      window.removeEventListener("keyup", onKeyToggle);
+      const isMergeIntent = ev.altKey || lastAltPressed;
       setDraggingIds(new Set());
       setDragHoverCardId(null);
+      setDragAltPressed(false);
       if (!moved) return;
 
       if (movingIds.length === 1 && lastOverlapTarget) {
-        const targetPos = latestPositions[lastOverlapTarget] ?? { x: 40, y: 40 };
-        setDropChoice({
-          draggedId: codeId,
-          targetId: lastOverlapTarget,
-          x: targetPos.x + 16,
-          y: targetPos.y + CARD_H + 8,
-          mergePreview: null,
-        });
-        // Snap dragged card back gently until user picks an action (or clicks "仅放在旁边")
-        const reverted = { ...latestPositions, [codeId]: originPos[codeId] };
-        setPositions(reverted);
+        if (isMergeIntent) {
+          const reverted = { ...latestPositions, [codeId]: originPos[codeId] };
+          setPositions(reverted);
+          openMergeConfirm([codeId], lastOverlapTarget);
+        } else {
+          const cycleBlocked = isDescendant(lastOverlapTarget, codeId);
+          if (cycleBlocked) {
+            const reverted = { ...latestPositions, [codeId]: originPos[codeId] };
+            setPositions(reverted);
+          } else {
+            const targetPos = latestPositions[lastOverlapTarget] ?? { x: 24, y: 24 };
+            const snapped = {
+              ...latestPositions,
+              [codeId]: {
+                x: Math.max(8, targetPos.x + CHILD_INDENT),
+                y: Math.max(8, targetPos.y + CARD_H + ROW_GAP),
+              },
+            };
+            setPositions(snapped);
+            savePositions(projectSlug, snapped);
+          }
+          void handleReparentSingle(codeId, lastOverlapTarget);
+        }
       } else {
         savePositions(projectSlug, latestPositions);
       }
@@ -1121,6 +1151,8 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
 
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
+    window.addEventListener("keydown", onKeyToggle);
+    window.addEventListener("keyup", onKeyToggle);
   };
 
   const handleCanvasBgPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -1235,6 +1267,83 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
         <div className="org-header-l">
           <span className="org-title">{__t("k0445")}</span>
           <span className="org-count-badge">{activeCodes.length} {__t("k0446")}</span>
+          <button
+            type="button"
+            className="flat-btn primary"
+            data-testid="org-new-code-btn"
+            onClick={() => setShowNewCode((v) => !v)}
+          >
+            {__t("k0455")}
+          </button>
+          <input
+            type="search"
+            className="org-search"
+            placeholder={__t("k0450")}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            data-testid="org-search-input"
+          />
+          {mode === "canvas" && (
+            <>
+              <button
+                type="button"
+                className="flat-btn"
+                data-testid="org-auto-layout-btn"
+                onClick={handleAutoLayout}
+                title={__t("k0451")}
+              >
+                {__t("k0452")}
+              </button>
+              <button
+                type="button"
+                className={`flat-btn${drawerOpen ? " primary" : ""}`}
+                onClick={() => setDrawerOpen((v) => !v)}
+                title={__t("k0410")}
+              >
+                {__t("k0410")}
+              </button>
+            </>
+          )}
+        </div>
+
+        <div className="org-header-r">
+          {mode === "canvas" && (
+            <div className="org-zoom-grp">
+              <button
+                type="button"
+                className="flat-btn"
+                onClick={() => setZoom((z) => Math.max(0.35, Math.round((z - 0.1) * 100) / 100))}
+                title={__t("k0453")}
+              >
+                −
+              </button>
+              <button
+                type="button"
+                className="flat-btn org-zoom-val"
+                title="Fit / Reset 100%"
+                onClick={() => {
+                  const scroller = canvasScrollRef.current;
+                  if (zoom !== 1 || !scroller) {
+                    setZoom(1);
+                    return;
+                  }
+                  const fitW = (scroller.clientWidth - 24) / Math.max(boardSize.w, 1);
+                  const fitH = (scroller.clientHeight - 24) / Math.max(boardSize.h, 1);
+                  setZoom(Math.max(0.35, Math.min(1, Math.round(Math.min(fitW, fitH) * 100) / 100)));
+                }}
+              >
+                {Math.round(zoom * 100)}%
+              </button>
+              <button
+                type="button"
+                className="flat-btn"
+                onClick={() => setZoom((z) => Math.min(1.6, Math.round((z + 0.1) * 100) / 100))}
+                title={__t("k0454")}
+              >
+                +
+              </button>
+            </div>
+          )}
           <div className="org-mode-switch" role="tablist" aria-label={__t("k0447")}>
             <button
               type="button"
@@ -1257,57 +1366,17 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
               {__t("k0449")}
             </button>
           </div>
-          <input
-            type="search"
-            className="org-search"
-            placeholder={__t("k0450")}
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            data-testid="org-search-input"
-          />
-        </div>
-
-        <div className="org-header-r">
           {mode === "canvas" && (
-            <>
-              <button
-                type="button"
-                className="flat-btn"
-                data-testid="org-auto-layout-btn"
-                onClick={handleAutoLayout}
-                title={__t("k0451")}
-              >
-                {__t("k0452")}
-              </button>
-              <div className="org-zoom-grp">
-                <button
-                  type="button"
-                  className="flat-btn"
-                  onClick={() => setZoom((z) => Math.max(0.65, Math.round((z - 0.15) * 100) / 100))}
-                  title={__t("k0453")}
-                >
-                  −
-                </button>
-                <span className="org-zoom-val">{Math.round(zoom * 100)}%</span>
-                <button
-                  type="button"
-                  className="flat-btn"
-                  onClick={() => setZoom((z) => Math.min(1.4, Math.round((z + 0.15) * 100) / 100))}
-                  title={__t("k0454")}
-                >
-                  +
-                </button>
-              </div>
-            </>
+            <button
+              type="button"
+              className="flat-btn"
+              title={__t("k1349")}
+              aria-label={__t("k0459")}
+              style={{ minWidth: 24, padding: "0 6px", color: "var(--text-3)" }}
+            >
+              ?
+            </button>
           )}
-          <button
-            type="button"
-            className="flat-btn"
-            data-testid="org-new-code-btn"
-            onClick={() => setShowNewCode((v) => !v)}
-          >
-            {__t("k0455")}
-          </button>
         </div>
       </header>
 
@@ -1344,16 +1413,9 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
         </form>
       )}
 
-      {/* Shared Batch Action Bar */}
-      <div className={`org-batch-bar${selectedOrder.length > 0 ? " active" : ""}`} data-testid="org-batch-bar">
-        {selectedOrder.length === 0 ? (
-          <span className="org-batch-hint">
-            {mode === "canvas"
-              ? __t("k0459")
-              : __t("k0460")}
-          </span>
-        ) : (
-          <>
+      {/* Batch Action Bar: appears ONLY when multiple/selected codes are active (zero wasted top chrome when idle) */}
+      {selectedOrder.length > 0 && (
+      <div className="org-batch-bar active" data-testid="org-batch-bar">
             <span className="org-batch-count">{__t("k0461")} {selectedOrder.length} {__t("k0446")}</span>
             <button
               type="button"
@@ -1413,9 +1475,8 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
             >
               {__t("k0466")}
             </button>
-          </>
-        )}
       </div>
+      )}
 
       {/* Inline Group-Under-New-Parent Sub-bar */}
       {showGroupParent && selectedOrder.length > 0 && (
@@ -1546,6 +1607,12 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
             className="org-canvas-scroll"
             ref={canvasScrollRef}
             onPointerDown={handleCanvasBgPointerDown}
+            onWheel={(e) => {
+              if (!e.ctrlKey && !e.metaKey) return;
+              e.preventDefault();
+              const delta = e.deltaY > 0 ? -0.08 : 0.08;
+              setZoom((z) => Math.max(0.35, Math.min(1.6, Math.round((z + delta) * 100) / 100)));
+            }}
           >
             <div
               className="org-canvas-board"
@@ -1564,36 +1631,85 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
                   transformOrigin: "0 0",
                 }}
               >
-                {/* SVG Parent -> Child Connectors */}
+                {/* SVG Parent -> Child Connectors (Smooth Directional Bézier) */}
                 <svg className="org-canvas-svg" width={boardSize.w} height={boardSize.h}>
                   {activeCodes.map((c) => {
                     if (!c.parent_id) return null;
                     const pPos = positions[c.parent_id];
                     const cPos = positions[c.code_id];
                     if (!pPos || !cPos) return null;
-                    const x1 = pPos.x + 16;
-                    const y1 = pPos.y + CARD_H;
-                    const x2 = cPos.x;
-                    const y2 = cPos.y + CARD_H / 2;
+                    const pcx = pPos.x + CARD_W / 2;
+                    const pcy = pPos.y + CARD_H / 2;
+                    const ccx = cPos.x + CARD_W / 2;
+                    const ccy = cPos.y + CARD_H / 2;
+                    const dx = ccx - pcx;
+                    const dy = ccy - pcy;
+                    let x1: number, y1: number, x2: number, y2: number;
+                    let cx1: number, cy1: number, cx2: number, cy2: number;
+
+                    // Indented column child below parent (auto-layout tree case)
+                    if (dy >= CARD_H * 0.5 && cPos.x >= pPos.x + 6 && cPos.x <= pPos.x + CARD_W * 0.85) {
+                      x1 = pPos.x + 12;
+                      y1 = pPos.y + CARD_H;
+                      x2 = cPos.x;
+                      y2 = cPos.y + CARD_H / 2;
+                      const bend = Math.max(12, Math.min(36, Math.abs(y2 - y1) * 0.45));
+                      cx1 = x1;
+                      cy1 = y1 + bend;
+                      cx2 = x2 - 14;
+                      cy2 = y2;
+                    } else if (Math.abs(dx) >= Math.abs(dy) * 1.1) {
+                      // Horizontal connection from nearest side
+                      const goingRight = dx >= 0;
+                      x1 = goingRight ? pPos.x + CARD_W : pPos.x;
+                      y1 = pcy;
+                      x2 = goingRight ? cPos.x : cPos.x + CARD_W;
+                      y2 = ccy;
+                      const pull = Math.max(24, Math.min(72, Math.abs(x2 - x1) * 0.45));
+                      cx1 = goingRight ? x1 + pull : x1 - pull;
+                      cy1 = y1;
+                      cx2 = goingRight ? x2 - pull : x2 + pull;
+                      cy2 = y2;
+                    } else {
+                      // Vertical connection from nearest top/bottom edge
+                      const goingDown = dy >= 0;
+                      x1 = pcx;
+                      y1 = goingDown ? pPos.y + CARD_H : pPos.y;
+                      x2 = ccx;
+                      y2 = goingDown ? cPos.y : cPos.y + CARD_H;
+                      const pull = Math.max(20, Math.min(64, Math.abs(y2 - y1) * 0.45));
+                      cx1 = x1;
+                      cy1 = goingDown ? y1 + pull : y1 - pull;
+                      cx2 = x2;
+                      cy2 = goingDown ? y2 - pull : y2 + pull;
+                    }
+
                     const active = selectedIds.has(c.code_id) || selectedIds.has(c.parent_id);
-                    const midX = Math.min(x1, x2) - 10;
-                    const d =
-                      x2 > x1 + 8
-                        ? `M ${x1} ${y1} L ${x1} ${y2} L ${x2} ${y2}`
-                        : `M ${x1} ${y1} L ${x1} ${y1 + 12} L ${midX} ${y1 + 12} L ${midX} ${y2} L ${x2} ${y2}`;
+                    const strokeColor = active ? "var(--steel)" : "var(--hairline-strong)";
+                    const d = `M ${x1} ${y1} C ${cx1} ${cy1}, ${cx2} ${cy2}, ${x2} ${y2}`;
                     return (
-                      <path
-                        key={`edge-${c.parent_id}-${c.code_id}`}
-                        d={d}
-                        fill="none"
-                        stroke={active ? "var(--steel)" : "var(--hairline)"}
-                        strokeWidth={active ? 1.8 : 1.2}
-                      />
+                      <g key={`edge-${c.parent_id}-${c.code_id}`}>
+                        <path
+                          d={d}
+                          fill="none"
+                          stroke={strokeColor}
+                          strokeWidth={active ? 1.5 : 1}
+                          strokeOpacity={active ? 0.9 : 0.6}
+                          strokeLinecap="round"
+                        />
+                        <circle
+                          cx={x2}
+                          cy={y2}
+                          r={active ? 2.5 : 2}
+                          fill={strokeColor}
+                          fillOpacity={active ? 0.95 : 0.65}
+                        />
+                      </g>
                     );
                   })}
                 </svg>
 
-                {/* Draggable Code Cards */}
+                {/* Draggable Single-Row Code Tiles */}
                 {activeCodes.map((c) => {
                   const p = positions[c.code_id] ?? { x: 28, y: 28 };
                   const st = statsMap.get(c.code_id);
@@ -1606,38 +1722,60 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
                   const isDimmed = matchingIds !== null && !matchingIds.has(c.code_id);
                   const isHoverDrop = dragHoverCardId === c.code_id;
                   const isDragging = draggingIds.has(c.code_id);
-                  const previewText = c.memo?.trim() || c.definition?.trim() || "";
+                  const isHovered = hoveredCardId === c.code_id && draggingIds.size === 0 && !marquee;
+                  const fullDetail = [c.memo?.trim(), c.definition?.trim()].filter(Boolean).join("\n");
 
                   return (
                     <div
                       key={c.code_id}
                       className={`org-card${isSel ? " selected" : ""}${isFocused ? " focused" : ""}${
                         isDimmed ? " dimmed" : ""
-                      }${isHoverDrop ? " drop-target" : ""}${isDragging ? " dragging" : ""}`}
+                      }${isHoverDrop ? (dragAltPressed ? " drop-target merge-intent" : " drop-target") : ""}${
+                        isDragging ? " dragging" : ""
+                      }`}
                       data-testid={`org-card-${c.code_id}`}
                       style={{
                         left: p.x,
                         top: p.y,
                         width: CARD_W,
-                        minHeight: CARD_H,
+                        height: CARD_H,
+                        zIndex: isHoverDrop ? 30 : isHovered ? 25 : undefined,
                       }}
                       onPointerDown={(e) => handleCardPointerDown(e, c.code_id)}
+                      onMouseEnter={() => setHoveredCardId(c.code_id)}
+                      onMouseLeave={() => setHoveredCardId((cur) => (cur === c.code_id ? null : cur))}
+                      onDoubleClick={() => {
+                        setFocusedId(c.code_id);
+                        setDrawerOpen(true);
+                      }}
                     >
-                      <div className="org-card-bar" style={{ background: c.color }} />
+                      {isHoverDrop && (
+                        <div className={`org-drop-intent${dragAltPressed ? " merge" : ""}`}>
+                          {dragAltPressed ? __t("k1351") : __t("k1350")}
+                        </div>
+                      )}
                       <div className="org-card-top">
                         <span className="code-dot" style={{ background: c.color }} />
-                        <span className="org-card-name" title={c.name}>
-                          {c.name}
-                        </span>
+                        <span className="org-card-name">{c.name}</span>
                         <span className="org-card-cnt">
                           {hasCh ? `${own}(${total})` : own}
                         </span>
                       </div>
-                      {parentName && <div className="org-card-parent">↳ {parentName}</div>}
-                      <div className={`org-card-memo${previewText ? "" : " empty"}`}>
-                        {previewText || __t("k0480")}
-                      </div>
-                      {c.is_codable === false && <div className="org-card-tag">{__t("k0414")}</div>}
+                      {isHovered && (
+                        <div className="org-card-tooltip" role="tooltip">
+                          <div className="org-tt-head">
+                            <span className="code-dot" style={{ background: c.color }} />
+                            <span className="org-tt-name">{c.name}</span>
+                            {parentName && <span className="org-tt-parent">↳ {parentName}</span>}
+                          </div>
+                          {fullDetail ? (
+                            <div className="org-tt-body">{fullDetail}</div>
+                          ) : (
+                            <div className="org-tt-empty">{__t("k1352")}</div>
+                          )}
+                          <div className="org-tt-foot">{__t("k1353")}</div>
+                        </div>
+                      )}
                     </div>
                   );
                 })}
@@ -1724,26 +1862,29 @@ export const CodeOrganizeWorkbench: React.FC<CodeOrganizeWorkbenchProps> = ({
             </div>
           </div>
 
-          {/* Right Evidence & Code Memo Drawer */}
-          <aside className="org-canvas-drawer" data-testid="org-canvas-drawer">
-            {focusedNode ? (
-              <CodeColumnCard
-                code={focusedNode}
-                allActiveCodes={activeCodes}
-                ownCount={statsMap.get(focusedNode.code_id)?.own ?? 0}
-                branchCount={statsMap.get(focusedNode.code_id)?.total ?? 0}
-                hasChildren={(childrenMap.get(focusedNode.code_id)?.length ?? 0) > 0}
-                evidence={evidenceByCode.get(focusedNode.code_id) ?? []}
-                branchEvidence={getBranchEvidence(focusedNode.code_id)}
-                onSavePatch={handleSavePatch}
-                onReparent={handleReparentSingle}
-                isDescendant={isDescendant}
-                onJumpToQuotation={onJumpToQuotation}
-              />
-            ) : (
-              <div className="org-empty-state">{__t("k0490")}</div>
-            )}
-          </aside>
+          {/* Collapsible Right Evidence & Code Memo Drawer (closed by default for full-width spatial organizing) */}
+          {drawerOpen && (
+            <aside className="org-canvas-drawer" data-testid="org-canvas-drawer">
+              {focusedNode ? (
+                <CodeColumnCard
+                  code={focusedNode}
+                  allActiveCodes={activeCodes}
+                  ownCount={statsMap.get(focusedNode.code_id)?.own ?? 0}
+                  branchCount={statsMap.get(focusedNode.code_id)?.total ?? 0}
+                  hasChildren={(childrenMap.get(focusedNode.code_id)?.length ?? 0) > 0}
+                  evidence={evidenceByCode.get(focusedNode.code_id) ?? []}
+                  branchEvidence={getBranchEvidence(focusedNode.code_id)}
+                  onSavePatch={handleSavePatch}
+                  onReparent={handleReparentSingle}
+                  isDescendant={isDescendant}
+                  onJumpToQuotation={onJumpToQuotation}
+                  onRemoveFromCompare={() => setDrawerOpen(false)}
+                />
+              ) : (
+                <div className="org-empty-state">{__t("k0490")}</div>
+              )}
+            </aside>
+          )}
         </div>
       ) : (
         /* ==================== MODE 2: WIDE MULTI-SELECT TREE + SIDE-BY-SIDE COMPARE ==================== */

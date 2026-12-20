@@ -4,6 +4,30 @@
 
 Release notes for public releases of Alt Review.
 
+## v0.5.0 — 2026-12-20
+
+This release introduces a unified visual redesign across the entire desktop workbench and offline HTML export, along with focused usability upgrades to the Code Organizer, Memo editor, PDF reader, and coding popover.
+
+### Visual system & consistency
+
+- Unified neutral stone palette, crisp `1px` hairlines, `0px` architectural corners, tabular monospace `[N]` counts, and full light/dark semantic token architecture across Reading, Analysis Sheet, Code Organizer, Memo Workspace, and single-file offline HTML export.
+- Locked all top-level workspace headers onto a single `36px` horizontal datum line with continuous `--panel-soft` control planes and single-layer active switches.
+- Standardized pure navigation lists (Sources, Outline, Code Tree, Analysis Sheet facets, Memo list, Organizer tree) to borderless white active bands with a clean vertical hairline tree spine, while reserving restrained hover-only L-corner registration marks for analytical cards.
+- Added a master `--fs-reading` (`14px` default) typography token across reading prose, Memo editor, and Analysis Sheet passages, and fixed right-edge overflow on short inline code badges.
+
+### Code Organizer & coding workflow
+
+- Redesigned Code Organizer cards into compact single-row `176×30px` tiles for high-density overview, paired with full hover tooltips showing complete Code Memos and definitions.
+- Replaced multi-bend orthogonal connectors with smooth directional cubic Bézier curves and endpoint dots.
+- Simplified canvas drag-and-drop: dragging a code onto another code immediately reparents it as a child (undoable with `Ctrl+Z`, no blocking menu), while holding `Alt` during drop triggers merge confirmation, with live on-canvas intent badges.
+- Reordered the Code Organizer toolbar by usage frequency (`+ New Code` primary on the left; zoom `35%–160%` with `Ctrl/Cmd + Wheel` + Fit/Reset and low-frequency mode switch on the right) and made the right Code Memo inspector a collapsible drawer closed by default.
+- Compacted the shared coding popover (`SegmentEditor`) into a vertical layout with reliable click-outside, `Escape`, and `×` dismissal, and grouped the segment `...` menu actions with a divider.
+
+### Memo editor & PDF reader
+
+- Rendered `[[quote:<qid>]]` tokens inline as clickable monospace evidence chips in the TipTap WYSIWYG Memo editor without altering underlying Markdown, and tightened the Memo header layout with inline rename.
+- Separated PDF viewport page tracking from the `320px` page-prefetch observer so `PdfSlimBar` always reflects the page currently in view.
+
 ## v0.4.0 — 2026-12-20
 
 This is the first public beta of Alt Review, a free and open-source desktop workbench for close review and qualitative coding. It provides the main workflow: reading and marking up source material, organizing codes and evidence, and working with local AI agents such as Alt Theory and Codex on the same project files.

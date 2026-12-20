@@ -30,6 +30,28 @@ export const PdfSlimBar: React.FC<PdfSlimBarProps> = ({
   sourceActions,
 }) => {
   const { t: __t } = useI18n();
+  const segRef = React.useRef<HTMLDivElement | null>(null);
+  const segPillRef = React.useRef<HTMLSpanElement | null>(null);
+
+  React.useLayoutEffect(() => {
+    const wrap = segRef.current;
+    const pill = segPillRef.current;
+    if (!wrap || !pill || collapsed) return;
+    const syncPill = () => {
+      const activeBtn = wrap.querySelector<HTMLButtonElement>(".pdf-slim-btn.active");
+      if (!activeBtn) {
+        pill.classList.remove("ready");
+        return;
+      }
+      pill.style.transform = `translate3d(${activeBtn.offsetLeft}px, 0, 0)`;
+      pill.style.width = `${activeBtn.offsetWidth}px`;
+      pill.classList.add("ready");
+    };
+    syncPill();
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(syncPill) : null;
+    ro?.observe(wrap);
+    return () => ro?.disconnect();
+  }, [pdfViewMode, collapsed]);
 
   if (collapsed) {
     return (
@@ -60,7 +82,8 @@ export const PdfSlimBar: React.FC<PdfSlimBarProps> = ({
             {__t("k0140")}
           </button>
         )}
-        <div className="pdf-mode-seg" role="group" aria-label={__t("k1332")}>
+        <div className="pdf-mode-seg has-sliding-pill" ref={segRef} role="group" aria-label={__t("k1332")}>
+          <span className="pdf-mode-pill" ref={segPillRef} aria-hidden="true" />
           <button
             type="button"
             className={`pdf-slim-btn${pdfViewMode === "original" ? " active" : ""}`}

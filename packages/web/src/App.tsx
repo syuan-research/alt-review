@@ -2790,10 +2790,6 @@ export const App: React.FC = () => {
         onOpenTrash={() => setTrashOpen(true)}
         centerMode={centerMode}
         onSelectReader={() => switchCenterMode("reader")}
-        onSelectDual={() => {
-          setDualInitialRightMode("trace");
-          switchCenterMode("dual");
-        }}
         onSelectSheet={() => switchCenterMode("sheet")}
         onSelectOrganize={() => switchCenterMode("organize")}
         onSelectMemo={() => switchCenterMode("memo")}
@@ -3001,6 +2997,7 @@ export const App: React.FC = () => {
               setCenterMode("reader");
               void handleJumpFromSheet(srcId, { turnIdx });
             }}
+            onExitDual={() => switchCenterMode("reader")}
             onJumpToQuotation={(srcId, qid, blockId) =>
               void handleJumpFromSheet(srcId, { quotationId: qid, blockId })
             }

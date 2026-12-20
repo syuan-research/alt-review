@@ -282,6 +282,7 @@ export function SegmentSheet({slug,sources,codes,codings,quotes,locations,initia
       {rowMenu ? <>
         <button onClick={()=>editRow(rowMenu,menu.rect)}>{__t("k1117")}</button>
         <button onClick={()=>{focus(rowMenu);setMenu(undefined);jump(rowMenu.c.source_id,{quotationId:rowMenu.q.quotation_id});}}>{__t("k0311")}</button>
+        <div className="sg-menu-sep" role="separator" />
         <SourceEvidence sourceId={rowMenu.c.source_id}><EvidenceActions menu quote={rowMenu.q} coding={rowMenu.c} close={()=>setMenu(undefined)}/></SourceEvidence>
       </> : menu.kind==="filter" ? <>
         <select className="flat-select" value={filter.file} onChange={e=>update({file:e.target.value})}>

@@ -1,0 +1,64 @@
+{
+  "version": "0.5.0",
+  "system": "Alt Review — Precision Drafting & Architectural Registration",
+  "sourceOfTruth": "DESIGN.md",
+  "stylesheet": "packages/web/src/styles/wp4b-visual.css",
+  "exportStylesheet": "packages/core/src/export-html.ts",
+  "invariants": {
+    "activitySpineWidthPx": 44,
+    "topDatumHeightPx": 36,
+    "borderRadiusPx": 0,
+    "readingFontSizeDefaultPx": 14,
+    "zeroBlockingBrowserDialogs": true,
+    "aiOffZeroFootprint": true,
+    "banCssHighlights": true,
+    "banGlobalButtonTransition": true
+  },
+  "tokens": {
+    "light": {
+      "canvas": "#f8f8f7",
+      "panel": "#f2f2f0",
+      "panelSoft": "#f5f5f3",
+      "surface": "#ffffff",
+      "ink": "#141413",
+      "inkSoft": "#2c2c2a",
+      "text2": "#565652",
+      "text3": "#868680",
+      "hairline": "#e2e2df",
+      "hairlineSoft": "#ecece9",
+      "hairlineStrong": "#cacac5",
+      "steel": "#181817",
+      "onPrimary": "#ffffff",
+      "exemplarBg": "#f8f4eb",
+      "exemplarBorder": "#ddd3bd"
+    },
+    "dark": {
+      "canvas": "#141413",
+      "panel": "#191918",
+      "panelSoft": "#1d1d1b",
+      "surface": "#21211f",
+      "ink": "#ededeb",
+      "inkSoft": "#d4d4cf",
+      "text2": "#a2a29b",
+      "text3": "#73736d",
+      "hairline": "#2d2d2a",
+      "hairlineSoft": "#242422",
+      "hairlineStrong": "#3f3f3a",
+      "steel": "#ededeb",
+      "onPrimary": "#141413",
+      "exemplarBg": "#242018",
+      "exemplarBorder": "#4a3f28"
+    }
+  },
+  "semanticGrammar": {
+    "pureLists": {
+      "targets": ["LeftSourceNav", "ChapterOutline", "LeftCodeTree", "SegmentSheet.sg-facets", "MemoWorkspace.memo-list-item", "CodeOrganizeWorkbench.org-tree-row"],
+      "activeStyle": "borderless flat --surface band, zero L-corners, zero left color stripe"
+    },
+    "draftingPlateCards": {
+      "targets": [".wc-note", ".org-card", ".code-detail-card", ".evidence-chip"],
+      "hoverStyle": "11px gradient-fading L-corner registration marks (strictly forbidden on PDF pages, figures, images, and reading canvases)"
+    },
+    "colorDiscipline": "Calibrated 7px parent / 6px child 1px-framed square swatches and text highlights only; zero decorative top/left card stripes"
+  }
+}

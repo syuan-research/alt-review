@@ -26,7 +26,6 @@ interface ActivitySpineProps {
   onOpenTrash: () => void;
   centerMode: CenterMode;
   onSelectReader: () => void;
-  onSelectDual: () => void;
   onSelectSheet: () => void;
   onSelectOrganize: () => void;
   onSelectMemo: () => void;
@@ -51,12 +50,6 @@ const ReaderIcon: React.FC = () => (
   </svg>
 );
 
-const SplitIcon: React.FC = () => (
-  <svg width="17" height="17" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
-    <rect x="2.5" y="3.5" width="13" height="11" rx="1.2" />
-    <path d="M9 3.5V14.5" />
-  </svg>
-);
 
 const SheetIcon: React.FC = () => (
   <svg width="17" height="17" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
@@ -95,7 +88,6 @@ export const ActivitySpine: React.FC<ActivitySpineProps> = React.memo(({
   onOpenTrash,
   centerMode,
   onSelectReader,
-  onSelectDual,
   onSelectSheet,
   onSelectOrganize,
   onSelectMemo,
@@ -114,6 +106,7 @@ export const ActivitySpine: React.FC<ActivitySpineProps> = React.memo(({
 }) => {
   const { t: __t, locale, setLocale } = useI18n();
   const rootRef = useRef<HTMLElement | null>(null);
+  const hoverPillRef = useRef<HTMLSpanElement | null>(null);
   const [projectOpen, setProjectOpen] = useState(false);
   const [miscOpen, setMiscOpen] = useState(false);
   const [showNewProj, setShowNewProj] = useState(false);
@@ -272,14 +265,39 @@ export const ActivitySpine: React.FC<ActivitySpineProps> = React.memo(({
 
   const miscHint = aiEnabled || evalMode || undoStackLength > 0;
 
+  const handleSpinePointerMove = (e: React.PointerEvent<HTMLElement>) => {
+    const pill = hoverPillRef.current;
+    const root = rootRef.current;
+    if (!pill || !root) return;
+    const btn = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>(".spine-btn:not(:disabled)");
+    if (!btn || !root.contains(btn) || btn.classList.contains("active")) {
+      pill.classList.remove("visible");
+      return;
+    }
+    const rootRect = root.getBoundingClientRect();
+    const btnRect = btn.getBoundingClientRect();
+    pill.style.transform = `translate3d(0, ${Math.round(btnRect.top - rootRect.top)}px, 0)`;
+    pill.style.height = `${Math.round(btnRect.height)}px`;
+    pill.style.width = `${Math.round(btnRect.width)}px`;
+    pill.style.left = `${Math.round(btnRect.left - rootRect.left)}px`;
+    pill.classList.add("visible");
+  };
+
+  const handleSpinePointerLeave = () => {
+    hoverPillRef.current?.classList.remove("visible");
+  };
+
   return (
     <aside
-      className="activity-spine"
+      className="activity-spine has-hover-pill"
       data-testid="activity-spine"
       aria-label={__t("k1331")}
       ref={rootRef}
       onClick={(e) => e.stopPropagation()}
+      onPointerMove={handleSpinePointerMove}
+      onPointerLeave={handleSpinePointerLeave}
     >
+      <span className="spine-hover-pill" ref={hoverPillRef} aria-hidden="true" />
       {/* Top: project switcher + project menu */}
       <div className="spine-group spine-top">
         <button
@@ -300,11 +318,13 @@ export const ActivitySpine: React.FC<ActivitySpineProps> = React.memo(({
         </button>
       </div>
 
-      {/* Upper middle: project workspace tools */}
+      <div className="spine-sep" role="separator" />
+
+      {/* Upper section: 4 peer project workspace views */}
       <div className="spine-group spine-mid">
         <button
           type="button"
-          className={`spine-btn${centerMode === "reader" || centerMode === "code" ? " active" : ""}`}
+          className={`spine-btn${centerMode === "reader" || centerMode === "code" || centerMode === "dual" ? " active" : ""}`}
           data-testid="mode-reader-btn"
           disabled={!hasProject}
           onClick={() => {
@@ -316,21 +336,6 @@ export const ActivitySpine: React.FC<ActivitySpineProps> = React.memo(({
         >
           <ReaderIcon />
         </button>
-        <button
-          type="button"
-          className={`spine-btn${centerMode === "dual" ? " active" : ""}`}
-          data-testid="mode-dual-btn"
-          disabled={!hasProject}
-          onClick={() => {
-            closeAllMenus();
-            onSelectDual();
-          }}
-          title={__t("k0127")}
-          aria-label={__t("k0128")}
-        >
-          <SplitIcon />
-        </button>
-        <div className="spine-sep" role="separator" />
         <button
           type="button"
           className={`spine-btn${centerMode === "sheet" ? " active" : ""}`}

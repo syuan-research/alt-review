@@ -1,5 +1,6 @@
 import { useI18n } from "../i18n/index.js";
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { CodebookStatsDto, CodeNode, Coding, EvalMethod, MergeCodePreview, ProjectSummaryDto } from "@alt-review/core";
 import { api } from "../api.js";
 import { MUTED_CODE_COLORS } from "../utils.js";
@@ -138,20 +139,43 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
     const [healthOpen, setHealthOpen] = useState(false);
     const [treeMenuOpen, setTreeMenuOpen] = useState(false);
     const treeMenuRef = useRef<HTMLDivElement | null>(null);
+    const treeMenuBtnRef = useRef<HTMLButtonElement | null>(null);
+    const treeMenuPopRef = useRef<HTMLDivElement | null>(null);
+    const [treeMenuPos, setTreeMenuPos] = useState<{ top: number; left: number } | null>(null);
 
     useEffect(() => {
-      if (!treeMenuOpen) return;
+      if (!treeMenuOpen) {
+        setTreeMenuPos(null);
+        return;
+      }
+      const updatePos = () => {
+        const btn = treeMenuBtnRef.current;
+        if (!btn) return;
+        const r = btn.getBoundingClientRect();
+        const menuWidth = 248;
+        const left = Math.max(8, Math.min(r.left, window.innerWidth - menuWidth - 8));
+        setTreeMenuPos({ top: r.bottom + 4, left });
+      };
+      updatePos();
       const onDown = (e: MouseEvent) => {
-        if (!treeMenuRef.current?.contains(e.target as Node)) setTreeMenuOpen(false);
+        const target = e.target as Node;
+        if (
+          !treeMenuRef.current?.contains(target) &&
+          !treeMenuPopRef.current?.contains(target)
+        ) {
+          setTreeMenuOpen(false);
+        }
       };
       const onKey = (e: KeyboardEvent) => {
         if (e.key === "Escape") setTreeMenuOpen(false);
       };
       document.addEventListener("mousedown", onDown);
       document.addEventListener("keydown", onKey);
+      window.addEventListener("resize", updatePos);
       return () => {
         document.removeEventListener("mousedown", onDown);
         document.removeEventListener("keydown", onKey);
+        window.removeEventListener("resize", updatePos);
       };
     }, [treeMenuOpen]);
 
@@ -465,6 +489,7 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                 ‹
               </button>
               <button
+                ref={treeMenuBtnRef}
                 type="button"
                 className={`icon-menu-btn${treeMenuOpen ? " active" : ""}`}
                 data-testid="code-tree-menu-btn"
@@ -474,8 +499,12 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
               >
                 <DotsIcon size={13} />
               </button>
-              {treeMenuOpen && (
-                <div className="dropdown-menu" style={{ top: "100%", right: 0 }}>
+              {treeMenuOpen && treeMenuPos && createPortal(
+                <div
+                  ref={treeMenuPopRef}
+                  className="dropdown-menu"
+                  style={{ position: "fixed", top: treeMenuPos.top, left: treeMenuPos.left, zIndex: 1200 }}
+                >
                   {onOpenOrganize && (
                     <button
                       type="button"
@@ -531,7 +560,8 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                       {__t("k0803")}
                     </button>
                   )}
-                </div>
+                </div>,
+                document.body,
               )}
             </div>
           </div>
@@ -788,7 +818,7 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                   : __t("k0827")}
               </div>
             ) : (
-              rows.map(({ node, depth }) => {
+              rows.map(({ node, depth }, rowIdx) => {
                 const st = activeGroupEntry && matchedGroupStats
                   ? groupStatsByCode.get(node.code_id)
                   : statsByCode.get(node.code_id);
@@ -825,11 +855,17 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                 const isDragTarget = dragOverId === node.code_id && canAcceptDrop;
                 const hasChildren = activeCodes.some((c) => c.parent_id === node.code_id);
                 const isCategory = node.is_codable === false;
+                const isFirstRow = rowIdx === 0;
+                const isLastRow = rowIdx === rows.length - 1;
                 return (
                   <React.Fragment key={node.code_id}>
                     <div
                       className={`f-row${isActive ? " active" : ""}${isDragTarget ? (dragAltMerge ? " drag-merge-target" : " drag-target") : ""}`}
                       data-testid={`code-row-${node.code_id}`}
+                      data-depth={depth}
+                      data-has-children={hasChildren ? "true" : "false"}
+                      data-first-row={isFirstRow ? "true" : "false"}
+                      data-last-row={isLastRow ? "true" : "false"}
                       style={{ paddingLeft: 10 + depth * 14 }}
                       draggable
                       onDragStart={(e) => {
@@ -911,8 +947,8 @@ export const LeftCodeTree: React.FC<LeftCodeTreeProps> = React.memo(
                       {Array.from({ length: depth }).map((_, i) => (
                         <span
                           key={i}
-                          className="tree-guide"
-                          style={{ left: 13 + i * 14 }}
+                          className={`tree-guide${i === depth - 1 ? " tree-guide-leaf" : ""}`}
+                          style={{ left: 13.5 + i * 14 }}
                         />
                       ))}
                       <span

@@ -5,6 +5,8 @@ import { I18nProvider } from "./i18n/index.js";
 import "./styles.css";
 import "./styles/analysis-sheet.css";
 import "./styles/memo-and-code.css";
+import "./styles/motion-polish.css";
+import "./styles/wp4b-visual.css";
 
 const container = document.getElementById("root");
 if (container) {

@@ -7,7 +7,9 @@ import type {
   Quotation,
   SourceListItemDto,
 } from "@alt-review/core";
-import { EditorContent, useEditor } from "@tiptap/react";
+import { EditorContent, Extension, useEditor } from "@tiptap/react";
+import { Plugin, PluginKey } from "@tiptap/pm/state";
+import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import StarterKit from "@tiptap/starter-kit";
 import Placeholder from "@tiptap/extension-placeholder";
 import TaskList from "@tiptap/extension-task-list";
@@ -15,6 +17,42 @@ import TaskItem from "@tiptap/extension-task-item";
 import { Table, TableCell, TableHeader, TableRow } from "@tiptap/extension-table";
 import { Markdown } from "@tiptap/markdown";
 import { api, ApiError } from "../api.js";
+
+const QUOTE_TOKEN_RE = /\[\[quote:([A-Za-z0-9_-]+)\]\]/g;
+const quoteTokenPluginKey = new PluginKey("altReviewQuoteToken");
+
+const QuoteTokenHighlight = Extension.create({
+  name: "quoteTokenHighlight",
+  addProseMirrorPlugins() {
+    return [
+      new Plugin({
+        key: quoteTokenPluginKey,
+        props: {
+          decorations(state) {
+            const decorations: Decoration[] = [];
+            state.doc.descendants((node, pos) => {
+              if (!node.isText || !node.text) return;
+              QUOTE_TOKEN_RE.lastIndex = 0;
+              let m: RegExpExecArray | null;
+              while ((m = QUOTE_TOKEN_RE.exec(node.text)) !== null) {
+                const from = pos + m.index;
+                const to = from + m[0].length;
+                decorations.push(
+                  Decoration.inline(from, to, {
+                    class: "memo-inline-quote-chip",
+                    "data-quote-id": m[1],
+                    title: m[0],
+                  }),
+                );
+              }
+            });
+            return DecorationSet.create(state.doc, decorations);
+          },
+        },
+      }),
+    ];
+  },
+});
 
 interface MemoWorkspaceProps {
   projectSlug: string;
@@ -88,6 +126,7 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
   // Active editor state
   const [loadedMemo, setLoadedMemo] = useState<AnalyticalMemo | null>(null);
   const [titleDraft, setTitleDraft] = useState("");
+  const [compactRenaming, setCompactRenaming] = useState(false);
   const [markdownDraft, setMarkdownDraft] = useState("");
   const [editMode, setEditMode] = useState<"wysiwyg" | "source">("wysiwyg");
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "conflict">("idle");
@@ -119,9 +158,13 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
   const onDataMutatedRef = useRef(onDataMutated);
   const onToastRef = useRef(onToast);
   const onActiveMemoChangeRef = useRef(onActiveMemoChange);
+  const onJumpToQuotationRef = useRef(onJumpToQuotation);
+  const resolvedLinksRef = useRef<MemoLinkDto[]>(resolvedLinks);
   onDataMutatedRef.current = onDataMutated;
   onToastRef.current = onToast;
   onActiveMemoChangeRef.current = onActiveMemoChange;
+  onJumpToQuotationRef.current = onJumpToQuotation;
+  resolvedLinksRef.current = resolvedLinks;
 
   useEffect(() => {
     if (initialMemoId) setActiveMemoId(initialMemoId);
@@ -267,6 +310,19 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
   const editor = useEditor({
     shouldRerenderOnTransaction: true,
     editorProps: {
+      handleClick(_view, _pos, event) {
+        const target = event.target as HTMLElement | null;
+        const chip = target?.closest?.(".memo-inline-quote-chip") as HTMLElement | null;
+        const qid = chip?.dataset?.quoteId;
+        if (!qid) return false;
+        const match = resolvedLinksRef.current.find((l) => l.quotation_id === qid && l.status === "active" && l.source_id);
+        if (match && match.source_id) {
+          event.preventDefault();
+          onJumpToQuotationRef.current(match.source_id, match.quotation_id, match.block_id);
+          return true;
+        }
+        return false;
+      },
       handleDrop(view, event) {
         const data = event.dataTransfer;
         if (!data) return false;
@@ -291,6 +347,7 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
       TableHeader,
       TableCell,
       Markdown,
+      QuoteTokenHighlight,
     ],
     content: "",
     onUpdate: ({ editor: ed, transaction }) => {
@@ -773,26 +830,74 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
       <section className="memo-editor-pane">
         {compact && (
           <div className="memo-compact-bar">
-            <select
-              className="flat-select"
-              style={{ flex: 1, minWidth: 0 }}
-              value={activeMemoId ?? ""}
-              onChange={(e) => setActiveMemoId(e.target.value || null)}
-              aria-label={__t("k0946")}
-              data-testid="memo-compact-select"
-            >
-              {memos.length === 0 && <option value="">{__t("k0947")}</option>}
-              {memos.map((m) => (
-                <option key={m.memo_id} value={m.memo_id}>
-                  {m.title}
-                </option>
-              ))}
-            </select>
+            {compactRenaming && loadedMemo ? (
+              <input
+                className="flat-input"
+                data-testid="memo-title-input"
+                style={{ flex: 1, minWidth: 0 }}
+                value={titleDraft}
+                autoFocus
+                onChange={(e) => {
+                  setTitleDraft(e.target.value);
+                  latestTitleRef.current = e.target.value;
+                  editSeqRef.current += 1;
+                  dirtyRef.current = true;
+                  scheduleAutosave();
+                }}
+                onBlur={() => {
+                  void flushSave();
+                  setCompactRenaming(false);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === "Escape") {
+                    e.preventDefault();
+                    void flushSave();
+                    setCompactRenaming(false);
+                  }
+                }}
+              />
+            ) : (
+              <select
+                className="flat-select"
+                style={{ flex: 1, minWidth: 0 }}
+                value={activeMemoId ?? ""}
+                onChange={(e) => {
+                  setCompactRenaming(false);
+                  setActiveMemoId(e.target.value || null);
+                }}
+                aria-label={__t("k0946")}
+                data-testid="memo-compact-select"
+              >
+                {memos.length === 0 && <option value="">{__t("k0947")}</option>}
+                {memos.map((m) => (
+                  <option key={m.memo_id} value={m.memo_id}>
+                    {m.title}
+                  </option>
+                ))}
+              </select>
+            )}
+            {loadedMemo && (
+              <button
+                type="button"
+                className={`micro-btn${compactRenaming ? " active" : ""}`}
+                title="Rename memo"
+                aria-label="Rename memo"
+                onClick={() => {
+                  if (compactRenaming) void flushSave();
+                  setCompactRenaming((v) => !v);
+                }}
+              >
+                ✎
+              </button>
+            )}
             <button
               type="button"
               className="micro-btn"
               data-testid="memo-compact-new-btn"
-              onClick={() => setShowNew((v) => !v)}
+              onClick={() => {
+                setCompactRenaming(false);
+                setShowNew((v) => !v);
+              }}
             >
               {__t("k0796")}
             </button>
@@ -856,37 +961,21 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
         ) : (
           <>
             <div className="memo-editor-top">
-              <input
-                className="memo-title-input"
-                data-testid="memo-title-input"
-                value={titleDraft}
-                onChange={(e) => {
-                  setTitleDraft(e.target.value);
-                  latestTitleRef.current = e.target.value;
-                  editSeqRef.current += 1;
-                  dirtyRef.current = true;
-                  scheduleAutosave();
-                }}
-                onBlur={() => void flushSave()}
-              />
-              <span
-                style={{
-                  fontSize: "var(--fs-xs)",
-                  color: "var(--text-3)",
-                  minWidth: 66,
-                  textAlign: "right",
-                  flexShrink: 0,
-                  whiteSpace: "nowrap",
-                }}
-              >
-                {saveState === "saving"
-                  ? __t("k0762")
-                  : saveState === "saved"
-                    ? __t("k0950")
-                    : saveState === "conflict"
-                      ? __t("k0951")
-                      : ""}
-              </span>
+              {!compact && (
+                <input
+                  className="memo-title-input"
+                  data-testid="memo-title-input"
+                  value={titleDraft}
+                  onChange={(e) => {
+                    setTitleDraft(e.target.value);
+                    latestTitleRef.current = e.target.value;
+                    editSeqRef.current += 1;
+                    dirtyRef.current = true;
+                    scheduleAutosave();
+                  }}
+                  onBlur={() => void flushSave()}
+                />
+              )}
               <button
                 type="button"
                 className={`flat-btn${editMode === "wysiwyg" ? " primary" : ""}`}
@@ -903,6 +992,26 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
               >
                 {__t("k0953")}
               </button>
+              {saveState !== "idle" && (
+                <span
+                  className="memo-save-state"
+                  style={{
+                    fontSize: "var(--fs-xs)",
+                    color: "var(--text-3)",
+                    flexShrink: 0,
+                    whiteSpace: "nowrap",
+                    marginLeft: 4,
+                  }}
+                >
+                  {saveState === "saving"
+                    ? __t("k0762")
+                    : saveState === "saved"
+                      ? __t("k0950")
+                      : saveState === "conflict"
+                        ? __t("k0951")
+                        : ""}
+                </span>
+              )}
               <button
                 type="button"
                 className="flat-btn danger"

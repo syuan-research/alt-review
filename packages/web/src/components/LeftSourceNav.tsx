@@ -615,7 +615,7 @@ export const LeftSourceNav: React.FC<LeftSourceNavProps> = React.memo(
                           className={`f-row pdf-outline-row${
                             n.pageNumber !== null && focusedTurn === n.pageNumber ? " active" : ""
                           }`}
-                          style={{ paddingLeft: 10 + Math.min(depth, 4) * 12 }}
+                          style={{ paddingLeft: 24 + Math.min(depth, 4) * 12 }}
                           onClick={() => {
                             if (onJumpPdfOutline) onJumpPdfOutline(n);
                             else if (n.pageNumber !== null) onJumpTurn(n.pageNumber);

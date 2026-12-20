@@ -625,6 +625,7 @@ export interface DualTraceReaderProps {
   onCreateCode: (name: string) => Promise<CodeNode>;
   onToast: (msg: string, isError?: boolean) => void;
   onOpenInSingleReader: (sourceId: string, turnIdx?: number) => void;
+  onExitDual?: () => void;
   onJumpToQuotation?: (sourceId: string, quotationId: string, blockId?: string) => void;
 }
 
@@ -643,6 +644,7 @@ export const DualTraceReader: React.FC<DualTraceReaderProps> = ({
   onCreateCode,
   onToast,
   onOpenInSingleReader,
+  onExitDual,
   onJumpToQuotation,
 }) => {
   const { t: __t } = useI18n();
@@ -753,6 +755,16 @@ export const DualTraceReader: React.FC<DualTraceReaderProps> = ({
           >
             {__t("k0543")}
           </button>
+          {onExitDual && (
+            <button
+              type="button"
+              className="micro-btn"
+              data-testid="dual-exit-btn"
+              onClick={onExitDual}
+            >
+              {__t("k0375")}
+            </button>
+          )}
         </div>
       </div>
 

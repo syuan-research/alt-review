@@ -1,0 +1,1663 @@
+/*
+ * Alt Review — WP-4b Visual System (Langfuse Drafting Base + Borrowed Scheme 2 Geometry)
+ *
+ * System architecture:
+ * 1. Configurable primary reading scale: `--fs-reading` (default 14px) drives all reading
+ *    and writing prose (`--fs-base`..`--fs-xl`, TipTap, SegmentSheet, Reflow), while compact
+ *    UI chrome (`--fs-xs`, `--fs-sm`, 36px datum headers) stays structurally anchored.
+ * 2. Full light + dark (`html[data-theme="dark"]`) semantic token contract — zero stray
+ *    hardcoded hex literals in component rules.
+ * 3. Browser surface craft (`::selection`, `caret-color`, `:focus-visible`, `tabular-nums`,
+ *    `text-underline-offset`) per Impeccable craft-floor.
+ * 4. Full-workbench unification across Reading, CodeTree, RightRail, Memo, Analysis Sheet,
+ *    SegmentSheet, Code Organizer, and Modals.
+ *
+ * Performance iron rules preserved:
+ * - NO global `button { transition }` on dense lists/rails/ticks
+ * - NO `CSS.highlights`
+ * - `.turn-row` keeps `content-visibility: auto; contain-intrinsic-size: auto 120px;`
+ * - Hover-only corner registration marks use a single pseudo-element multi-gradient (`opacity` only)
+ *   and are NEVER applied to central PDF images/figures/canvases.
+ */
+
+/* ==================== 1. SEMANTIC TOKEN CONTRACT (LIGHT DEFAULT) ==================== */
+
+:root {
+  /* Primary configurable reading font size (Settings can override `--fs-reading` e.g. 12px–18px) */
+  --fs-reading: 14px;
+  --fs-xs: 11px;
+  --fs-sm: 12px;
+  --fs-base: var(--fs-reading);
+  --fs-md: calc(var(--fs-reading) + 1.5px);
+  --fs-lg: calc(var(--fs-reading) + 3.5px);
+  --fs-xl: calc(var(--fs-reading) + 5.5px);
+
+  /* Ink hierarchy */
+  --ink: #171715;
+  --ink-soft: #282825;
+  --text-2: #575650;
+  --text-3: #86857d;
+
+  /* Surface elevation */
+  --canvas: #f8f8f7;
+  --user-ground: #efefec;
+  --panel: #f2f2f0;
+  --panel-soft: #f5f5f3;
+  --surface: #ffffff;
+  --pdf-stage-bg: #ecece9;
+
+  /* Structural hairlines */
+  --hairline: #ddddd9;
+  --hairline-soft: #e9e9e5;
+  --hairline-strong: #c6c6c0;
+
+  /* Interactive states */
+  --hover: #eaeae6;
+  --hover-soft: #eeede9;
+  --active-row: #e4e4df;
+
+  /* Primary interactive ink */
+  --steel: #1c1c1a;
+  --steel-hover: #32322e;
+  --steel-active: #141412;
+  --steel-soft: rgba(28, 28, 26, 0.08);
+  --on-primary: #faf9f7;
+
+  /* Architectural accents */
+  --spine-active-bg: #23221f;
+  --spine-active-ink: #faf9f7;
+  --spine-active-muted: #d6d4cc;
+  --swatch-frame: rgba(23, 23, 21, 0.28);
+  --draft-corner-hover: rgba(23, 23, 21, 0.42);
+  --draft-corner-active: rgba(23, 23, 21, 0.68);
+  --exemplar-bg: #f5eedc;
+  --exemplar-border: #d8c89e;
+  --danger-soft: rgba(168, 74, 66, 0.08);
+
+  /* Browser surfaces */
+  --selection-bg: rgba(28, 28, 26, 0.14);
+  --focus-outline: rgba(23, 23, 21, 0.48);
+
+  /* Elevation (hairline-first, zero ghost cards) */
+  --shadow-card: none;
+  --shadow-pop: 0 8px 24px rgba(23, 23, 21, 0.08), 0 1px 2px rgba(23, 23, 21, 0.05);
+  --shadow-page: 0 1px 3px rgba(23, 23, 21, 0.05);
+
+  color-scheme: light;
+}
+
+/* ==================== 2. DARK-MODE SEMANTIC TOKEN LAYER ==================== */
+
+html[data-theme="dark"] {
+  --ink: #ecebe6;
+  --ink-soft: #d6d4cd;
+  --text-2: #a09e95;
+  --text-3: #737169;
+
+  --canvas: #141413;
+  --user-ground: #1c1c1a;
+  --panel: #191917;
+  --panel-soft: #1d1d1b;
+  --surface: #22221f;
+  --pdf-stage-bg: #10100f;
+
+  --hairline: #2e2e2a;
+  --hairline-soft: #252522;
+  --hairline-strong: #41413b;
+
+  --hover: #272724;
+  --hover-soft: #232320;
+  --active-row: #2d2d29;
+
+  --steel: #ecebe6;
+  --steel-hover: #d8d6ce;
+  --steel-active: #ffffff;
+  --steel-soft: rgba(236, 235, 230, 0.10);
+  --on-primary: #141413;
+
+  --spine-active-bg: #ecebe6;
+  --spine-active-ink: #141413;
+  --spine-active-muted: #575650;
+  --swatch-frame: rgba(236, 235, 230, 0.30);
+  --draft-corner-hover: rgba(236, 235, 230, 0.42);
+  --draft-corner-active: rgba(236, 235, 230, 0.72);
+  --exemplar-bg: #2a2519;
+  --exemplar-border: #594b2b;
+  --danger-soft: rgba(212, 102, 92, 0.14);
+
+  --ai-ground: #18222e;
+  --ai-border: #2c3e54;
+  --ai-ink: #a6c4e5;
+
+  --selection-bg: rgba(236, 235, 230, 0.22);
+  --focus-outline: rgba(236, 235, 230, 0.52);
+
+  --shadow-card: none;
+  --shadow-pop: 0 10px 28px rgba(0, 0, 0, 0.42), 0 1px 3px rgba(0, 0, 0, 0.32);
+  --shadow-page: 0 2px 8px rgba(0, 0, 0, 0.35);
+
+  color-scheme: dark;
+}
+
+/* ==================== 3. BROWSER SURFACES & TYPOGRAPHY DISCIPLINE ==================== */
+
+::selection {
+  background: var(--selection-bg);
+  color: var(--ink);
+}
+
+input,
+textarea,
+[contenteditable="true"] {
+  caret-color: var(--ink);
+}
+
+:focus-visible {
+  outline: 1px solid var(--focus-outline);
+  outline-offset: -1px;
+}
+
+a {
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1px;
+}
+
+.pdf-tb-page,
+.mod-cnt,
+.f-row .meta,
+.sheet-table td,
+.sg-facets button small {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ==================== 4. UNIFIED 0px ARCHITECTURAL GEOMETRY ==================== */
+
+:is(
+  .activity-spine .spine-btn,
+  .activity-spine .spine-btn.active,
+  .spine-hover-pill,
+  .right-tabs .r-tab,
+  .right-tabs-pill,
+  .pdf-mode-seg,
+  .pdf-mode-seg .pdf-slim-btn,
+  .pdf-mode-pill,
+  .flat-btn,
+  .flat-input,
+  .flat-select,
+  .micro-btn,
+  .filter-chip,
+  .wc-note,
+  .inline-panel-box,
+  .chip,
+  .tpl-chip,
+  .tb-btn,
+  .evidence-chip,
+  .sheet-view-tabs,
+  .sheet-view-tab,
+  .sheet-memo-input,
+  .role-badge,
+  .sheet-turn-ctx,
+  .trash-row,
+  .trash-purge-box,
+  .sg-chip,
+  .sg-menu,
+  .spine-menu,
+  .anchored-pop,
+  .dropdown-menu,
+  .ctx-menu,
+  .modal-card,
+  .toast,
+  .tiptap-host .ProseMirror pre,
+  .tiptap-host .ProseMirror code
+) {
+  border-radius: 0;
+}
+
+/* ==================== 5. 44px ACTIVITY SPINE (LIGHT ARCHITECTURAL + SOLID ACTIVE BLOCK) ==================== */
+
+.activity-spine {
+  background: var(--panel);
+  border-right: 1px solid var(--hairline);
+}
+
+.activity-spine .spine-btn {
+  color: var(--text-2);
+}
+
+.activity-spine .spine-btn.active {
+  background: var(--spine-active-bg);
+  color: var(--spine-active-ink);
+  border: none;
+  box-shadow: none;
+}
+
+.activity-spine .spine-btn.active .spine-caret {
+  color: var(--spine-active-muted);
+}
+
+.activity-spine .spine-btn.active::before {
+  display: none;
+}
+
+/* ==================== 6. UNBROKEN 36px TOP DATUM LINE ACROSS ALL PANES ==================== */
+
+.left-col-1 .rail-inner > .mod:first-child > .mod-head,
+.left-col-2 .rail-inner > .mod:first-child > .mod-head {
+  height: 36px;
+  min-height: 36px;
+  max-height: 36px;
+  box-sizing: border-box;
+  background: var(--panel-soft);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.left-col-1 .rail-inner > .mod:first-child.collapsed,
+.left-col-2 .rail-inner > .mod:first-child.collapsed {
+  flex: 0 0 36px;
+}
+
+/* ==================== 7. LEFT COL 1: VERTICAL NODE TRACK (CLEAN START/END) ==================== */
+
+.left-col-1 .mod-head,
+.left-col-2 .mod-head {
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-size: 10.5px;
+  color: var(--text-2);
+  border-bottom: 1px solid var(--hairline-soft);
+}
+
+.left-col-1 .mod-body {
+  position: relative;
+}
+
+.left-col-1 .f-row {
+  padding-left: 24px;
+  min-height: 28px;
+}
+
+.left-col-1 .f-row::before {
+  content: "";
+  position: absolute;
+  left: 12px;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--hairline);
+  z-index: 0;
+  pointer-events: none;
+}
+
+.left-col-1 .f-row:first-of-type::before {
+  top: 50%;
+}
+
+.left-col-1 .f-row:last-of-type::before {
+  bottom: 50%;
+}
+
+.left-col-1 .f-row:only-of-type::before {
+  display: none;
+}
+
+.left-col-1 .f-row::after {
+  content: "";
+  position: absolute;
+  left: 9.5px;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  transform: translateY(-50%);
+  border-radius: 50%;
+  background: var(--panel);
+  border: 1px solid var(--hairline-strong);
+  z-index: 1;
+  pointer-events: none;
+}
+
+.left-col-1 .f-row:hover::after {
+  border-color: var(--text-2);
+}
+
+/* Pure list rows stay borderless when active (matching CodeTree), reserving borders for standalone buttons */
+.left-col-1 .f-row,
+.left-col-1 .f-row.active,
+.left-col-2 .f-row,
+.left-col-2 .f-row.active {
+  border: none;
+  box-shadow: none;
+}
+
+.left-col-1 .f-row.active {
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.left-col-1 .f-row.active::after {
+  background: var(--ink);
+  border-color: var(--ink);
+}
+
+/* Standalone Outline / Page segmented buttons in mod-head match crisp 1px button grammar */
+.left-col-1 .mod-head .micro-btn {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-2);
+  height: 22px;
+  padding: 0 7px;
+}
+
+.left-col-1 .mod-head .micro-btn:hover {
+  color: var(--ink);
+  background: var(--hover);
+}
+
+.left-col-1 .mod-head .micro-btn.active {
+  background: var(--surface);
+  border-color: var(--hairline-strong);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* ==================== 8. LEFT COL 2: CONTINUOUS SPINE CODE TREE + 7px FRAMED SWATCHES ==================== */
+
+/* Refined 7px architectural swatch (2/3 of previous 10px) with 1px ink frame */
+.code-dot,
+.org-tree-row .code-dot {
+  position: relative;
+  z-index: 2;
+  width: 7px;
+  height: 7px;
+  padding: 0;
+  border: 1px solid var(--swatch-frame);
+  border-radius: 0;
+  filter: saturate(0.88);
+  box-sizing: border-box;
+}
+
+/* Continuous vertical spine along left parent-swatch axis (13.5px), mirroring Outline track */
+.left-col-2 .f-row {
+  min-height: 27px;
+}
+
+.left-col-2 .f-row::before {
+  content: "";
+  position: absolute;
+  left: 13px;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--hairline);
+  z-index: 0;
+  pointer-events: none;
+}
+
+/* Start cleanly at the center of the first code swatch; end cleanly at the last row (no dangling tail) */
+.left-col-2 .f-row[data-first-row="true"]::before {
+  top: 50%;
+}
+
+.left-col-2 .f-row[data-last-row="true"]::before {
+  bottom: 50%;
+}
+
+.left-col-2 .f-row[data-first-row="true"][data-last-row="true"]::before {
+  display: none;
+}
+
+/* Child guides: depth-0 guide is already drawn by the continuous spine ::before above;
+   add a crisp 1px horizontal elbow from the spine to each child's 6px square swatch */
+.left-col-2 .tree-guide {
+  z-index: 0;
+  background: transparent;
+}
+
+.left-col-2 .tree-guide:not(:first-child) {
+  background: var(--hairline);
+}
+
+.left-col-2 .f-row[data-last-row="true"] .tree-guide:not(:first-child) {
+  bottom: 50%;
+}
+
+.left-col-2 .tree-guide.tree-guide-leaf::after {
+  content: "";
+  position: absolute;
+  left: -0.5px;
+  top: 50%;
+  width: 10px;
+  height: 1px;
+  background: var(--hairline);
+  pointer-events: none;
+}
+
+.left-col-2 .f-row[data-last-row="true"] .tree-guide.tree-guide-leaf:not(:first-child)::after {
+  top: 100%;
+}
+
+/* Parent vs Child hierarchy without noisy horizontal group dividers */
+.left-col-2 .f-row[data-depth="0"] {
+  min-height: 28px;
+  color: var(--ink);
+  font-weight: 540;
+}
+
+.left-col-2 .f-row:not([data-depth="0"]) {
+  font-size: 11.5px;
+  color: var(--text-2);
+}
+
+.left-col-2 .f-row:not([data-depth="0"]) .code-dot {
+  width: 6px;
+  height: 6px;
+}
+
+.left-col-2 .f-row.active {
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* Squared color pickers in New/Edit Code form */
+.color-swatches {
+  gap: 6px;
+}
+
+.color-swatch {
+  width: 15px;
+  height: 15px;
+  padding: 0;
+  border-radius: 0;
+  border: 1px solid var(--swatch-frame);
+}
+
+.color-swatch.active {
+  border-color: var(--ink);
+  outline: 1px solid var(--ink);
+  outline-offset: 1px;
+}
+
+.color-custom-wrap {
+  width: 15px;
+  height: 15px;
+  border-radius: 0;
+  border: 1px dashed var(--text-3);
+}
+
+.inline-panel-box .micro-btn {
+  white-space: normal;
+  text-align: left;
+  height: auto;
+  min-height: 22px;
+  line-height: 1.35;
+}
+
+/* Bracketed tabular monospace counts [24] */
+.left-col-2 .f-row .meta,
+.mod-cnt {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-3);
+}
+
+.left-col-2 .f-row .meta::before,
+.mod-cnt::before {
+  content: "[";
+  opacity: 0.65;
+}
+
+.left-col-2 .f-row .meta::after,
+.mod-cnt::after {
+  content: "]";
+  opacity: 0.65;
+}
+
+/* ==================== 9. RIGHT RAIL TABS (36px DATUM + CRISP 0px FRAME) ==================== */
+
+.right-tabs {
+  height: 36px;
+  min-height: 36px;
+  max-height: 36px;
+  box-sizing: border-box;
+  align-items: center;
+  background: var(--panel-soft);
+  border-bottom: 1px solid var(--hairline);
+  padding: 5px 8px;
+}
+
+.right-tabs-pill {
+  top: 5px;
+  height: 25px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--hairline-strong);
+}
+
+.right-tabs .r-tab.active {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* ==================== 10. PDF SLIM BAR (36px DATUM + SINGLE-LAYER SWITCH) ==================== */
+
+.pdf-slim-bar {
+  height: 36px;
+  min-height: 36px;
+  max-height: 36px;
+  box-sizing: border-box;
+  padding: 0 10px;
+  background: var(--panel-soft);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.pdf-mode-seg,
+.pdf-mode-seg.has-sliding-pill {
+  border: none;
+  background: transparent;
+  padding: 0;
+  gap: 2px;
+}
+
+.pdf-mode-seg .pdf-slim-btn {
+  height: 24px;
+  padding: 0 8px;
+}
+
+.pdf-mode-pill {
+  top: 0;
+  height: 24px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--hairline-strong);
+}
+
+.pdf-slim-btn.active {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.pdf-scroll-stage {
+  background: var(--pdf-stage-bg);
+}
+
+.pdf-page-slot {
+  border: 1px solid var(--hairline);
+  box-shadow: var(--shadow-page);
+}
+
+/* ==================== 11. MEMO WORKSPACE (COMPACT RIGHT RAIL + FULL PAGE) ==================== */
+
+.memo-list-head {
+  height: 36px;
+  min-height: 36px;
+  box-sizing: border-box;
+  padding: 0 10px;
+  background: var(--panel-soft);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.right-col .memo-compact-bar {
+  padding: 6px 10px;
+  gap: 5px;
+  background: var(--panel-soft);
+  border-bottom: 1px solid var(--hairline-soft);
+}
+
+.right-col .memo-editor-top,
+.right-col .memo-toolbar,
+.memo-editor-top,
+.memo-toolbar {
+  background: var(--panel-soft);
+  border-bottom: 1px solid var(--hairline-soft);
+}
+
+.right-col .memo-editor-top {
+  padding: 5px 10px;
+  gap: 4px;
+}
+
+.memo-editor-top .flat-btn {
+  height: 22px;
+  padding: 0 7px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-2);
+}
+
+.memo-editor-top .flat-btn:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.memo-editor-top .flat-btn.primary {
+  background: var(--surface);
+  border-color: var(--hairline-strong);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.memo-editor-top .flat-btn.danger {
+  margin-left: auto;
+  color: var(--text-3);
+}
+
+.memo-editor-top .flat-btn.danger:hover {
+  color: var(--c-red);
+  border-color: transparent;
+  background: var(--danger-soft);
+}
+
+.right-col .memo-toolbar {
+  padding: 4px 10px;
+  gap: 2px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.right-col .memo-toolbar::-webkit-scrollbar {
+  display: none;
+}
+
+.right-col .memo-toolbar .tb-btn {
+  flex-shrink: 0;
+  height: 22px;
+  padding: 0 6px;
+}
+
+.right-col .memo-body-scroll {
+  padding: 12px 14px 24px;
+}
+
+/* ==================== 12. ANALYSIS SHEET & SEGMENT SHEET UNIFICATION ==================== */
+
+.sheet-head {
+  padding: 0 14px;
+  min-height: 36px;
+  background: var(--panel-soft);
+  border-bottom: 1px solid var(--hairline);
+  justify-content: center;
+}
+
+/* Single-layer view switch (no outer double box) */
+.sheet-view-tabs {
+  background: transparent;
+  padding: 0;
+  gap: 2px;
+}
+
+.sheet-view-tab {
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  display: inline-flex;
+  align-items: center;
+}
+
+.sheet-view-tab.active,
+.sheet-view-tab[aria-pressed="true"] {
+  background: var(--surface);
+  border-color: var(--hairline-strong);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: none;
+}
+
+.sheet-table th {
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  font-size: 10.5px;
+  background: var(--panel-soft);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.sg-shell {
+  font-size: var(--fs-reading);
+}
+
+/* Unified chrome plane: tools -> filters -> table header share one calm --panel-soft surface (zero gray/white zebra striping) */
+.sg-tools,
+.sg-main > .sg-filters,
+.sg-heading {
+  background: var(--panel-soft);
+}
+
+.sg-tools {
+  min-height: 36px;
+  padding: 5px 14px;
+  border-bottom: 1px solid var(--hairline-soft);
+}
+
+.sg-main > .sg-filters {
+  border-bottom: 1px solid var(--hairline-soft);
+}
+
+.sg-heading {
+  border-bottom: 1px solid var(--hairline);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--text-2);
+}
+
+.sg-chip {
+  border-radius: 0;
+  border: 1px solid var(--hairline-soft);
+  background: var(--panel-soft);
+}
+
+.sg-menu {
+  border-radius: 0;
+  box-shadow: var(--shadow-pop);
+}
+
+.sg-text {
+  font-size: var(--fs-reading);
+}
+
+.sg-review .sg-text {
+  font-size: calc(var(--fs-reading) + 1px);
+}
+
+.sg-review .sg-muted {
+  color: var(--text-3);
+}
+
+/* ==================== 13. HOVER-ONLY GRADIENT-FADING L-CORNER REGISTRATION MARKS ==================== */
+/* Semantic role: Discrete analytical drafting-plate cards ONLY (.wc-note, .org-card, .code-detail-card, .evidence-chip).
+   Pure list rows (.memo-list-item, .f-row, .org-tree-row, .sg-facets) NEVER carry L-corners.
+   Central PDF pages/figures/canvases NEVER carry L-corners. */
+
+.wc-note,
+.code-detail-card,
+.eg-metrics {
+  position: relative;
+  background: var(--surface);
+  border: 1px solid var(--hairline-soft);
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.wc-note::after,
+.code-detail-card::after,
+.evidence-chip::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 150ms cubic-bezier(0.16, 1, 0.3, 1);
+  --c: var(--draft-corner-hover);
+  background-repeat: no-repeat;
+  background-image:
+    linear-gradient(to right, var(--c) 0%, transparent 100%),
+    linear-gradient(to bottom, var(--c) 0%, transparent 100%),
+    linear-gradient(to left, var(--c) 0%, transparent 100%),
+    linear-gradient(to bottom, var(--c) 0%, transparent 100%),
+    linear-gradient(to right, var(--c) 0%, transparent 100%),
+    linear-gradient(to top, var(--c) 0%, transparent 100%),
+    linear-gradient(to left, var(--c) 0%, transparent 100%),
+    linear-gradient(to top, var(--c) 0%, transparent 100%);
+  background-size:
+    11px 1px, 1px 11px,
+    11px 1px, 1px 11px,
+    11px 1px, 1px 11px,
+    11px 1px, 1px 11px;
+  background-position:
+    0 0, 0 0,
+    100% 0, 100% 0,
+    0 100%, 0 100%,
+    100% 100%, 100% 100%;
+}
+
+.wc-note:hover::after,
+.code-detail-card:hover::after,
+.evidence-chip:hover::after {
+  opacity: 1;
+}
+
+.wc-note.active-note::after {
+  opacity: 1;
+  --c: var(--draft-corner-active);
+}
+
+.wc-note:hover,
+.wc-note.active-note,
+.code-detail-card:hover {
+  border-color: var(--hairline);
+}
+
+/* Restrained warm-sand emphasis for real Key Cases (Exemplars) */
+.wc-note:has([data-is-exemplar="true"]) {
+  background: var(--exemplar-bg);
+  border-color: var(--exemplar-border);
+}
+
+/* Solid near-black primary action (reverses cleanly in dark mode) */
+.flat-btn.primary {
+  background: var(--steel);
+  border-color: var(--steel);
+  color: var(--on-primary);
+}
+
+.flat-btn.primary:hover {
+  background: var(--steel-hover);
+  border-color: var(--steel-hover);
+  color: var(--on-primary);
+}
+
+/* ==================== 14. RIGHT RAIL MARGIN CARDS & EMPTY PLATES ==================== */
+
+.right-body .sec-title {
+  font-size: 10.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-3);
+  padding-bottom: 6px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid var(--hairline-soft);
+}
+
+.wc-note {
+  padding: 9px 11px;
+}
+
+.wc-note .wc-memo {
+  font-size: calc(var(--fs-reading) - 1.5px);
+  line-height: 1.5;
+}
+
+.wc-note .wc-foot {
+  padding-top: 5px;
+  margin-top: 6px;
+  border-top: 1px solid var(--hairline-soft);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+}
+
+.field-pill {
+  border: 1px solid var(--hairline-soft);
+  background: var(--panel-soft);
+  font-size: 10.5px;
+  padding: 1px 5px;
+}
+
+/* Technical drafting empty state: no heavy floating white card */
+.empty-state,
+.org-empty-state {
+  background: transparent;
+  color: var(--text-2);
+}
+
+.empty-state h2 {
+  font-size: var(--fs-md);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+
+/* ==================== 15. CODE ORGANIZER & DUAL-TRACE UNIFICATION ==================== */
+
+.org-header {
+  min-height: 36px;
+  padding: 4px 12px;
+  background: var(--panel-soft);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.org-title {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-2);
+}
+
+.org-count-badge {
+  border: none;
+  background: transparent;
+  padding: 0;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-3);
+}
+
+.org-count-badge::before {
+  content: "[";
+  opacity: 0.65;
+}
+
+.org-count-badge::after {
+  content: "]";
+  opacity: 0.65;
+}
+
+/* Single-layer mode switch (no outer double frame) */
+.org-mode-switch {
+  border: none;
+  background: transparent;
+  gap: 2px;
+}
+
+.org-mode-btn {
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-right: 1px solid transparent;
+  background: transparent;
+  color: var(--text-2);
+}
+
+.org-mode-btn:last-child {
+  border-right: 1px solid transparent;
+}
+
+.org-mode-btn.active {
+  background: var(--surface);
+  border-color: var(--hairline-strong);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* Keep Code Organizer top chrome (header + hint/batch bar) on one continuous --panel-soft plane */
+.org-batch-bar {
+  background: var(--panel-soft);
+  border-bottom: 1px solid var(--hairline);
+  min-height: 32px;
+  padding: 5px 14px;
+}
+
+.org-canvas-scroll {
+  background-color: var(--canvas);
+  background-image: radial-gradient(var(--hairline) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+/* Remove legacy v0.1 decorative top colored bars (color lives ONLY in the calibrated square swatch) */
+.org-card-bar,
+.org-detail-stripe {
+  display: none;
+}
+
+/* Calm architectural hairline connectors between parent and child cards */
+.org-canvas-svg path,
+.org-canvas-svg line {
+  stroke: var(--hairline-strong) !important;
+  stroke-width: 1px !important;
+}
+
+/* Code Organizer cards follow the exact same drafting-plate grammar as RightRail .wc-note */
+.org-card {
+  box-shadow: none;
+  border: 1px solid var(--hairline-soft);
+  background: var(--surface);
+  padding: 9px 11px;
+}
+
+.org-card:hover {
+  border-color: var(--hairline);
+}
+
+/* Override legacy heavy 2.5px black cage; let gradient-fading L-corner marks carry focus/selection */
+.org-card.selected,
+.org-card.focused {
+  border-color: var(--hairline);
+  box-shadow: none;
+}
+
+.org-card::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 150ms cubic-bezier(0.16, 1, 0.3, 1);
+  --c: var(--draft-corner-hover);
+  background-repeat: no-repeat;
+  background-image:
+    linear-gradient(to right, var(--c) 0%, transparent 100%),
+    linear-gradient(to bottom, var(--c) 0%, transparent 100%),
+    linear-gradient(to left, var(--c) 0%, transparent 100%),
+    linear-gradient(to bottom, var(--c) 0%, transparent 100%),
+    linear-gradient(to right, var(--c) 0%, transparent 100%),
+    linear-gradient(to top, var(--c) 0%, transparent 100%),
+    linear-gradient(to left, var(--c) 0%, transparent 100%),
+    linear-gradient(to top, var(--c) 0%, transparent 100%);
+  background-size:
+    12px 1px, 1px 12px,
+    12px 1px, 1px 12px,
+    12px 1px, 1px 12px,
+    12px 1px, 1px 12px;
+  background-position:
+    0 0, 0 0,
+    100% 0, 100% 0,
+    0 100%, 0 100%,
+    100% 100%, 100% 100%;
+}
+
+.org-card:hover::after {
+  opacity: 1;
+}
+
+.org-card.selected::after,
+.org-card.focused::after {
+  opacity: 1;
+  --c: var(--draft-corner-active);
+}
+
+/* Unify Inspector count pill & Compare pill strip with architectural grammar */
+.org-cnt-pill {
+  border: none;
+  background: transparent;
+  padding: 0;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-3);
+}
+
+.org-cnt-pill::before {
+  content: "[";
+  opacity: 0.65;
+}
+
+.org-cnt-pill::after {
+  content: "]";
+  opacity: 0.65;
+}
+
+.org-compare-pills {
+  background: var(--panel-soft);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.org-card-cnt::before {
+  content: "[";
+  opacity: 0.65;
+}
+
+.org-card-cnt::after {
+  content: "]";
+  opacity: 0.65;
+}
+
+/* Dual-Trace Reader 36px datum alignment */
+.dual-reader-toolbar {
+  height: 36px;
+  min-height: 36px;
+  box-sizing: border-box;
+  padding: 0 12px;
+  background: var(--panel-soft);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.dual-pane-head {
+  min-height: 32px;
+  padding: 4px 10px;
+  background: var(--canvas);
+  border-bottom: 1px solid var(--hairline-soft);
+}
+
+/* ==================== 16. MODALS, PALETTE & DARK-MODE-SAFE SURFACES ==================== */
+
+.modal-bg {
+  background: rgba(20, 20, 19, 0.28);
+  backdrop-filter: blur(1px);
+}
+
+html[data-theme="dark"] .modal-bg {
+  background: rgba(0, 0, 0, 0.56);
+}
+
+.modal-card {
+  border: 1px solid var(--hairline-strong);
+  box-shadow: var(--shadow-pop);
+}
+
+.m-head {
+  background: var(--panel-soft);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.m-input {
+  color: var(--ink);
+}
+
+.m-input::placeholder {
+  color: var(--text-3);
+}
+
+/* Bind reading stream prose cleanly to --fs-reading */
+.turn-main .t-body,
+.markdown-stage .t-body {
+  font-size: var(--fs-reading);
+}
+
+/* ==================== 17. INLINE BADGE OVERFLOW FIX & WYSIWYG QUOTE CHIPS ==================== */
+
+/* Prevent inline short code badges from overflowing right text column boundary at line end */
+.code-inline-badge {
+  max-width: min(156px, 100%);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-sizing: border-box;
+  border-radius: 0;
+  border-color: var(--hairline-strong);
+  font-size: 10.5px;
+  padding: 0 5px;
+  vertical-align: baseline;
+}
+
+.pdf-hl-badges {
+  max-width: calc(100% - 8px);
+  overflow: hidden;
+}
+
+/* Inline [[quote:<qid>]] evidence chip inside TipTap WYSIWYG mode */
+.memo-inline-quote-chip {
+  display: inline;
+  font-family: var(--font-mono);
+  font-size: 0.84em;
+  padding: 1px 5px;
+  margin: 0 1px;
+  background: var(--exemplar-bg);
+  border: 1px solid var(--exemplar-border);
+  border-left: 2px solid var(--ink);
+  color: var(--ink);
+  cursor: pointer;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+.memo-inline-quote-chip:hover {
+  background: var(--surface);
+  border-color: var(--ink);
+}
+
+/* ==================== 18. ARCHITECTURAL DELIGHT & TACTILE MICRO-FEEDBACK ==================== */
+/* Strictly scoped to deliberate actions/surfaces; zero global transitions on dense list rows */
+
+.flat-btn.primary:active,
+.act-btn:active,
+.pdf-slim-btn:active,
+.seg-save-btn:active,
+.tb-btn:active {
+  transform: translateY(0.5px) scale(0.985);
+}
+
+/* Architectural drafting reveal for popovers, modals & toasts */
+@keyframes wp4b-draft-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(3px) scale(0.992);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.seg-popover,
+.modal-card,
+.org-drop-popover,
+.toast {
+  animation: wp4b-draft-reveal 140ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Signature subtle hairline corner registration ticks on popovers & modals */
+.seg-popover::after,
+.modal-card::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  pointer-events: none;
+  --c: var(--draft-corner-hover);
+  background-repeat: no-repeat;
+  background-image:
+    linear-gradient(to right, var(--c) 0%, transparent 100%),
+    linear-gradient(to bottom, var(--c) 0%, transparent 100%),
+    linear-gradient(to left, var(--c) 0%, transparent 100%),
+    linear-gradient(to bottom, var(--c) 0%, transparent 100%),
+    linear-gradient(to right, var(--c) 0%, transparent 100%),
+    linear-gradient(to top, var(--c) 0%, transparent 100%),
+    linear-gradient(to left, var(--c) 0%, transparent 100%),
+    linear-gradient(to top, var(--c) 0%, transparent 100%);
+  background-size:
+    12px 1px, 1px 12px,
+    12px 1px, 1px 12px,
+    12px 1px, 1px 12px,
+    12px 1px, 1px 12px;
+  background-position:
+    0 0, 0 0,
+    100% 0, 100% 0,
+    0 100%, 0 100%,
+    100% 100%, 100% 100%;
+}
+
+/* Key Case subtle left registration bar */
+.wc-note:has([data-is-exemplar="true"]) {
+  border-left: 2px solid var(--ink);
+}
+
+/* Architectural drafting toast */
+.toast {
+  border-radius: 0;
+  border: 1px solid var(--hairline-strong);
+  border-left: 3px solid var(--ink);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-pop);
+  font-size: var(--fs-xs);
+}
+
+/* Tactile <kbd> keycaps */
+kbd {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1.2;
+  padding: 1px 4px;
+  border: 1px solid var(--hairline-strong);
+  border-bottom-width: 2px;
+  background: var(--surface);
+  color: var(--ink-soft);
+  border-radius: 0;
+}
+
+/* Disciplined thin architectural scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--hairline-strong);
+  border-radius: 0;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--text-3);
+}
+
+/* Evidence chips hover registration mark */
+.evidence-chip {
+  position: relative;
+  border-radius: 0;
+  border: 1px solid var(--hairline);
+  background: var(--surface);
+}
+
+.evidence-chip:hover {
+  border-color: var(--ink);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .seg-popover,
+  .modal-card,
+  .org-drop-popover,
+  .toast {
+    animation: none;
+  }
+  .flat-btn.primary:active,
+  .act-btn:active,
+  .pdf-slim-btn:active,
+  .seg-save-btn:active,
+  .tb-btn:active {
+    transform: none;
+  }
+}
+
+/* ==================== 19. UNIFIED CODE & SOURCE LISTS ACROSS ALL VIEWS ==================== */
+/* Matches Reading Page LeftCodeTree: --panel ground, 10.5px section head, borderless WHITE active band, [N] mono counts */
+
+/* A. Analysis Sheet / SegmentSheet left facets panel (.sg-facets) */
+.sg-facets {
+  background: var(--panel);
+  padding: 0;
+  border-right: 1px solid var(--hairline);
+}
+
+.sg-facets section {
+  padding-bottom: 8px;
+}
+
+.sg-facets h3 {
+  font-size: 10.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-2);
+  background: var(--panel-soft);
+  border-bottom: 1px solid var(--hairline-soft);
+  padding: 0 10px;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  margin-bottom: 4px;
+}
+
+.sg-facets section:not(:first-child) h3 {
+  height: 30px;
+  background: var(--panel);
+}
+
+.sg-facets button {
+  padding: 5px 10px;
+  min-height: 27px;
+  font-size: 12px;
+  color: var(--ink-soft);
+  border: none;
+  border-radius: 0;
+}
+
+.sg-facets button:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.sg-facets [aria-pressed="true"],
+.sg-facets .sg-selected {
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.sg-facets [aria-pressed="true"]:hover,
+.sg-facets .sg-selected:hover {
+  background: var(--surface);
+}
+
+.sg-facets button small {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.sg-facets button small::before {
+  content: "[";
+  opacity: 0.65;
+}
+
+.sg-facets button small::after {
+  content: "]";
+  opacity: 0.65;
+}
+
+.sg-compare .sg-current {
+  background: var(--surface);
+  box-shadow: inset 2px 0 var(--ink);
+}
+
+/* B. Code Organizer Multi-Select Compare left tree (.org-tree-*) */
+.org-tree-pane {
+  background: var(--panel);
+  border-right: 1px solid var(--hairline);
+}
+
+.org-tree-pane-head {
+  height: 34px;
+  padding: 0 10px;
+  background: var(--panel-soft);
+  border-bottom: 1px solid var(--hairline);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--text-2);
+}
+
+.org-tree-row {
+  padding: 6px 10px;
+  border-bottom: none;
+}
+
+.org-tree-row:hover {
+  background: var(--hover);
+}
+
+.org-tree-row.selected {
+  background: var(--surface);
+}
+
+.org-tree-row.selected .org-tree-row-name {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.org-tree-row-cnt {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.org-tree-row-cnt::before {
+  content: "[";
+  opacity: 0.65;
+}
+
+.org-tree-row-cnt::after {
+  content: "]";
+  opacity: 0.65;
+}
+
+/* ==================== 20. CROSS-VIEW LEGACY CLEANUP (MEMO, CODE DETAIL, ANALYSIS SHEET) ==================== */
+
+/* C. Full-page Memo Workspace left list follows pure-list grammar (borderless white active band, zero left stripe) */
+.memo-list-pane {
+  background: var(--panel);
+  border-right: 1px solid var(--hairline);
+}
+
+.memo-list-item {
+  border: none;
+  border-left: none;
+  background: transparent;
+  padding: 7px 10px;
+}
+
+.memo-list-item:hover {
+  background: var(--hover);
+}
+
+.memo-list-item.active {
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* Memo formatting toolbar buttons (.tb-btn) match single-layer 0px standalone control grammar */
+.tb-btn {
+  border-radius: 0;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-2);
+}
+
+.tb-btn:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.tb-btn.active {
+  background: var(--surface);
+  border-color: var(--hairline-strong);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* Memo bottom evidence tray: calm drafting plate instead of legacy blue rounded pills */
+.memo-evidence-bar {
+  background: var(--panel-soft);
+  border-top: 1px solid var(--hairline);
+}
+
+.evidence-chip {
+  border-radius: 0;
+  border: 1px solid var(--hairline);
+  background: var(--surface);
+  color: var(--ink-soft);
+}
+
+.evidence-chip:hover {
+  border-color: var(--hairline-strong);
+  color: var(--ink);
+}
+
+/* Eliminate stray legacy border-radius across ProseMirror, Code Detail, Analysis Sheet & Drop Zones */
+.tiptap-host .ProseMirror pre,
+.tiptap-host .ProseMirror code,
+.judge-warn-box,
+.tree-root-drop,
+.role-badge,
+.sheet-memo-input {
+  border-radius: 0;
+}
+
+.tiptap-host .ProseMirror pre {
+  border: 1px solid var(--hairline-soft);
+}
+
+.tiptap-host .ProseMirror blockquote {
+  border-left: 2px solid var(--hairline-strong);
+}
+
+.role-badge {
+  border: 1px solid var(--hairline-soft);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+}
+
+/* Analysis Sheet selected table row: warm-sand + 2px ink tick instead of dull gray wash */
+.sheet-table tbody tr.selected {
+  background: var(--exemplar-bg);
+  box-shadow: inset 2px 0 var(--ink);
+}
+
+/* Side-peek drawer crisp architectural seam */
+.sheet-peek-drawer {
+  border-left: 1px solid var(--hairline-strong);
+  box-shadow: var(--shadow-pop);
+}
+
+/* Row action menu divider between primary actions and copy items */
+.sg-menu-sep {
+  height: 1px;
+  background: var(--hairline);
+  margin: 4px 2px;
+}
+
+/* Compact MAXQDA-density single-row Code Organizer tiles + tooltip + live drop intent */
+.org-card {
+  padding: 0 7px;
+  gap: 0;
+  justify-content: center;
+  overflow: visible;
+}
+
+.org-card-top {
+  margin-top: 0;
+  gap: 5px;
+  align-items: center;
+}
+
+.org-card-name {
+  font-size: 11.5px;
+  line-height: 1.2;
+}
+
+.org-card.drop-target.merge-intent {
+  border-color: var(--accent, #9a6e32);
+  background: var(--accent-soft, rgba(154, 110, 50, 0.08));
+}
+
+.org-drop-intent {
+  position: absolute;
+  bottom: calc(100% + 5px);
+  left: 0;
+  white-space: nowrap;
+  padding: 2px 7px;
+  font-size: 10.5px;
+  line-height: 1.4;
+  font-family: var(--font-sans);
+  background: var(--text);
+  color: var(--surface);
+  border: 1px solid var(--text);
+  border-radius: 0;
+  pointer-events: none;
+  z-index: 40;
+}
+
+.org-drop-intent.merge {
+  background: var(--accent, #9a6e32);
+  border-color: var(--accent, #9a6e32);
+  color: #fff;
+}
+
+.org-card-tooltip {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  width: 260px;
+  padding: 8px 10px;
+  background: var(--surface);
+  border: 1px solid var(--hairline-strong);
+  border-radius: 0;
+  box-shadow: var(--shadow-sm);
+  pointer-events: none;
+  z-index: 35;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.org-tt-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.org-tt-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.3;
+}
+
+.org-tt-parent {
+  font-size: 10.5px;
+  color: var(--text-3);
+}
+
+.org-tt-body {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text-2);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.org-tt-empty {
+  font-size: 11px;
+  color: var(--text-3);
+  font-style: italic;
+}
+
+.org-tt-foot {
+  font-size: 10px;
+  color: var(--text-3);
+  border-top: 1px solid var(--hairline-soft);
+  padding-top: 4px;
+}
+
+.org-drop-popover {
+  border-radius: 0;
+}
+
+.org-zoom-val {
+  min-width: 44px;
+  padding: 0 6px;
+}

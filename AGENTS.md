@@ -6,7 +6,7 @@ Repository-facing instructions for coding agents contributing to Alt Review (pub
 
 1. Read `README.md` and `packages/cli/README.md` (implemented CLI commands and REST API reference).
 2. Read `development/architecture/README.md` for implemented module boundaries and behavior contracts.
-3. For frontend UI changes, read `DESIGN.md` (v0.1 neutral consistency baseline — typography, spacing, color tokens, and UI/perf guardrails).
+3. For frontend UI changes, read `DESIGN.md` (v0.5.0 Precision Drafting visual system — tokens, surface planes, semantic component grammar, and UI/perf guardrails).
 4. Check `git status` before editing and keep unrelated changes intact.
 
 ## Source Boundaries
